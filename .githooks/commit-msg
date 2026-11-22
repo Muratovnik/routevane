@@ -2,5 +2,29 @@
 set -eu
 
 root=$(git rev-parse --show-toplevel)
+# `git commit -a` and `git commit <paths>` hand this hook the separate index
+# being committed in GIT_INDEX_FILE, as they do pre-commit. The owner commit
+# check judges what that index adds, so it alone keeps it. Git runs the hook
+# from the top of the working tree, so a relative value is resolved against it.
+commit_index=${GIT_INDEX_FILE-}
+case $commit_index in
+  '' | /* | [A-Za-z]:[\\/]*) ;;
+  *) commit_index=$root/$commit_index ;;
+esac
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+
+with_commit_index() {
+  if [ -n "$commit_index" ]; then
+    env GIT_INDEX_FILE="$commit_index" "$@"
+  else
+    "$@"
+  fi
+}
+
 python "$root/tools/check_commit_message.py" "$1"
+# What the commit adds and its message, judged against the owner's private
+# policy when this checkout configures one (`releasekit.privateRoot`); a missing
+# or invalid configured policy refuses. A clone without one has nothing to judge
+# and passes, so no `--owner`, which would refuse every such clone. Silent when
+# the commit passes; a refusal and its fix go to stderr.
+with_commit_index python "$root/.github/relkit.pyz" audit --commit --message "$1" >/dev/null

@@ -398,16 +398,27 @@ $Log = Join-Path (Split-Path -Parent $PSScriptRoot) 'hook-log.jsonl'
 $Entry = [ordered]@{ tool = 'dev'; command = $Command; index = $env:GIT_INDEX_FILE } | ConvertTo-Json -Compress
 Add-Content -LiteralPath $Log -Value $Entry -Encoding utf8
 """
+HOOK_MESSAGE_CHECK = """\
+import json, os, pathlib, sys
+root = pathlib.Path(__file__).resolve().parents[1]
+with (root / "hook-log.jsonl").open("a", encoding="utf-8") as stream:
+    print(json.dumps({"tool": "message", "arguments": sys.argv[1:],
+                      "index": os.environ.get("GIT_INDEX_FILE")}), file=stream)
+if "BAD-SUBJECT" in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"):
+    print("message rejected", file=sys.stderr)
+    sys.exit(1)
+"""
 
 
-@unittest.skipUnless(PWSH, "PowerShell 7 is required for the pre-commit hook tests")
-class PreCommitHookTests(unittest.TestCase):
-    """Run the tracked pre-commit hook in a throwaway repository with recording tools."""
+class HookRepositoryTest(unittest.TestCase):
+    """Install one tracked hook in a throwaway repository whose tools only record."""
+
+    HOOK = ""
 
     def setUp(self):
         scratch = ROOT / "tmp"
         scratch.mkdir(exist_ok=True)
-        directory = tempfile.TemporaryDirectory(prefix="pre-commit hook ", dir=scratch)
+        directory = tempfile.TemporaryDirectory(prefix=f"{self.HOOK} hook ", dir=scratch)
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
@@ -418,7 +429,8 @@ class PreCommitHookTests(unittest.TestCase):
         self.git("config", "user.email", "hook@example.invalid")
         self.git("config", "core.autocrlf", "false")
         for relative, content in (("tools/doctor.py", HOOK_DOCTOR), (".github/relkit.pyz", HOOK_AUDIT),
-                                  ("tools/dev.ps1", HOOK_ENTRYPOINT)):
+                                  ("tools/dev.ps1", HOOK_ENTRYPOINT),
+                                  ("tools/check_commit_message.py", HOOK_MESSAGE_CHECK)):
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
@@ -428,8 +440,8 @@ class PreCommitHookTests(unittest.TestCase):
         self.git("commit", "--quiet", "-m", "base")
         hooks = self.root / "hooks"
         hooks.mkdir()
-        hook = hooks / "pre-commit"
-        hook.write_bytes((ROOT / ".githooks/pre-commit").read_bytes())
+        hook = hooks / self.HOOK
+        hook.write_bytes((ROOT / ".githooks" / self.HOOK).read_bytes())
         hook.chmod(0o755)
         self.git("config", "core.hooksPath", "hooks")
 
@@ -452,6 +464,16 @@ class PreCommitHookTests(unittest.TestCase):
             entries = [json.loads(line) for line in log.read_text(encoding="utf-8-sig").splitlines() if line]
         return result, entries
 
+    def subject(self):
+        return self.git("log", "--format=%s").stdout.split("\n")[0]
+
+
+@unittest.skipUnless(PWSH, "PowerShell 7 is required for the pre-commit hook tests")
+class PreCommitHookTests(HookRepositoryTest):
+    """Run the tracked pre-commit hook in a throwaway repository with recording tools."""
+
+    HOOK = "pre-commit"
+
     def checks(self, entries):
         return [entry["command"] for entry in entries if entry["tool"] == "dev"]
 
@@ -473,7 +495,7 @@ class PreCommitHookTests(unittest.TestCase):
         audit = self.audit(entries)
         self.assertEqual(audit["staged"], ["internal/app.go"])
         self.assertTrue(Path(audit["index"]).is_absolute(), audit)
-        self.assertEqual(self.git("log", "--format=%s").stdout.split("\n")[0], "base")
+        self.assertEqual(self.subject(), "base")
 
     def test_commit_all_routes_the_files_it_commits(self):
         self.write("internal/app.go", "package app\n\nconst Name = \"app\"\n")
@@ -512,6 +534,56 @@ class PreCommitHookTests(unittest.TestCase):
         self.assertEqual(self.checks(entries), [])
         self.assertIn("doctor", [entry["tool"] for entry in entries])
         self.assert_children_have_a_clean_git_environment(entries)
+
+
+class CommitMsgHookTests(HookRepositoryTest):
+    """Run the tracked commit-msg hook: the message check, then the owner commit check."""
+
+    HOOK = "commit-msg"
+
+    def tools(self, entries):
+        return [entry["tool"] for entry in entries]
+
+    def test_the_message_is_checked_before_the_commit_is_judged(self):
+        self.write("docs/notes.md", "changed notes\n")
+        self.git("add", "--", "docs/notes.md")
+        result, entries = self.commit("-m", "docs: change notes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.tools(entries), ["message", "audit"])
+        message, audit = entries
+        self.assertEqual(len(message["arguments"]), 1, message)
+        # Both checks read the message file Git hands the hook; only the owner
+        # commit check keeps the index.
+        self.assertEqual(audit["arguments"], ["audit", "--commit", "--message", *message["arguments"]])
+        self.assertEqual(audit["staged"], ["docs/notes.md"])
+        self.assertIn(message["index"], (None, ""), message)
+        self.assertEqual(self.subject(), "docs: change notes")
+
+    def test_commit_all_is_judged_against_the_index_being_committed(self):
+        self.write("internal/app.go", "package app\n\nconst Name = \"app\"\n")
+        result, entries = self.commit("-a", "-m", "feat: name the app")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.tools(entries), ["message", "audit"])
+        message, audit = entries
+        self.assertEqual(audit["staged"], ["internal/app.go"])
+        self.assertTrue(Path(audit["index"]).is_absolute(), audit)
+        self.assertIn(message["index"], (None, ""), message)
+
+    def test_a_refused_owner_check_refuses_the_commit(self):
+        self.write("internal/app.go", "package app\n\n// PLANTED-SECRET\n")
+        result, entries = self.commit("-a", "-m", "feat: include the secret")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.tools(entries), ["message", "audit"])
+        self.assertIn("audit rejected internal/app.go", result.stderr)
+        self.assertEqual(self.subject(), "base")
+
+    def test_a_refused_message_refuses_the_commit_before_the_owner_check(self):
+        self.write("docs/notes.md", "changed notes\n")
+        self.git("add", "--", "docs/notes.md")
+        result, entries = self.commit("-m", "BAD-SUBJECT")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.tools(entries), ["message"])
+        self.assertEqual(self.subject(), "base")
 
 
 if __name__ == "__main__":
