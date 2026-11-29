@@ -117,11 +117,28 @@ logs, and secrets out of Git.
 Write generated browser screenshots, traces, diffs and reports only below the
 ignored `tmp/`; never place them beside tests or product assets.
 
+## Checks
+
+Run the level of your role, not the largest you can start. A worker on one task
+stops at `handoff`; whoever integrates the work runs `integration` once, on the
+integrated head; the release session runs `release`. `tools/dev.ps1 <command>`
+below stands for `pwsh -NoLogo -NoProfile -File tools/dev.ps1 <command>`.
+
+| Level | Command | Covers |
+|---|---|---|
+| `edit` | `go test ./<package>/...`; in `web/`, `npm run test:unit -- <spec>`, or `npm run test:browser -- <spec>` after `tools/dev.ps1 build`; `python -m unittest discover -s tools -p "test_<module>.py"` | the tests of the package, spec or tool you changed |
+| `handoff` | `go vet`, `go tool staticcheck` and `go test` of each changed Go package, without `-shuffle` or `-count=1` so that an unchanged package answers from the test cache; `tools/dev.ps1 check-web` when `web/` changed, `tools/dev.ps1 check-desktop` when `desktop/` changed, `python tools/doctor.py` when `tools/` changed | what the task changed |
+| `integration` | `relkit audit`, `tools/dev.ps1 check` and, for browser-facing work, `tools/dev.ps1 test-browser` | every static check, the whole Go suite in shuffled order with coverage, the web and desktop checks, the browser and desktop acceptance suites |
+| `release` | `relkit audit --history --owner`, then the steps of `docs/releasing.md` | the history and owner-policy gate and the release run |
+
+Documents are `docs/` and the root `*.md` files. A change to these alone runs
+`relkit audit` and `python tools/check_repository.py` and no tests.
+
 ## Git
 
-After required gates pass, commit each coherent task-owned green increment by
-default. Preserve unrelated work and pre-existing staged changes. Stage only
-exact task-owned paths, run `relkit audit --staged`, inspect
+After the checks of your level pass ("Checks"), commit each coherent task-owned
+green increment by default. Preserve unrelated work and pre-existing staged
+changes. Stage only exact task-owned paths, run `relkit audit --staged`, inspect
 the staged diff, and commit in one uninterrupted sequence; never leave a staged
 handoff.
 
