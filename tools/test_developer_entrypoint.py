@@ -393,9 +393,9 @@ for name in names:
         sys.exit(1)
 """
 HOOK_ENTRYPOINT = """\
-param([string]$Command)
+param([string]$Command, [string]$GoPackage)
 $Log = Join-Path (Split-Path -Parent $PSScriptRoot) 'hook-log.jsonl'
-$Entry = [ordered]@{ tool = 'dev'; command = $Command; index = $env:GIT_INDEX_FILE } | ConvertTo-Json -Compress
+$Entry = [ordered]@{ tool = 'dev'; command = $Command; package = $GoPackage; index = $env:GIT_INDEX_FILE } | ConvertTo-Json -Compress
 Add-Content -LiteralPath $Log -Value $Entry -Encoding utf8
 """
 HOOK_MESSAGE_CHECK = """\
@@ -428,7 +428,9 @@ class HookRepositoryTest(unittest.TestCase):
         self.git("config", "user.name", "Hook Test")
         self.git("config", "user.email", "hook@example.invalid")
         self.git("config", "core.autocrlf", "false")
-        for relative, content in (("tools/doctor.py", HOOK_DOCTOR), (".github/relkit.pyz", HOOK_AUDIT),
+        for relative, content in (("tools/doctor.py", HOOK_DOCTOR),
+                                  ("tools/check_repository.py", HOOK_DOCTOR.replace('"doctor"', '"repository"')),
+                                  (".github/relkit.pyz", HOOK_AUDIT),
                                   ("tools/dev.ps1", HOOK_ENTRYPOINT),
                                   ("tools/check_commit_message.py", HOOK_MESSAGE_CHECK)):
             path = self.root / relative
@@ -485,7 +487,7 @@ class PreCommitHookTests(HookRepositoryTest):
 
     def assert_children_have_a_clean_git_environment(self, entries):
         for entry in entries:
-            if entry["tool"] in ("doctor", "dev"):
+            if entry["tool"] in ("doctor", "repository", "dev"):
                 self.assertIn(entry["index"], (None, ""), entry)
 
     def test_commit_all_is_audited_against_the_index_being_committed(self):
@@ -503,6 +505,7 @@ class PreCommitHookTests(HookRepositoryTest):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.audit(entries)["staged"], ["internal/app.go"])
         self.assertEqual(self.checks(entries), ["check-go"])
+        self.assertEqual([entry["package"] for entry in entries if entry["tool"] == "dev"], ["./internal"])
         self.assert_children_have_a_clean_git_environment(entries)
 
     def test_a_path_commit_routes_only_the_named_paths(self):
@@ -512,6 +515,7 @@ class PreCommitHookTests(HookRepositoryTest):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.audit(entries)["staged"], ["internal/app.go"])
         self.assertEqual(self.checks(entries), ["check-go"])
+        self.assertEqual([entry["package"] for entry in entries if entry["tool"] == "dev"], ["./internal"])
         self.assert_children_have_a_clean_git_environment(entries)
 
     def test_a_deleted_go_file_still_runs_the_go_gate(self):
@@ -519,6 +523,7 @@ class PreCommitHookTests(HookRepositoryTest):
         result, entries = self.commit("-m", "remove go")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.checks(entries), ["check-go"])
+        self.assertEqual([entry["package"] for entry in entries if entry["tool"] == "dev"], ["./internal"])
         self.assert_children_have_a_clean_git_environment(entries)
 
     def test_an_ordinary_documentation_commit_runs_no_subsystem_gate(self):
@@ -532,7 +537,8 @@ class PreCommitHookTests(HookRepositoryTest):
         # still receive one it can open from any directory.
         self.assertTrue(Path(audit["index"]).is_absolute(), audit)
         self.assertEqual(self.checks(entries), [])
-        self.assertIn("doctor", [entry["tool"] for entry in entries])
+        self.assertIn("repository", [entry["tool"] for entry in entries])
+        self.assertNotIn("doctor", [entry["tool"] for entry in entries])
         self.assert_children_have_a_clean_git_environment(entries)
 
 

@@ -10,7 +10,9 @@ param(
     [switch]$NoBrowser,
     # release/installer: version stamped into the binary. Installer requires an
     # explicit stable version; release defaults to the annotated Git identity.
-    [string]$Version = ''
+    [string]$Version = '',
+    [ValidatePattern('^\./(?:cmd|internal|sdk|examples)(?:/[^\r\n]+)?$')]
+    [string]$GoPackage
 )
 
 Set-StrictMode -Version Latest
@@ -833,7 +835,15 @@ try {
             Push-Location (Join-Path $RepositoryRoot 'web')
             try { Invoke-Checked 'npm' @('run', 'format') } finally { Pop-Location }
         }
-        'check-go' { Invoke-GoCheck }
+        'check-go' {
+            if ($GoPackage -and (Test-Path -LiteralPath $GoPackage -PathType Container)) {
+                Invoke-Checked $GoExecutable @('vet', $GoPackage)
+                Invoke-Checked $GoExecutable @('tool', 'staticcheck', $GoPackage)
+                Invoke-Checked $GoExecutable @('test', $GoPackage)
+            } else {
+                Invoke-GoCheck
+            }
+        }
         'check-web' { Invoke-WebCheck | Out-Null }
         'security' {
             Invoke-GoSecurity

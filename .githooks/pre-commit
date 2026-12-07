@@ -24,20 +24,36 @@ with_commit_index() {
   fi
 }
 
-python "$root/tools/doctor.py"
 with_commit_index python "$root/.github/relkit.pyz" audit --staged
 # Every change routes, deletions and both sides of a rename included: removing
 # a Go file can break the Go build as surely as editing one.
 staged=$(with_commit_index git -C "$root" diff --cached --name-only --no-renames)
 
-if printf '%s\n' "$staged" | grep -Eq '^(cmd/|internal/|go\.(mod|sum)$|tools/|\.githooks/)'; then
-  pwsh -NoLogo -NoProfile -File "$root/tools/dev.ps1" check-go
+python "$root/tools/check_repository.py"
+
+if printf '%s\n' "$staged" | grep -Eq '^(tools/|\.githooks/)'; then
+  # Doctor creates test repositories with their own Git configuration.
+  env -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS pwsh -NoLogo -NoProfile -File "$root/tools/dev.ps1" doctor
 fi
 
-if printf '%s\n' "$staged" | grep -Eq '^(web/|tools/|\.githooks/)'; then
+if printf '%s\n' "$staged" | grep -Eq '^(go\.(mod|sum)$|tools/.*\.go$)'; then
+  pwsh -NoLogo -NoProfile -File "$root/tools/dev.ps1" check-go
+elif printf '%s\n' "$staged" | grep -Eq '^(cmd/|internal/|sdk/|examples/)'; then
+  packages=$(printf '%s\n' "$staged" | awk '/^(cmd|internal|sdk|examples)\// && /\.go$/ { sub(/\/[^/]*$/, ""); print "./" $0 }' | sort -u)
+  if [ -z "$packages" ] ||
+     printf '%s\n' "$staged" | grep -E '^(cmd/|internal/|sdk/|examples/)' | grep -qv '\.go$'; then
+    pwsh -NoLogo -NoProfile -File "$root/tools/dev.ps1" check-go
+  else
+    printf '%s\n' "$packages" | while IFS= read -r package; do
+      pwsh -NoLogo -NoProfile -File "$root/tools/dev.ps1" check-go -GoPackage "$package"
+    done
+  fi
+fi
+
+if printf '%s\n' "$staged" | grep -Eq '^web/'; then
   pwsh -NoLogo -NoProfile -File "$root/tools/dev.ps1" check-web
 fi
 
-if printf '%s\n' "$staged" | grep -Eq '^(desktop/|tools/|\.githooks/)'; then
+if printf '%s\n' "$staged" | grep -Eq '^desktop/'; then
   pwsh -NoLogo -NoProfile -File "$root/tools/dev.ps1" check-desktop
 fi
