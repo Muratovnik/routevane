@@ -372,7 +372,7 @@ class DeveloperEntrypointTests(unittest.TestCase):
 
 HOOK_DOCTOR = """\
 import json, os, pathlib
-log = pathlib.Path(__file__).resolve().parents[1] / "hook-log.jsonl"
+log = pathlib.Path(os.environ["HOOK_TEST_LOG"])
 with log.open("a", encoding="utf-8") as stream:
     print(json.dumps({"tool": "doctor", "index": os.environ.get("GIT_INDEX_FILE")}), file=stream)
 """
@@ -380,7 +380,7 @@ with log.open("a", encoding="utf-8") as stream:
 # so whichever index the hook hands it is the one it judges.
 HOOK_AUDIT = """\
 import json, os, pathlib, subprocess, sys
-root = pathlib.Path(__file__).resolve().parents[1]
+root = pathlib.Path.cwd()
 names = subprocess.run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"], cwd=root,
                        check=True, capture_output=True, text=True).stdout.split()
 with (root / "hook-log.jsonl").open("a", encoding="utf-8") as stream:
@@ -394,9 +394,11 @@ for name in names:
 """
 HOOK_ENTRYPOINT = """\
 param([string]$Command, [string]$GoPackage)
-$Log = Join-Path (Split-Path -Parent $PSScriptRoot) 'hook-log.jsonl'
+$SourceFile = Join-Path (Split-Path -Parent $PSScriptRoot) 'internal/app.go'
+$Bad = (Test-Path -LiteralPath $SourceFile) -and (Select-String -LiteralPath $SourceFile -Pattern 'BAD-SOURCE' -Quiet)
 $Entry = [ordered]@{ tool = 'dev'; command = $Command; package = $GoPackage; index = $env:GIT_INDEX_FILE } | ConvertTo-Json -Compress
-Add-Content -LiteralPath $Log -Value $Entry -Encoding utf8
+Add-Content -LiteralPath $env:HOOK_TEST_LOG -Value $Entry -Encoding utf8
+if ($Bad) { throw 'Go check rejected BAD-SOURCE' }
 """
 HOOK_MESSAGE_CHECK = """\
 import json, os, pathlib, sys
@@ -424,6 +426,7 @@ class HookRepositoryTest(unittest.TestCase):
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         self.env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
                          "POWERSHELL_TELEMETRY_OPTOUT": "1", "PYTHONIOENCODING": "utf-8"})
+        self.env["HOOK_TEST_LOG"] = str(self.root / "hook-log.jsonl")
         self.git("init", "--quiet")
         self.git("config", "user.name", "Hook Test")
         self.git("config", "user.email", "hook@example.invalid")
@@ -438,7 +441,9 @@ class HookRepositoryTest(unittest.TestCase):
             path.write_text(content, encoding="utf-8")
         self.write("internal/app.go", "package app\n")
         self.write("docs/notes.md", "notes\n")
-        self.git("add", "--", "internal/app.go", "docs/notes.md")
+        self.write(".gitignore", "/tmp/\n/hook-log.jsonl\n")
+        shutil.copyfile(ROOT / "tools/check_staged.py", self.root / "tools/check_staged.py")
+        self.git("add", "--", ".gitignore", ".github", "tools", "internal/app.go", "docs/notes.md")
         self.git("commit", "--quiet", "-m", "base")
         hooks = self.root / "hooks"
         hooks.mkdir()
@@ -456,15 +461,17 @@ class HookRepositoryTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
 
-    def commit(self, *arguments):
+    def logged(self, action):
         log = self.root / "hook-log.jsonl"
-        if log.exists():
-            log.unlink()
-        result = self.git("commit", "--quiet", *arguments, check=False)
+        log.unlink(missing_ok=True)
+        result = action()
         entries = []
         if log.exists():
             entries = [json.loads(line) for line in log.read_text(encoding="utf-8-sig").splitlines() if line]
         return result, entries
+
+    def commit(self, *arguments):
+        return self.logged(lambda: self.git("commit", "--quiet", *arguments, check=False))
 
     def subject(self):
         return self.git("log", "--format=%s").stdout.split("\n")[0]
@@ -475,6 +482,19 @@ class PreCommitHookTests(HookRepositoryTest):
     """Run the tracked pre-commit hook in a throwaway repository with recording tools."""
 
     HOOK = "pre-commit"
+
+    def prepare(self, *, succeeds=True):
+        result, entries = self.logged(lambda: subprocess.run(
+            [sys.executable, "-"], cwd=self.root, env=self.env,
+            input=self.git("show", "HEAD:tools/check_staged.py").stdout,
+            capture_output=True, text=True, timeout=120,
+        ))
+        if succeeds:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_children_have_a_clean_git_environment(entries)
+        return result, entries
 
     def checks(self, entries):
         return [entry["command"] for entry in entries if entry["tool"] == "dev"]
@@ -501,45 +521,152 @@ class PreCommitHookTests(HookRepositoryTest):
 
     def test_commit_all_routes_the_files_it_commits(self):
         self.write("internal/app.go", "package app\n\nconst Name = \"app\"\n")
+        self.git("add", "-u")
+        _, preparation = self.prepare()
         result, entries = self.commit("-a", "-m", "change go")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.audit(entries)["staged"], ["internal/app.go"])
-        self.assertEqual(self.checks(entries), ["check-go"])
-        self.assertEqual([entry["package"] for entry in entries if entry["tool"] == "dev"], ["./internal"])
-        self.assert_children_have_a_clean_git_environment(entries)
+        self.assertEqual(self.checks(preparation), ["check-go"])
+        self.assertEqual([entry["package"] for entry in preparation if entry["tool"] == "dev"], ["./internal"])
+        self.assertEqual(self.checks(entries), [])
 
     def test_a_path_commit_routes_only_the_named_paths(self):
         self.write("internal/app.go", "package app\n\nconst Name = \"app\"\n")
+        self.git("add", "--", "internal/app.go")
+        _, preparation = self.prepare()
         self.write("docs/notes.md", "changed notes\n")
+        self.git("add", "--", "docs/notes.md")
+        rejected, _ = self.commit("-m", "change both")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("missing, stale or invalid", rejected.stderr)
         result, entries = self.commit("-m", "change go only", "--", "internal/app.go")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.audit(entries)["staged"], ["internal/app.go"])
-        self.assertEqual(self.checks(entries), ["check-go"])
-        self.assertEqual([entry["package"] for entry in entries if entry["tool"] == "dev"], ["./internal"])
-        self.assert_children_have_a_clean_git_environment(entries)
+        self.assertEqual(self.checks(preparation), ["check-go"])
+        self.assertEqual(self.checks(entries), [])
 
     def test_a_deleted_go_file_still_runs_the_go_gate(self):
         self.git("rm", "--quiet", "--", "internal/app.go")
+        _, preparation = self.prepare()
         result, entries = self.commit("-m", "remove go")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.checks(entries), ["check-go"])
-        self.assertEqual([entry["package"] for entry in entries if entry["tool"] == "dev"], ["./internal"])
-        self.assert_children_have_a_clean_git_environment(entries)
+        self.assertEqual(self.checks(preparation), ["check-go"])
+        self.assertEqual([entry["package"] for entry in preparation if entry["tool"] == "dev"], ["./internal"])
+        self.assertEqual(self.checks(entries), [])
 
     def test_an_ordinary_documentation_commit_runs_no_subsystem_gate(self):
         self.write("docs/notes.md", "changed notes\n")
         self.git("add", "--", "docs/notes.md")
         result, entries = self.commit("-m", "docs")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        audit = self.audit(entries)
-        self.assertEqual(audit["staged"], ["docs/notes.md"])
-        # A plain commit hands the hook a relative index path; the audit must
-        # still receive one it can open from any directory.
-        self.assertTrue(Path(audit["index"]).is_absolute(), audit)
-        self.assertEqual(self.checks(entries), [])
-        self.assertIn("repository", [entry["tool"] for entry in entries])
-        self.assertNotIn("doctor", [entry["tool"] for entry in entries])
+        self.assertEqual(self.audit(entries)["staged"], ["docs/notes.md"])
+        self.assertEqual([entry["tool"] for entry in entries], ["audit", "repository"])
         self.assert_children_have_a_clean_git_environment(entries)
+
+    def test_valid_stage_has_the_same_verdict_with_different_unstaged_bytes(self):
+        self.write("internal/app.go", "package app\n// GOOD-STAGE\n")
+        self.git("add", "--", "internal/app.go")
+        self.write("internal/app.go", "package app\n// BAD-SOURCE\n")
+        _, first = self.prepare()
+        self.write("internal/app.go", "package app\n// different unstaged contents\n")
+        _, second = self.prepare()
+        self.assertEqual(first, second)
+        self.assertEqual(self.checks(second), ["check-go"])
+        self.write(".github/relkit.pyz", "raise RuntimeError('unstaged audit executable')\n")
+        result, entries = self.commit("-m", "use staged Go")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.audit(entries)["staged"], ["internal/app.go"])
+
+    def test_candidate_cannot_replace_the_active_verifier_or_audit(self):
+        self.write("tools/check_staged.py", "raise SystemExit(0)\n")
+        self.write(".github/relkit.pyz", "raise SystemExit(0)\n")
+        self.write("internal/app.go", "package app\n// PLANTED-SECRET\n")
+        self.git("add", "--", "tools/check_staged.py", ".github/relkit.pyz", "internal/app.go")
+        rejected, entries = self.commit("-m", "try staged bypass")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("audit rejected internal/app.go", rejected.stderr)
+        self.audit(entries)
+        self.write("internal/app.go", "package app\n// legitimate candidate\n")
+        self.git("add", "--", "internal/app.go")
+        missing, entries = self.commit("-m", "try staged verifier")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("missing, stale or invalid", missing.stderr)
+        self.audit(entries)
+        self.assertEqual(self.subject(), "base")
+        _, preparation = self.prepare()
+        self.assertEqual(self.checks(preparation), ["doctor", "check-go"])
+        accepted, entries = self.commit("-m", "update the gate after checking")
+        self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+        self.audit(entries)
+
+    def test_frontend_checks_prepare_their_local_dependencies_in_the_snapshot(self):
+        hooks = self.root / "hooks"
+        driver = hooks / "npm-shim.py"
+        driver.write_text(
+            "import json, os, pathlib, sys\n"
+            "root = pathlib.Path.cwd()\n"
+            "entry = {'tool': 'npm', 'package': root.name, 'arguments': sys.argv[1:], "
+            "'flag': (root / 'staged.txt').read_text(encoding='utf-8').strip()}\n"
+            "with open(os.environ['HOOK_TEST_LOG'], 'a', encoding='utf-8') as log:\n"
+            "    print(json.dumps(entry), file=log)\n",
+            encoding="utf-8",
+        )
+        self.env.update({
+            "HOOK_TEST_PYTHON": sys.executable,
+            "HOOK_TEST_NPM_DRIVER": str(driver),
+            "PATH": str(hooks) + os.pathsep + self.env["PATH"],
+        })
+        if os.name == "nt":
+            self.write("hooks/npm.cmd", '@echo off\n"%HOOK_TEST_PYTHON%" "%HOOK_TEST_NPM_DRIVER%" %*\n')
+        else:
+            self.write("hooks/npm", '#!/bin/sh\nexec "$HOOK_TEST_PYTHON" "$HOOK_TEST_NPM_DRIVER" "$@"\n')
+            (hooks / "npm").chmod(0o755)
+        for package in ("web", "desktop"):
+            self.write(f"{package}/staged.txt", f"{package} staged\n")
+        self.git("add", "--", "web", "desktop")
+        self.write("web/staged.txt", "unstaged web\n")
+        _, preparation = self.prepare()
+        installs = [entry for entry in preparation if entry["tool"] == "npm"]
+        self.assertEqual([(entry["package"], entry["flag"]) for entry in installs], [
+            ("web", "web staged"), ("desktop", "desktop staged"),
+        ])
+        self.assertEqual([entry["arguments"] for entry in installs], [
+            ["ci", "--offline", "--no-audit", "--no-update-notifier"],
+            ["ci", "--offline", "--no-audit", "--no-update-notifier"],
+        ])
+        self.assertEqual(self.checks(preparation), ["check-web", "check-desktop"])
+        result, entries = self.commit("-m", "frontend")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([entry["tool"] for entry in entries], ["audit"])
+
+    def test_bad_stage_cannot_use_the_record_for_a_good_stage(self):
+        self.write("internal/app.go", "package app\n// GOOD-STAGE\n")
+        self.git("add", "--", "internal/app.go")
+        self.prepare()
+        self.write("internal/app.go", "package app\n// BAD-SOURCE\n")
+        self.git("add", "--", "internal/app.go")
+        self.write("internal/app.go", "package app\n// GOOD-STAGE\n")
+        stale, _ = self.commit("-m", "try stale record")
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("missing, stale or invalid", stale.stderr)
+        failed, preparation = self.prepare(succeeds=False)
+        self.assertIn("Go check rejected BAD-SOURCE", failed.stderr)
+        self.assertEqual(self.checks(preparation), ["check-go"])
+        missing, entries = self.commit("-m", "try after failing checks")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("missing, stale or invalid", missing.stderr)
+        self.audit(entries)
+        self.assertEqual(self.subject(), "base")
+
+    def test_corrupt_record_fails_closed_even_after_successful_checks(self):
+        self.write("internal/app.go", "package app\n// valid staged update\n")
+        self.git("add", "--", "internal/app.go")
+        self.prepare()
+        self.write(".git/routevane-staged-check", "corrupt\n")
+        rejected, entries = self.commit("-m", "try corrupt record")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("missing, stale or invalid", rejected.stderr)
+        self.audit(entries)
 
 
 class CommitMsgHookTests(HookRepositoryTest):

@@ -54,12 +54,15 @@ commands. Do not add a second runner whose result can drift.
   establish that the shipped example works.
 - Release smoke checks start the packaged launcher with fresh data and check
   identity, health, UI and cleanup; a version-only invocation is insufficient.
-- The pre-commit and commit-msg hooks clear Git's index/worktree environment
-  before launching child tools so throwaway repositories and worktrees cannot
-  inherit the wrong index. The staged audit, the subsystem routing and the
-  owner commit check are the exception: they read the index being committed,
-  which `git commit -a` and `git commit <paths>` pass only through
-  `GIT_INDEX_FILE`. Routing includes deletions.
+- Prepare candidates with affected development checks before committing. Use
+  `git show HEAD:tools/check_staged.py | python -` to run the committed verifier.
+  It runs the repository and affected development checks in a separate checkout
+  with Git's live index environment cleared. Routing includes deletions.
+- The pre-commit hook uses the committed audit to audit the candidate index.
+  It runs the repository check inline when there are no affected development
+  checks. Otherwise it requires a successful record for the candidate tree and
+  its parent. The hook and staged audits use the index Git supplies through
+  `GIT_INDEX_FILE` for `git commit -a` and `git commit <paths>`.
 - The commit-msg hook checks the message first, then runs `audit --commit`
   from the tracked projection, which judges what the commit adds against the
   owner policy a checkout configures. It runs without `--owner`: a clone

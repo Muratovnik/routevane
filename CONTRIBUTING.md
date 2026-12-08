@@ -69,6 +69,36 @@ npm security checks without rebuilding. Registry failures are errors, not clean
 reports. Use `npm explain <package>` in the affected package directory to trace a
 finding and review a compatible update; do not use `npm audit fix --force`.
 
+## Check a staged commit
+
+Stage the exact files you intend to commit. For changes that affect a product
+or tooling check, prepare the staged tree before committing.
+
+```powershell
+git show HEAD:tools/check_staged.py | python -
+git commit
+```
+
+The command runs the applicable development checks in a temporary Git checkout
+and records their success for the tree and its parent. A documentation-only
+commit can skip this preparation. The hook runs the staged audit and repository
+check directly for those changes.
+
+Web and desktop preparation installs dependencies into the temporary checkout
+with npm's offline package resolution. Populate the cache through the normal
+setup commands before retrying a cache miss. This npm setting applies to package
+resolution. Dependency scripts can make their own requests and the development
+checks still run their registry audits. Web checks use the pinned Chromium from
+setup.
+
+The hook uses the committed verifier and audit program to check the candidate.
+If you stage a change or update the parent commit, prepare the new candidate.
+For path-limited commits or Git's automatic staging options, the record must
+match the tree Git actually prepares. Use the staged workflow above when those
+options would produce a different tree. After switching to a revision with a
+different hook, run that revision's hook installation command. When backporting
+this hook, apply the verifier commit before the hook update.
+
 ## Run and build
 
 ### Desktop application
