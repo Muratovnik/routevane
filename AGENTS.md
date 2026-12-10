@@ -60,9 +60,10 @@ hard-to-reverse technical choice as an ADR.
   the previous valid artifact.
 - The Go core and CLI remain one binary, independently usable without Electron.
   The desktop package adds Electron and owns one child instance of that same
-  binary (ADR 0037). Do not add worker/API binaries, external
-  plugin hosting, PostgreSQL, Redis, Prometheus, or OpenTelemetry without the
-  measured milestone requirement.
+  binary (ADR 0037). The existing external plugin host runs operator-installed
+  plugins (ADRs 0009 and 0046). Extending that host or adding worker/API
+  binaries, PostgreSQL, Redis, Prometheus, or OpenTelemetry requires a
+  measured milestone need.
 
 Read `.agents/rules/go-architecture.md` before changing Go product code,
 `.agents/rules/web-architecture.md` before changing `web/src`,

@@ -54,8 +54,10 @@ commands. Do not add a second runner whose result can drift.
   establish that the shipped example works.
 - Release smoke checks start the packaged launcher with fresh data and check
   identity, health, UI and cleanup; a version-only invocation is insufficient.
-- The pre-commit hook clears Git's index/worktree environment before launching
-  child tools so throwaway repositories and worktrees cannot inherit the wrong
-  index. The staged audit and the subsystem routing are the exception: they
-  read the index being committed, which `git commit -a` and `git commit
-  <paths>` pass only through `GIT_INDEX_FILE`. Routing includes deletions.
+- The installed pre-commit hook reads Git's committing index, including the
+  temporary index used by path commits and `git commit -a`. It audits that
+  index with the parent's pinned release-kit. It checks out the same tree
+  into a disposable local clone under `tmp/staged-check/` and runs the
+  doctor and routed subsystem checks there. The snapshot uses its own Git
+  environment and npm installs. Only the pinned browser cache is shared.
+  Recheck the index tree and parent before accepting the result.

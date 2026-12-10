@@ -1,43 +1,77 @@
 #!/bin/sh
 set -eu
 
-root=$(git rev-parse --show-toplevel)
-# `git commit -a` and `git commit <paths>` prepare a separate index and hand
-# it to this hook in GIT_INDEX_FILE; the default index still holds the old
-# state. The audit and the subsystem routing must judge the index that is being
-# committed, so it is kept for those two commands only. Git runs the hook from
-# the top of the working tree, so a relative value is resolved against it.
-commit_index=${GIT_INDEX_FILE-}
-case $commit_index in
-  '' | /* | [A-Za-z]:[\\/]*) ;;
-  *) commit_index=$root/$commit_index ;;
-esac
-# Every other child starts from a clean Git environment, so throwaway
-# repositories and worktrees cannot inherit this repository's index.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+# The installed hook owns the snapshot. An edited worktree copy of a checker
+# must never decide whether a different set of staged bytes can be committed.
+exec python -I - <<'PY'
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
 
-with_commit_index() {
-  if [ -n "$commit_index" ]; then
-    env GIT_INDEX_FILE="$commit_index" "$@"
-  else
-    "$@"
-  fi
-}
+root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()).resolve()
+env = os.environ.copy()
+index = env.get("GIT_INDEX_FILE")
+for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"):
+    env.pop(key, None)
+indexed = env.copy()
+if index:
+    indexed["GIT_INDEX_FILE"] = str((root / index).resolve())
 
-python "$root/tools/doctor.py"
-with_commit_index python "$root/.github/relkit.pyz" audit --staged
-# Every change routes, deletions and both sides of a rename included: removing
-# a Go file can break the Go build as surely as editing one.
-staged=$(with_commit_index git -C "$root" diff --cached --name-only --no-renames)
+def git(*args, cwd=root, child_env=env):
+    return subprocess.check_output(["git", *args], cwd=cwd, env=child_env)
 
-if printf '%s\n' "$staged" | grep -Eq '^(cmd/|internal/|go\.(mod|sum)$|tools/|\.githooks/)'; then
-  pwsh -NoLogo -NoProfile -File "$root/tools/dev.ps1" check-go
-fi
+def run(*args, cwd, child_env=env):
+    subprocess.run(args, cwd=cwd, env=child_env, check=True)
 
-if printf '%s\n' "$staged" | grep -Eq '^(web/|tools/|\.githooks/)'; then
-  pwsh -NoLogo -NoProfile -File "$root/tools/dev.ps1" check-web
-fi
+def candidate():
+    return git("write-tree", child_env=indexed).strip()
 
-if printf '%s\n' "$staged" | grep -Eq '^(desktop/|tools/|\.githooks/)'; then
-  pwsh -NoLogo -NoProfile -File "$root/tools/dev.ps1" check-desktop
-fi
+tree = candidate()
+parent = git("rev-parse", "HEAD").strip()
+files = git("diff-tree", "-r", "--no-renames", "--name-only", "-z", parent.decode(), tree.decode()).split(b"\0")
+shared = any(path.startswith((b"tools/", b".githooks/")) for path in files)
+go = shared or any(path.startswith((b"internal/", b"cmd/", b"sdk/", b"examples/")) or path in (b"go.mod", b"go.sum") for path in files)
+web = shared or any(path.startswith(b"web/") for path in files)
+desktop = shared or any(path.startswith(b"desktop/") for path in files)
+scratch = root / "tmp" / "staged-check"
+if scratch.resolve() != scratch:
+    sys.exit("pre-commit scratch path must stay in the checkout")
+run("git", "check-ignore", "-q", "--", "tmp/staged-check/probe", cwd=root)
+scratch.mkdir(parents=True, exist_ok=True)
+
+with tempfile.TemporaryDirectory(prefix="run-", dir=scratch) as temporary:
+    directory = Path(temporary)
+    snapshot = directory / "source"
+    run("git", "clone", "--quiet", "--shared", "--no-checkout", "--", str(root), str(snapshot), cwd=root)
+    git("read-tree", "--reset", "-u", tree.decode(), cwd=snapshot)
+    if git("write-tree", cwd=snapshot).strip() != tree:
+        sys.exit("pre-commit snapshot differs from the committing index")
+
+    # The auditor opens a frozen copy of the committing index. Its owner
+    # policy and cache belong to the original checkout. A concurrent git add
+    # cannot change the bytes audited or the choice of subsystem gates.
+    auditor = directory / "relkit.pyz"
+    auditor.write_bytes(git("show", parent.decode() + ":.github/relkit.pyz"))
+    audit_env = dict(env, GIT_INDEX_FILE=str(snapshot / ".git" / "index"))
+    run(sys.executable, str(auditor), "audit", "--staged", cwd=root, child_env=audit_env)
+    run(sys.executable, "tools/doctor.py", cwd=snapshot)
+
+    if web or desktop:
+        if not env.get("PLAYWRIGHT_BROWSERS_PATH"):
+            worktrees = git("-c", "core.quotePath=false", "worktree", "list", "--porcelain", "-z")
+            primary = os.fsdecode(worktrees.split(b"\0", 1)[0].removeprefix(b"worktree "))
+            env["PLAYWRIGHT_BROWSERS_PATH"] = str(Path(primary) / ".cache" / "browsers")
+        npm = shutil.which("npm", path=env.get("PATH"))
+        for project, needed in (("web", web or desktop), ("desktop", desktop)):
+            if needed and (snapshot / project / "package.json").is_file():
+                run(npm or "npm", "ci", cwd=snapshot / project)
+    for command, needed in (("check-go", go), ("check-web", web), ("check-desktop", desktop)):
+        if needed:
+            run("pwsh", "-NoLogo", "-NoProfile", "-File", str(snapshot / "tools/dev.ps1"), command, cwd=snapshot)
+
+if candidate() != tree or git("rev-parse", "HEAD").strip() != parent:
+    sys.exit("staged tree or parent changed during pre-commit; repeat the checks")
+PY

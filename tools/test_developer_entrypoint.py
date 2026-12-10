@@ -17,6 +17,8 @@ if GO is None and os.name == "nt":
     fallback = Path(r"C:\Program Files\Go\bin\go.exe")
     if fallback.is_file():
         GO = str(fallback)
+# Import function definitions only. Set each helper dependency here explicitly: running
+# the script body would start its command dispatcher against the real checkout.
 DRIVER = r"""
 param([string]$Source, [string]$Checkout, [string]$Operation, [string]$GoPath, [string]$Target)
 Set-StrictMode -Version Latest
@@ -32,6 +34,7 @@ foreach ($Definition in $Syntax.FindAll({ param($Node) $Node -is [Management.Aut
 }
 switch ($Operation) {
     'install' { Install-Hooks }
+    'browser-cache' { Get-RoutevaneBrowserCache }
     'assert' { Assert-RoutevaneHooksCurrent }
     'formatter' {
         $Formatter = Get-RoutevaneGoFormatter
@@ -73,10 +76,10 @@ class DeveloperEntrypointTests(unittest.TestCase):
         return subprocess.run(["git", *arguments], cwd=self.root, env=self.env,
                               check=True, capture_output=True, text=True, timeout=15)
 
-    def helper(self, operation, *, go="unused", target="unused"):
+    def helper(self, operation, *, go="unused", target="unused", checkout=None):
         return subprocess.run(
             [PWSH, "-NoLogo", "-NoProfile", "-File", str(self.driver),
-             str(ROOT / "tools/dev.ps1"), str(self.root), operation, str(go), str(target)],
+             str(ROOT / "tools/dev.ps1"), str(checkout or self.root), operation, str(go), str(target)],
             cwd=self.root, env=self.env, capture_output=True, text=True, timeout=20,
         )
 
@@ -201,6 +204,50 @@ class DeveloperEntrypointTests(unittest.TestCase):
         self.assertIn("gofmt is required", rejected.stdout + rejected.stderr)
         self.assertIn(malformed.name, rejected.stdout + rejected.stderr)
         self.assertEqual(malformed.read_bytes(), original.encode("utf-8"))
+
+    def test_installed_heavy_gate_owns_the_outer_check_and_its_refusal(self):
+        entrypoint, bin_dir = self.entrypoint_with_path_probe()
+        (bin_dir / "heavy-gate.ps1").write_text(
+            "ConvertTo-Json -Compress -InputObject @($args)\nexit 75\n", encoding="utf-8")
+        env = {**self.env, "PATH": os.pathsep.join([str(bin_dir), self.env["PATH"]])}
+        for verb in ("check", "test-browser"):
+            result = subprocess.run([PWSH, "-NoProfile", "-File", str(entrypoint), verb],
+                                    env=env, cwd=self.root, capture_output=True, text=True, timeout=15)
+            self.assertEqual(75, result.returncode, result.stdout + result.stderr)
+            arguments = json.loads(result.stdout)
+            self.assertEqual(["run", "--kind", verb, "--"], arguments[:4])
+            self.assertEqual(["pwsh", "-NoLogo", "-NoProfile", "-File", str(entrypoint),
+                              verb, "-InsideHeavyGate"], arguments[-7:])
+
+    def test_granted_worker_count_reaches_the_child_without_reentering_the_gate(self):
+        entrypoint, bin_dir = self.entrypoint_with_path_probe()
+        self.assert_ok(self.helper("install"))
+        (bin_dir / "heavy-gate.ps1").write_text(
+            "if ($env:HEAVY_GATE_K) { exit 75 }\n"
+            "$env:HEAVY_GATE_K = 2\n"
+            "if ($args[3] -ne '--') { exit 64 }\n"
+            "$childArgs = $args[5..($args.Count - 1)]\n"
+            "& $args[4] @childArgs\nexit $LASTEXITCODE\n", encoding="utf-8")
+        (entrypoint.parent / "doctor.py").write_text(
+            "import json, os\nprint(json.dumps({'flags': os.environ['GOFLAGS']}))\n"
+            "raise SystemExit(29)\n", encoding="utf-8")
+        env = {**self.env, "HEAVY_GATE_K": "", "GOFLAGS": "-trimpath",
+               "PATH": os.pathsep.join([str(bin_dir), self.env["PATH"]])}
+        result = subprocess.run([PWSH, "-NoProfile", "-File", str(entrypoint), "check"],
+                                env=env, cwd=self.root, capture_output=True, text=True, timeout=15)
+        self.assertIn('{"flags": "-trimpath -p=2"}', result.stdout, result.stderr)
+        self.assertIn("Command failed with exit code 29", result.stderr)
+
+    def test_browser_cache_is_shared_with_the_primary_checkout(self):
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "--allow-empty", "-m", "fixture")
+        linked = self.root / "linked checkout"
+        self.git("worktree", "add", "--detach", str(linked), "HEAD")
+        for checkout in (self.root, linked):
+            with self.subTest(checkout=checkout):
+                result = self.helper("browser-cache", checkout=checkout)
+                self.assert_ok(result)
+                self.assertEqual(self.root / ".cache" / "browsers", Path(result.stdout.strip()))
 
     def test_active_hooks_path_is_checked_and_installation_populates_it(self):
         self.assert_ok(self.helper("install"))
@@ -372,7 +419,7 @@ class DeveloperEntrypointTests(unittest.TestCase):
 
 HOOK_DOCTOR = """\
 import json, os, pathlib
-log = pathlib.Path(__file__).resolve().parents[1] / "hook-log.jsonl"
+log = pathlib.Path(os.environ["HOOK_LOG"])
 with log.open("a", encoding="utf-8") as stream:
     print(json.dumps({"tool": "doctor", "index": os.environ.get("GIT_INDEX_FILE")}), file=stream)
 """
@@ -380,10 +427,10 @@ with log.open("a", encoding="utf-8") as stream:
 # so whichever index the hook hands it is the one it judges.
 HOOK_AUDIT = """\
 import json, os, pathlib, subprocess, sys
-root = pathlib.Path(__file__).resolve().parents[1]
+root = pathlib.Path.cwd()
 names = subprocess.run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"], cwd=root,
                        check=True, capture_output=True, text=True).stdout.split()
-with (root / "hook-log.jsonl").open("a", encoding="utf-8") as stream:
+with pathlib.Path(os.environ["HOOK_LOG"]).open("a", encoding="utf-8") as stream:
     print(json.dumps({"tool": "audit", "arguments": sys.argv[1:],
                       "index": os.environ.get("GIT_INDEX_FILE"), "staged": names}), file=stream)
 for name in names:
@@ -394,9 +441,11 @@ for name in names:
 """
 HOOK_ENTRYPOINT = """\
 param([string]$Command)
-$Log = Join-Path (Split-Path -Parent $PSScriptRoot) 'hook-log.jsonl'
+$Log = $env:HOOK_LOG
 $Entry = [ordered]@{ tool = 'dev'; command = $Command; index = $env:GIT_INDEX_FILE } | ConvertTo-Json -Compress
 Add-Content -LiteralPath $Log -Value $Entry -Encoding utf8
+if ((Test-Path 'internal/app.go') -and (Select-String -Quiet -LiteralPath 'internal/app.go' -Pattern 'FAIL-GATE')) { exit 19 }
+if (Test-Path 'foreign-untracked.go') { exit 20 }
 """
 
 
@@ -411,6 +460,7 @@ class PreCommitHookTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env["HOOK_LOG"] = str(self.root / "hook-log.jsonl")
         self.env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
                          "POWERSHELL_TELEMETRY_OPTOUT": "1", "PYTHONIOENCODING": "utf-8"})
         self.git("init", "--quiet")
@@ -424,7 +474,8 @@ class PreCommitHookTests(unittest.TestCase):
             path.write_text(content, encoding="utf-8")
         self.write("internal/app.go", "package app\n")
         self.write("docs/notes.md", "notes\n")
-        self.git("add", "--", "internal/app.go", "docs/notes.md")
+        self.write(".gitignore", "tmp/\nhooks/\nhook-log.jsonl\n")
+        self.git("add", "--", "internal/app.go", "docs/notes.md", "tools", ".github", ".gitignore")
         self.git("commit", "--quiet", "-m", "base")
         hooks = self.root / "hooks"
         hooks.mkdir()
@@ -498,6 +549,38 @@ class PreCommitHookTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.checks(entries), ["check-go"])
         self.assert_children_have_a_clean_git_environment(entries)
+
+    def test_go_gate_reads_the_index_and_ignores_foreign_untracked_files(self):
+        self.write("internal/app.go", "package app\n// valid staged candidate\n")
+        self.git("add", "--", "internal/app.go")
+        self.write("internal/app.go", "FAIL-GATE\n")
+        self.write("foreign-untracked.go", "unrelated concurrent edit\n")
+        self.write("tools/doctor.py", "raise SystemExit(23)\n")
+        result, entries = self.commit("-m", "stage valid Go only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.checks(entries), ["check-go"])
+        self.assertEqual((self.root / "internal/app.go").read_text(), "FAIL-GATE\n")
+
+    def test_linked_worktree_uses_its_own_candidate_while_the_main_index_is_dirty(self):
+        self.git("config", "core.hooksPath", str(self.root / "hooks"))
+        linked = self.root / "tmp" / "linked checkout"
+        self.git("worktree", "add", "--detach", str(linked), "HEAD")
+        self.write("internal/app.go", "FAIL-GATE\n")
+        self.git("add", "--", "internal/app.go")
+        (linked / "internal/app.go").write_text("package app\n// linked candidate\n", encoding="utf-8")
+        result = self.git("-C", str(linked), "commit", "-a", "-m", "linked change", check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("show", ":internal/app.go").stdout, "FAIL-GATE\n")
+        self.assertIn("linked candidate", self.git("-C", str(linked), "show", "HEAD:internal/app.go").stdout)
+
+    def test_valid_unstaged_bytes_cannot_hide_a_broken_staged_candidate(self):
+        self.write("internal/app.go", "FAIL-GATE\n")
+        self.git("add", "--", "internal/app.go")
+        self.write("internal/app.go", "package app\n")
+        result, entries = self.commit("-m", "broken staged Go")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.checks(entries), ["check-go"])
+        self.assertEqual(self.git("show", ":internal/app.go").stdout, "FAIL-GATE\n")
 
     def test_an_ordinary_documentation_commit_runs_no_subsystem_gate(self):
         self.write("docs/notes.md", "changed notes\n")

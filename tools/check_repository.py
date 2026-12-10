@@ -159,11 +159,39 @@ def scanner_problems(root: Path) -> list[str]:
     ]
 
 
+def fixture_address_problems(root: Path, paths: list[str]) -> list[str]:
+    """Keep test traffic away from the default LAN gateway."""
+    address = re.compile(r"(?<!\d)192\.168\.1\.1(?!\d)")
+    example = re.compile(
+        r"""await expect\(keeneticAddress\)\.toHaveAttribute\(\s*['"]placeholder['"],"""
+        r"""\s*['"]http://192\.168\.1\.1['"],?\s*\)"""
+    )
+    failures = []
+    for relative in paths:
+        source = root / relative
+        if not (relative.endswith("_test.go") or relative.startswith("tools/test_")
+                or {"testdata", "tests", "fixtures"} & set(Path(relative).parts[:-1])):
+            continue
+        if source.is_symlink() or not source.is_file():
+            continue
+        content = source.read_bytes()
+        if b"\0" in content:
+            continue
+        body = content.decode("utf-8", errors="replace")
+        if relative == "web/tests/e2e/connections.spec.ts":
+            body = example.sub(lambda m: "\n" * m[0].count("\n"), body, count=1)
+        for line, value in enumerate(body.splitlines(), start=1):
+            if address.search(value):
+                failures.append(f"{relative}:{line}: use a TEST-NET address in fixtures")
+    return failures
+
+
 def main() -> int:
     paths = repository_paths(ROOT)
     failures = (
         publication_path_problems(ROOT, paths) + documentation_problems(ROOT, paths)
         + documentation_status_problems(ROOT, paths)
+        + fixture_address_problems(ROOT, paths)
         + version_problems(ROOT) + scanner_problems(ROOT)
     )
     for failure in failures:

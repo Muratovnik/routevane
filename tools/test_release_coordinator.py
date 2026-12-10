@@ -1,5 +1,6 @@
 """Project-owned managed-release and native archive selection contracts."""
 
+import os
 import re
 import socket
 import tempfile
@@ -90,6 +91,32 @@ class ManagedReleaseContracts(unittest.TestCase):
             with self.subTest(system=system, machine=machine), patch("release_smoke.platform.system", return_value=system), patch("release_smoke.platform.machine", return_value=machine):
                 with self.assertRaisesRegex(ValueError, "no shipped native archive"):
                     release_smoke.native_target()
+
+    def test_windows_with_no_machine_uses_the_native_architecture_environment(self):
+        for variables, expected in [
+            ({"PROCESSOR_ARCHITEW6432": "ARM64", "PROCESSOR_ARCHITECTURE": "x86"}, "windows-arm64"),
+            ({"PROCESSOR_ARCHITECTURE": "AMD64"}, "windows-amd64"),
+            ({"PROCESSOR_ARCHITECTURE": "x86"}, None),
+        ]:
+            with self.subTest(variables=variables), patch("release_smoke.platform.system", return_value="Windows"), patch("release_smoke.platform.machine", return_value=""), patch.dict("os.environ", variables, clear=True):
+                if expected is None:
+                    with self.assertRaisesRegex(ValueError, "no shipped native archive"):
+                        release_smoke.native_target()
+                else:
+                    self.assertEqual(expected, release_smoke.native_target())
+
+    def test_empty_windows_environment_uses_native_machine_or_reports_the_query_failure(self):
+        with patch("release_smoke.platform.system", return_value="Windows"), patch("release_smoke.platform.machine", return_value=""), patch.dict("os.environ", {}, clear=True):
+            with patch("release_smoke.native_windows_machine", return_value="arm64"):
+                self.assertEqual("windows-arm64", release_smoke.native_target())
+            with patch("release_smoke.native_windows_machine", side_effect=OSError("fixture")):
+                with self.assertRaisesRegex(ValueError, "could not identify"):
+                    release_smoke.native_target()
+
+    @unittest.skipUnless(os.name == "nt", "requires the Windows native architecture API")
+    def test_windows_native_query_selects_a_shipped_archive_without_environment(self):
+        with patch("release_smoke.platform.machine", return_value=""), patch.dict("os.environ", {}, clear=True):
+            self.assertIn(release_smoke.native_target(), {"windows-amd64", "windows-arm64"})
 
     def test_new_config_command_and_old_ci_command_call_same_smoke(self):
         scratch = ROOT / "tmp"

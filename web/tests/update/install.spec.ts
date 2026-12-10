@@ -25,6 +25,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { runInstaller } from './support/installer'
 import { isolatedProductEnvironment } from '../e2e/support/environment'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -51,6 +52,21 @@ const exists = async (path: string) => {
     return false
   }
 }
+
+const runSilentInstaller = async (
+  installer: string,
+  installDir: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> =>
+  runInstaller({
+    executable: installer,
+    args: ['/S', `/D=${installDir}`],
+    env,
+    timeoutMs: 90_000,
+    installDir,
+    outputDirectory: test.info().outputDir,
+    name: basename(installer, '.exe'),
+  })
 
 /** The version the running core reports to the window it serves. */
 const reportedVersion = (page: Page): Promise<string> =>
@@ -265,10 +281,10 @@ test('installed app rejects a damaged update, retries, restarts into the new ver
         },
       )
     }
-    await exec(
+    await runSilentInstaller(
       join(first, 'Routevane-0.0.1-x64-setup.exe'),
-      ['/S', `/D=${installDir}`],
-      { env, windowsHide: true, timeout: 90000 },
+      installDir,
+      env,
     )
     await expect.poll(() => exists(exe), { timeout: 30000 }).toBe(true)
     app = await electron.launch({ executablePath: exe, env })
@@ -300,14 +316,10 @@ test('installed app rejects a damaged update, retries, restarts into the new ver
     await app.close()
     app = undefined
     // The same installer also supports a manual upgrade over an existing install.
-    await exec(
+    await runSilentInstaller(
       join(middle, 'Routevane-0.0.2-x64-setup.exe'),
-      ['/S', `/D=${installDir}`],
-      {
-        env,
-        windowsHide: true,
-        timeout: 90000,
-      },
+      installDir,
+      env,
     )
     app = await electron.launch({ executablePath: exe, env })
     page = await app.firstWindow()
