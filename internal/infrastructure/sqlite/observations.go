@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Muratovnik/routevane/internal/application"
 	"github.com/Muratovnik/routevane/internal/domain"
 )
 
@@ -34,6 +35,20 @@ func (s *Store) ApplySuccess(ctx context.Context, cycle SuccessCycle) error {
 	relations, err := canonicalCycleRelations(cycle)
 	if err != nil {
 		return fail(err)
+	}
+	// A complete rule file supersedes its previous contents. Preserve the
+	// history used for freshness and do not expire other feeds or DNS answers.
+	if cycle.ReplaceSightings {
+		var later bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM source_runs WHERE list_id=? AND source_id=? AND source_revision=? AND status='success' AND completed_at_ns>?)`, cycle.ListID, cycle.SourceID, cycle.SourceRevision, cycle.CompletedAt.UnixNano()).Scan(&later); err != nil {
+			return fail(err)
+		}
+		if later {
+			return fail(application.ErrBuildSuperseded)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sightings SET valid_until_ns=min(valid_until_ns,?) WHERE list_id=? AND source_id=? AND source_revision=? AND last_seen_ns<=?`, cycle.CompletedAt.UnixNano(), cycle.ListID, cycle.SourceID, cycle.SourceRevision, cycle.CompletedAt.UnixNano()); err != nil {
+			return fail(fmt.Errorf("expire replaced feed: %w", err))
+		}
 	}
 	for _, sighting := range sightings {
 		resourceID, err := upsertResource(ctx, tx, sighting.Resource, cycle.CompletedAt)

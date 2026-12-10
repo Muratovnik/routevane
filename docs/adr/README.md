@@ -92,3 +92,7 @@ Later clauses replace only the scope they name, not every invariant in an earlie
 | [ADR 0058: sign in to KeeneticOS 5.2 with its newer login](./0058-keeneticos-5-2-login.md) | adopted |
 | [ADR 0059: saving a router password checks it with a read-only login first](./0059-saving-a-password-checks-it-first.md) | adopted |
 | [ADR 0060: retiring a format can remove what it delivered](./0060-retiring-a-format-can-remove-what-it-delivered.md) | adopted |
+| [ADR 0061: an output can require the tunnel for a list](./0061-keenetic-fqdn-list-route-policy.md) | adopted |
+| [ADR 0062: mixed entries and linked sources in custom lists](./0062-mixed-custom-lists.md) | adopted |
+| [ADR 0063: use a Keenetic-issued token for device access](./0063-keenetic-issued-access-tokens.md) | adopted |
+| [ADR 0064: use maintained Nuxt UI controls behind the shared components](./0064-use-maintained-nuxt-ui-controls.md) | adopted |

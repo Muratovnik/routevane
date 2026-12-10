@@ -48,23 +48,46 @@ let stopped = false
 let failed = false
 let requestedExitCode = 0
 let updates
+let unsavedComposition = false
 let updateTimer
 const recovery = createRecovery()
 
-function ownsUpdateRequest(event) {
+function ownsWindowRequest(event) {
   return (
     event.sender === window?.webContents &&
     event.senderFrame === event.sender.mainFrame &&
     isAppURL(event.senderFrame?.url)
   )
 }
+ipcMain.on('composition:dirty', (event, dirty) => {
+  if (ownsWindowRequest(event) && typeof dirty === 'boolean')
+    unsavedComposition = dirty
+})
+
+function confirmDiscard() {
+  if (!unsavedComposition || !window || window.isDestroyed()) return true
+  const ru = app.getLocale().startsWith('ru')
+  foreground()
+  return (
+    dialog.showMessageBoxSync(window, {
+      type: 'question',
+      title: 'Routevane',
+      message: ru
+        ? 'Уйти без сохранения изменений состава?'
+        : 'Leave without saving changes to the composition?',
+      buttons: ru ? ['Остаться', 'Уйти'] : ['Stay', 'Leave'],
+      defaultId: 0,
+      cancelId: 0,
+    }) === 1
+  )
+}
 ipcMain.handle('updates:state', (event, ...args) => {
-  if (!ownsUpdateRequest(event) || args.length)
+  if (!ownsWindowRequest(event) || args.length)
     throw new Error('request_rejected')
   return updates?.snapshot() ?? { status: 'disabled' }
 })
 ipcMain.handle('updates:apply', (event, ...args) => {
-  if (!ownsUpdateRequest(event) || args.length)
+  if (!ownsWindowRequest(event) || args.length)
     throw new Error('request_rejected')
   void updates?.apply()
 })
@@ -238,7 +261,16 @@ async function start() {
   window.webContents.on('will-attach-webview', (event) =>
     event.preventDefault(),
   )
-  window.webContents.on('render-process-gone', () => failure())
+  window.webContents.on('will-prevent-unload', (event) => {
+    if (quitting || confirmDiscard()) event.preventDefault()
+  })
+  window.webContents.on('render-process-gone', () => {
+    unsavedComposition = false
+    failure()
+  })
+  window.webContents.on('did-navigate', () => {
+    unsavedComposition = false
+  })
   window.webContents.on('did-finish-load', () => recovery.loaded())
   window.webContents.on(
     'did-fail-load',
@@ -330,6 +362,7 @@ async function start() {
       install: async () => {
         // Stop owned work BEFORE NSIS may replace the Go executable or files.
         // Normal Quit never installs a cached update without a fresh click.
+        if (!confirmDiscard()) return false
         quitting = true
         await backend.stop()
         stopped = true
@@ -393,7 +426,7 @@ async function connectBackend(options) {
 app.on('before-quit', (event) => {
   if (stopped) return
   event.preventDefault()
-  if (quitting) return
+  if (quitting || !confirmDiscard()) return
   quitting = true
   updates?.close()
   clearInterval(updateTimer)

@@ -10,7 +10,7 @@ import { expect, type Page } from '@playwright/test'
 
 import { assertNoOverflow, audit } from './support/audits'
 import { englishCopy } from './support/copy'
-import { buildProfile, pressSegment, statesFlow } from './support/flows'
+import { buildProfile, statesFlow } from './support/flows'
 import {
   addConnectionField,
   linkTo,
@@ -18,7 +18,6 @@ import {
   nameField,
   profileOutputsCell,
   scheduleField,
-  segmentOption,
 } from './support/queries'
 import { test } from './support/served-product'
 
@@ -197,8 +196,8 @@ test('an archived profile leaves the shelf, keeps its file, and comes back whole
   await page.getByRole('link', { name: 'Profiles' }).first().click()
   await page.waitForURL(`${origin}/`)
   await expect(shelfRow).toHaveCount(0)
-  await expect(segmentOption(page, 'Archive 1')).toHaveCount(1)
-  await pressSegment(page, 'Archive 1')
+  await expect(page.getByRole('button', { name: 'Archive 1' })).toHaveCount(1)
+  await page.getByRole('button', { name: 'Archive 1', exact: true }).click()
   const archivedRow = page
     .getByRole('row')
     .filter({ has: linkTo(page, `/profiles/${profileId}`) })
@@ -218,7 +217,9 @@ test('an archived profile leaves the shelf, keeps its file, and comes back whole
     .getByRole('menuitem', { name: 'Export to file' })
     .click()
   await expect(
-    menuPanel(page).last().getByRole('menuitem', { name: 'BAT · routes' }),
+    menuPanel(page)
+      .last()
+      .getByRole('menuitem', { name: 'Static IPv4 routes (BAT)' }),
   ).toBeVisible()
   await page.keyboard.press('Escape')
 
@@ -236,7 +237,7 @@ test('an archived profile leaves the shelf, keeps its file, and comes back whole
   await menuPanel(page).getByRole('menuitem', { name: 'Restore' }).click()
   await expect(shelfRow).toHaveCount(1)
   expect(mutations).toEqual([`/v1/profiles/${profileId}/restore`])
-  await expect(page.getByRole('radio')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Archive \d/ })).toHaveCount(0)
   expect(await archivedCount(page, origin)).toBe(0)
 
   expect(pageErrors).toEqual([])
@@ -266,18 +267,18 @@ test('archiving from the shelf offers an undo that puts the profile back', async
   await menuPanel(page).getByRole('menuitem', { name: 'Archive' }).click()
 
   const notice = page
-    .getByRole('status')
+    .getByRole('listitem')
     .filter({ hasText: 'moved to the archive' })
   await expect(notice).toContainText(
     'Profile “Discord, YouTube” moved to the archive',
   )
   await expect(shelfRow).toHaveCount(0)
-  await expect(segmentOption(page, 'Archive 1')).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Archive 1' })).toHaveCount(1)
 
   await notice.getByRole('button', { name: 'Undo' }).click()
   await expect(shelfRow).toHaveCount(1)
   await expect(notice).toHaveCount(0)
-  await expect(page.getByRole('radio')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Archive \d/ })).toHaveCount(0)
   expect(mutations).toEqual([
     `/v1/profiles/${profileId}/archive`,
     `/v1/profiles/${profileId}/restore`,
@@ -315,7 +316,7 @@ test('deleting an archived profile asks first, then its subscription link answer
     .filter({ has: linkTo(page, `/profiles/${profileId}`) })
   await shelfRow.getByRole('button', { name: /^Actions for profile/ }).click()
   await menuPanel(page).getByRole('menuitem', { name: 'Archive' }).click()
-  await pressSegment(page, 'Archive 1')
+  await page.getByRole('button', { name: 'Archive 1', exact: true }).click()
   const archivedRow = page
     .getByRole('row')
     .filter({ has: linkTo(page, `/profiles/${profileId}`) })
@@ -364,10 +365,10 @@ test('deleting an archived profile asks first, then its subscription link answer
   await expect(archivedRow).toHaveCount(0)
   await expect(
     page
-      .getByRole('status')
+      .getByRole('listitem')
       .filter({ hasText: 'Profile “Discord, YouTube” deleted' }),
   ).toBeVisible()
-  await expect(page.getByRole('radio')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Archive \d/ })).toHaveCount(0)
   expect(mutations).toEqual([`/v1/profiles/${profileId}/delete`])
   expect(
     (await page.request.get(`${origin}/v1/profiles/${profileId}`)).status(),
@@ -538,26 +539,26 @@ test('quick profile reads stay quiet while slow reads and failures remain visibl
   const profiles = await page.request.get(`${origin}/v1/profile-shelf/active`)
   expect(profiles.ok()).toBe(true)
   const payload = await profiles.json()
-  // The shelf waits for these decorations as well as its profiles. Keep all
-  // initial reads fast; an uncontrolled catalog read can outlast the feedback
-  // delay even when the profiles response is immediate.
-  const decorations = await Promise.all(
-    [
-      '/v1/lists',
-      '/v1/targets',
-      '/v1/deployments/targets',
-      '/v1/export-formats',
-    ].map(async (path) => {
-      const response = await page.request.get(`${origin}${path}`)
-      expect(response.ok()).toBe(true)
-      return { path, payload: await response.json() }
-    }),
-  )
-  for (const decoration of decorations) {
-    await page.route(`**${decoration.path}`, (route) =>
-      route.fulfill({ status: 200, json: decoration.payload }),
-    )
-  }
+  // The fast case resolves in the renderer's own microtask. A route.fulfill
+  // round trip through the runner can itself exceed 160ms on a busy machine.
+  // The slow and failed responses below remain explicitly held on the wire.
+  await page.addInitScript((data) => {
+    if (sessionStorage.getItem('immediate-shelf-served')) return
+    sessionStorage.setItem('immediate-shelf-served', 'true')
+    const fetchFromServer = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = new URL(
+        input instanceof Request ? input.url : input,
+        location.href,
+      )
+      if (
+        url.origin === location.origin &&
+        url.pathname === '/v1/profile-shelf/active'
+      )
+        return Promise.resolve(Response.json(data))
+      return fetchFromServer(input, init)
+    }
+  }, payload)
   let mode: 'fast' | 'slow' | 'failure' = 'fast'
   let release!: () => void
   let held = new Promise<void>((resolve) => {

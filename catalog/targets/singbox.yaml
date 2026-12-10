@@ -1,7 +1,9 @@
 id: singbox
 format_key: singbox-source-json-v1
-title: sing-box
-title_en: sing-box
+title: Набор правил (JSON)
+title_en: Rule set (JSON)
+consumers: sing-box
+consumers_en: sing-box
 kind: app
 renderer: singbox-ruleset-json
 constraints:

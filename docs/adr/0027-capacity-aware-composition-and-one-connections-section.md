@@ -65,6 +65,12 @@ Russian under an English-first product.
   step, with `manual_installation_hint` as the same text on one line; the Send
   screen numbers the list, and nothing in the interface takes a line apart.
 
+A forecast belongs to one composition and format. The profile's Diagnostics
+tab distinguishes inputs the format cannot publish from ordinary planner
+decisions such as deduplication and list priority. A warning calls for reviewing
+an input or choosing another format. A priority decision explains which list
+contributed a destination that already made it into the plan.
+
 ## Consequences
 
 The forecast endpoint runs the planning pipeline per target on demand; that is

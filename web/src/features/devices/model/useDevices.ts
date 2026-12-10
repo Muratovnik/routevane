@@ -183,6 +183,7 @@ export const useDevices = () => {
         fallback.interfaceName ??
         previous?.interfaceName ??
         '',
+      credentialKind: saved.credentialKind,
       credentialStored:
         saved.credentialStored ?? previous?.credentialStored ?? false,
       autoDeliver: saved.autoDeliver ?? previous?.autoDeliver ?? false,
@@ -289,12 +290,19 @@ export const useDevices = () => {
    * operating system. It is never stored in this tab and never read back: the
    * registry says only that one is saved.
    */
-  const saveCredential = (id: string, credential: string): Promise<boolean> => {
+  const saveCredential = (
+    id: string,
+    credential: string,
+    kind: 'password' | 'token' = 'password',
+  ): Promise<boolean> => {
     if (!secretStoreAvailable.value || credential === '')
       return Promise.resolve(false)
     credentialCheck.value = null
     return run(
-      () => saveDeviceCredential(id, credential),
+      () =>
+        kind === 'token'
+          ? saveDeviceCredential(id, credential, kind)
+          : saveDeviceCredential(id, credential),
       (saved) => {
         credentialCheck.value = saved.verification ?? null
         applyWrite(saved, {})

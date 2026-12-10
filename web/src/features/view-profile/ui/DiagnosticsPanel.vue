@@ -5,27 +5,15 @@ import { sortByRuleValue } from '@/features/view-profile/lib/ruleOrder'
 import type { DiagnosticRule } from '@/shared/api/artifacts'
 import { useLocale } from '@/shared/i18n/useLocale'
 import type { ChoiceOption, SegmentOption } from '@/shared/ui/types'
-import RvSegmented from '@/shared/ui/RvSegmented.vue'
+import RvFilterChip from '@/shared/ui/RvFilterChip.vue'
 import RvSelect from '@/shared/ui/RvSelect.vue'
 import RvStatus from '@/shared/ui/RvStatus.vue'
 import RvTable from '@/shared/ui/RvTable.vue'
 import RvTextInput from '@/shared/ui/RvTextInput.vue'
 
-/**
- * The rules one build put into its file, and the ones it left out, as one
- * table: list, value and reason. The value is compared character by character
- * and takes the mono role; the reason is words. Whether a rule was included is
- * a column only when some rule was not, because a column that says «Included»
- * on every row tells the reader nothing, and so is the choice to show only the
- * rules the build left out. Rows read in address order — 10.0.0.2 before
- * 10.0.0.10, networks at their address, names after every address — with the
- * list as the tie-break (`lib/ruleOrder.ts`). The table fills the window and
- * scrolls its own rows; the per-list totals follow it as an addition to the
- * page.
- */
 const props = defineProps<{
   listTitle: (id: string) => string
-  reasonLabel: (code: string) => string
+  reasonLabel: (code: string, kind?: string) => string
   rules: DiagnosticRule[]
 }>()
 
@@ -69,7 +57,7 @@ const listOptions = computed<ChoiceOption[]>(() => {
 })
 
 const reasonText = (rule: DiagnosticRule): string =>
-  rule.reasons.map(props.reasonLabel).join(', ')
+  rule.reasons.map((code) => props.reasonLabel(code, rule.kind)).join(', ')
 
 // Sorted once per build and language, so typing in the search only filters.
 const ordered = computed(() =>
@@ -96,6 +84,31 @@ const shown = computed(() => {
         )),
   )
 })
+
+const decisionReasons = new Set([
+  'lower_priority_overlap',
+  'operator_excluded',
+  'lossless_collapsed',
+  'not_required_for_domain_capable_target',
+])
+const ruleGroup = (rule: DiagnosticRule) => {
+  if (
+    rule.excluded &&
+    rule.reasons.length &&
+    rule.reasons.every((reason) => decisionReasons.has(reason))
+  )
+    return 'decisions'
+  return rule.excluded ? 'problems' : 'included'
+}
+const groups = computed(() =>
+  (['problems', 'decisions', 'included'] as const)
+    .map((id) => ({
+      id,
+      label: t('profile.diagnostics.' + id),
+      rows: shown.value.filter((rule) => ruleGroup(rule) === id),
+    }))
+    .filter((group) => group.rows.length),
+)
 
 const rulesByList = computed<{ id: string; count: number }[]>(() => {
   const counts = new Map<string, number>()
@@ -129,14 +142,20 @@ const columns = computed(() => (hasExclusions.value ? 4 : 3))
         </p>
       </div>
       <div class="diagnostics__toolbar">
-        <RvSegmented
+        <div
           v-if="hasExclusions"
-          v-model="stateFilter"
-          label-hidden
-          :label="t('profile.diagnostics.filter.label')"
-          name="profile-diagnostics-state"
-          :options="stateOptions"
-        />
+          role="group"
+          :aria-label="t('profile.diagnostics.filter.label')"
+          class="diagnostics__chips"
+        >
+          <RvFilterChip
+            v-for="option in stateOptions"
+            :key="option.value"
+            :pressed="stateFilter === option.value"
+            @click="stateFilter = option.value"
+            >{{ option.label }}</RvFilterChip
+          >
+        </div>
         <span id="profile-diagnostics-list-label" class="rv-visually-hidden">
           {{ t('profile.diagnostics.list') }}
         </span>
@@ -169,9 +188,16 @@ const columns = computed(() => (hasExclusions.value ? 4 : 3))
             <th scope="col">{{ t('profile.diagnostics.column.reason') }}</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody
+          v-for="group in groups"
+          :key="group.id"
+          :aria-label="group.label"
+        >
+          <tr v-if="hasExclusions">
+            <th scope="rowgroup" :colspan="columns">{{ group.label }}</th>
+          </tr>
           <tr
-            v-for="rule in shown"
+            v-for="rule in group.rows"
             :key="`${rule.excluded}-${rule.listID}-${rule.value}`"
           >
             <!-- A state is a dot and words: entered the file, or held out of
@@ -183,14 +209,22 @@ const columns = computed(() => (hasExclusions.value ? 4 : 3))
                     ? t('profile.diagnostics.excluded')
                     : t('profile.diagnostics.included')
                 "
-                :tone="rule.excluded ? 'waiting' : 'ready'"
+                :tone="
+                  group.id === 'problems'
+                    ? 'warning'
+                    : rule.excluded
+                      ? 'waiting'
+                      : 'ready'
+                "
               />
             </td>
             <td>{{ listTitle(rule.listID) }}</td>
             <td class="diagnostics__value">{{ rule.value }}</td>
             <td class="diagnostics__reason">{{ reasonText(rule) }}</td>
           </tr>
-          <tr v-if="shown.length === 0">
+        </tbody>
+        <tbody v-if="shown.length === 0">
+          <tr>
             <td class="diagnostics__nothing" :colspan="columns">
               {{ t('choice.empty') }}
             </td>
@@ -221,6 +255,12 @@ const columns = computed(() => (hasExclusions.value ? 4 : 3))
 </template>
 
 <style scoped>
+.diagnostics__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rv-space-2);
+}
+
 .diagnostics {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

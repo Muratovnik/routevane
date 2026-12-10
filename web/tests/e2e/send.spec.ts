@@ -22,17 +22,16 @@ import { dictionaries } from '../../src/shared/i18n/messages'
 import { test } from './support/content-policy'
 import {
   createOwnedProductData,
-  delay,
-  reserveLoopbackPort,
-  spawnProduct,
+  spawnTestServer,
   stopOwnedProductData,
-  type SpawnedProduct,
+  type TestServer,
 } from './support/product'
 import {
   chooseFormatAction,
   listMembership,
   menuPanel,
 } from './support/queries'
+import { identifyTestServer } from './support/served-product'
 import { requireTestBuild, testBuildBinary } from './support/test-build'
 
 const testDirectory = dirname(fileURLToPath(import.meta.url))
@@ -51,7 +50,7 @@ let runRoot: string | undefined
 let singBoxRoot = ''
 let configPath = ''
 let ruleSetPath = ''
-let managedProduct: SpawnedProduct | undefined
+let managedProduct: TestServer | undefined
 
 // The surface picks its language from the browser. English is the product's
 // primary language, so the walkthrough runs against the English dictionary.
@@ -157,8 +156,8 @@ const fileURL = (path: string): string => {
 // caller names is resolved to the words that list actually shows.
 const formatNames: Record<string, RegExp> = {
   keenetic: /^Keenetic(?! \()/,
-  'keenetic-dns': /Keenetic \(/,
-  mikrotik: /MikroTik/,
+  'keenetic-dns': /DNS routes|DNS-маршруты/,
+  mikrotik: /Address lists|Списки адресов/,
   singbox: /sing-box/,
 }
 
@@ -208,7 +207,10 @@ const publishProfile = async (
   // Waiting for the add-format control to re-enable is waiting for the whole
   // bind — create, refresh, build, reload — to actually finish.
   await expect(
-    page.getByLabel(message(language, 'outputs.add'), { exact: true }),
+    page.getByRole('button', {
+      name: message(language, 'outputs.add'),
+      exact: true,
+    }),
   ).toBeEnabled()
   return { profileId, outputId: outputPayload.output.id }
 }
@@ -288,40 +290,15 @@ test.beforeAll(async () => {
     join(catalogRoot, 'targets', 'mikrotik.yaml'),
   )
 
-  port = await reserveLoopbackPort()
-  origin = `http://127.0.0.1:${port}`
-  managedProduct = spawnProduct(
+  managedProduct = spawnTestServer(
     binary,
-    [
-      'serve',
-      '--port',
-      String(port),
-      '--catalog-dir',
-      catalogRoot,
-      '--data-dir',
-      dataRoot,
-    ],
-    { cwd: repositoryRoot, stdio: 'pipe', windowsHide: true },
+    repositoryRoot,
+    catalogRoot,
+    dataRoot,
   )
-  const deadline = Date.now() + 20_000
-  while (Date.now() < deadline) {
-    managedProduct.assertAlive()
-    try {
-      const response = await fetch(`${origin}/health`, {
-        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
-      })
-      try {
-        if (response.ok) return
-      } finally {
-        await response.body?.cancel().catch(() => {})
-      }
-    } catch {
-      // The listener is not up yet.
-    }
-    const remaining = deadline - Date.now()
-    if (remaining > 0) await delay(Math.min(100, remaining))
-  }
-  throw new Error(`product did not start: ${managedProduct.output()}`)
+  const product = await identifyTestServer(managedProduct)
+  origin = product.origin
+  port = product.port
 })
 
 test.afterAll(async () => {
@@ -585,7 +562,7 @@ test('the send screen builds its form from the deployer and applies the file loc
   expect((await trail.boundingBox())!.y).toBeLessThan(
     (await title.boundingBox())!.y,
   )
-  await expect(page.getByText('Not applied', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Not applied', { exact: true })).toBeVisible()
 
   // A destination on this machine has nowhere to send a credential, so the
   // form the deployer describes is the form the screen renders — no more. The
@@ -912,7 +889,7 @@ test('a target without a deployer is offered the manual path only', async ({
     name: message('en', 'profile.tab.outputs'),
   })
   await expect(
-    publishing.getByRole('row').filter({ hasText: 'MikroTik' }),
+    publishing.getByRole('row').filter({ hasText: 'Address lists (RSC)' }),
   ).toBeVisible()
   await expect(
     publishing.getByRole('link', {
@@ -923,10 +900,10 @@ test('a target without a deployer is offered the manual path only', async ({
 
   await page.goto(`${profileURL}/send/${outputId}`)
   await expect(
-    page.getByRole('heading', { level: 1, name: 'Send · MikroTik' }),
+    page.getByRole('heading', { level: 1, name: 'Send · Address lists (RSC)' }),
   ).toBeVisible()
   await expect(
-    page.getByText('Automatic delivery to MikroTik is unavailable'),
+    page.getByText('Automatic delivery to Address lists (RSC) is unavailable'),
   ).toBeVisible()
   // Nothing on this screen asks for an address, because nothing here could
   // use one.
@@ -1029,8 +1006,8 @@ test('an archived profile refuses to send by a direct link and sends again once 
 
 // The domain-based format's name, as its row menu announces it.
 const DNS_TITLES = {
-  en: 'Keenetic (domain-based)',
-  ru: 'Keenetic (по доменам)',
+  en: 'DNS routes (FQDN groups)',
+  ru: 'DNS-маршруты (группы FQDN)',
 } as const
 
 // The catalog lists the steps of a format that has several, and the screen
@@ -1157,7 +1134,7 @@ for (const language of ['en', 'ru'] as const) {
       await expect(prefix).toHaveValue('')
       await expect(prefix).toHaveAttribute('placeholder', 'routevane')
       await expect(
-        settings.getByText(copy('outputs.settings.nextBuild'), { exact: true }),
+        settings.getByText(copy('outputs.settings.effects'), { exact: true }),
       ).toBeVisible()
       const before = await page.request.get(`${origin}/v1/outputs/${outputId}`)
       const original = (await before.json()) as { latest_artifact_id: string }

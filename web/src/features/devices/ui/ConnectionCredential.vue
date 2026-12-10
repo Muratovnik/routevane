@@ -15,6 +15,7 @@ import RvConfirmDialog from '@/shared/ui/RvConfirmDialog.vue'
 import RvFact from '@/shared/ui/RvFact.vue'
 import RvField from '@/shared/ui/RvField.vue'
 import RvIcon from '@/shared/ui/RvIcon.vue'
+import RvSwitch from '@/shared/ui/RvSwitch.vue'
 import RvTextInput from '@/shared/ui/RvTextInput.vue'
 
 /**
@@ -29,6 +30,7 @@ import RvTextInput from '@/shared/ui/RvTextInput.vue'
  */
 const props = defineProps<{
   connection: DeviceCard
+  supportsToken?: boolean
   devices: DevicesModel
   /** What the target's deployer calls the password, in the reader's language. */
   label: string
@@ -39,6 +41,15 @@ const { notify } = useNotify()
 const headingID = useId()
 const fieldID = useId()
 const password = ref('')
+const tokenMode = ref(props.connection.credentialKind === 'token')
+watch(
+  tokenMode,
+  () => {
+    password.value = ''
+    refusal.value = ''
+  },
+  { flush: 'sync' },
+)
 // The service refused the password it was given and said why: the words go at
 // the field until the operator types another.
 const refusal = ref('')
@@ -71,7 +82,10 @@ const onSave = async (): Promise<void> => {
   const submitted = password.value
   password.value = ''
   const done = await keepFocus(
-    () => props.devices.saveCredential(props.connection.id, submitted),
+    () =>
+      tokenMode.value
+        ? props.devices.saveCredential(props.connection.id, submitted, 'token')
+        : props.devices.saveCredential(props.connection.id, submitted),
     focusReplace,
   )
   if (done) {
@@ -84,7 +98,14 @@ const onSave = async (): Promise<void> => {
   if (passwordRefused(failure)) {
     await nextTick()
     // Clearing the field above is a change too; the refusal is stated after it.
-    refusal.value = passwordRefusalKey(failure)
+    if (tokenMode.value) {
+      refusal.value =
+        failure?.code === 'device_auth_rejected'
+          ? 'auth.token.rejected'
+          : 'auth.token.invalid'
+    } else {
+      refusal.value = passwordRefusalKey(failure)
+    }
     field.value?.element()?.focus()
   }
 }
@@ -93,18 +114,30 @@ const onSave = async (): Promise<void> => {
 // said once, after the fact that the password is kept.
 const announceCheck = (): void => {
   const check = props.devices.credentialCheck.value
-  if (check === null || check.result === 'not_applicable') return
+  if (check === null || check.result === 'not_applicable') {
+    notify({
+      title: t(
+        tokenMode.value ? 'auth.token.saved' : 'devices.credential.saved',
+      ),
+    })
+    return
+  }
   if (check.result === 'verified') {
     notify({
-      title: t('devices.credential.saved'),
-      body: t('devices.credential.check.verified'),
+      title: t(
+        tokenMode.value
+          ? 'auth.token.verified'
+          : 'devices.credential.check.verified',
+      ),
       tone: 'ready',
     })
     return
   }
   if (check.result === 'interface_missing') {
     notify({
-      title: t('devices.credential.saved'),
+      title: t(
+        tokenMode.value ? 'auth.token.saved' : 'devices.credential.saved',
+      ),
       body: t('devices.credential.check.interface', {
         name: props.connection.interfaceName,
       }),
@@ -113,7 +146,11 @@ const announceCheck = (): void => {
     return
   }
   notify({
-    title: t('devices.credential.check.unverified'),
+    title: t(
+      tokenMode.value
+        ? 'auth.token.unverified'
+        : 'devices.credential.check.unverified',
+    ),
     body: tor(`error.${check.code}`, t('devices.credential.check.failed')),
     tone: 'waiting',
   })
@@ -126,10 +163,16 @@ const onRemove = async (): Promise<void> => {
     () => field.value?.element(),
   )
   removing.value = false
-  if (done) notify({ title: t('devices.credential.removed') })
+  if (done)
+    notify({
+      title: t(
+        tokenMode.value ? 'auth.token.removed' : 'devices.credential.removed',
+      ),
+    })
 }
 
 const startReplacing = async (): Promise<void> => {
+  tokenMode.value = props.connection.credentialKind === 'token'
   replacing.value = true
   await nextTick()
   field.value?.element()?.focus()
@@ -141,6 +184,7 @@ const stopReplacing = async (): Promise<void> => {
   // empty, so clearing it above is no change for the watcher to see.
   refusal.value = ''
   replacing.value = false
+  tokenMode.value = props.connection.credentialKind === 'token'
   await nextTick()
   focusReplace()?.focus()
 }
@@ -149,20 +193,29 @@ const stopReplacing = async (): Promise<void> => {
 <template>
   <section :aria-labelledby="headingID" class="credential">
     <h3 :id="headingID" class="credential__title">
-      {{ t('devices.credential.title') }}
+      {{ t(supportsToken ? 'auth.heading' : 'devices.credential.title') }}
     </h3>
 
     <p v-if="unavailable" class="credential__note">
-      {{ t('devices.credential.unavailable') }}
+      {{
+        t(supportsToken ? 'auth.unavailable' : 'devices.credential.unavailable')
+      }}
     </p>
 
     <form v-else-if="editing" class="credential__form" @submit.prevent="onSave">
+      <RvSwitch
+        v-if="supportsToken"
+        v-model="tokenMode"
+        :label="t('auth.token.use')"
+        :description="t('auth.token.source')"
+        :disabled="disabled"
+      />
       <!-- The act stands in the field's own row, so the error — when there is
            one — runs under the whole row, not under the input alone. -->
       <RvField
         :error="refusal === '' ? undefined : t(refusal)"
         :input-id="fieldID"
-        :label="label"
+        :label="tokenMode ? t('auth.token.label') : label"
       >
         <template #default="{ describedBy, invalid }">
           <div class="credential__row">
@@ -181,7 +234,9 @@ const stopReplacing = async (): Promise<void> => {
               :disabled="disabled || password === ''"
               type="submit"
               variant="primary"
-              >{{ t('devices.credential.save') }}</RvButton
+              >{{
+                t(tokenMode ? 'auth.token.save' : 'devices.credential.save')
+              }}</RvButton
             >
             <RvButton
               v-if="saved"
@@ -193,12 +248,18 @@ const stopReplacing = async (): Promise<void> => {
         </template>
       </RvField>
       <!-- What saving does, beside the act that does it. -->
-      <p class="credential__note">{{ t('devices.credential.where') }}</p>
+      <p class="credential__note">
+        {{ t(tokenMode ? 'auth.token.where' : 'devices.credential.where') }}
+      </p>
     </form>
 
     <template v-else>
       <div class="credential__row">
-        <RvFact :label="t('devices.credential.saved')" />
+        <RvFact
+          :label="
+            t(tokenMode ? 'auth.token.saved' : 'devices.credential.saved')
+          "
+        />
         <span class="credential__actions">
           <RvButton ref="replace" :disabled="disabled" @click="startReplacing"
             ><RvIcon name="edit" />{{
@@ -215,7 +276,9 @@ const stopReplacing = async (): Promise<void> => {
           >
         </span>
       </div>
-      <p class="credential__note">{{ t('devices.credential.where') }}</p>
+      <p class="credential__note">
+        {{ t(tokenMode ? 'auth.token.where' : 'devices.credential.where') }}
+      </p>
     </template>
 
     <RvConfirmDialog
@@ -224,11 +287,26 @@ const stopReplacing = async (): Promise<void> => {
       :close-label="t('action.close')"
       :confirm-label="t('devices.credential.remove')"
       :open="removing"
-      :title="t('devices.credential.remove.title', { name: connection.name })"
+      :title="
+        t(
+          connection.credentialKind === 'token'
+            ? 'auth.token.remove.title'
+            : 'devices.credential.remove.title',
+          { name: connection.name },
+        )
+      "
       @confirm="onRemove"
       @update:open="removing = $event"
     >
-      <p>{{ t('devices.credential.remove.body') }}</p>
+      <p>
+        {{
+          t(
+            connection.credentialKind === 'token'
+              ? 'auth.token.remove.body'
+              : 'devices.credential.remove.body',
+          )
+        }}
+      </p>
       <p v-if="connection.autoDeliver">
         {{ t('devices.credential.removeEffect') }}
       </p>

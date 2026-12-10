@@ -360,3 +360,98 @@ func startServeServerWithFeed(t *testing.T, catalog, data string, resolver *host
 	}
 	return startServeServer(t, catalog, data, deps)
 }
+
+func TestFeedOnlyListMergesRefreshesAndKeepsItsLastPublication(t *testing.T) {
+	var stage atomic.Int32
+	feed := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if stage.Load() == 2 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path == "/one" {
+			_, _ = w.Write([]byte("8.8.8.8\n8.8.8.8\n127.0.0.1\n38.0.0.0/7\nregexp:no\n"))
+			return
+		}
+		if stage.Load() == 1 {
+			_, _ = w.Write([]byte("1.0.0.1\n"))
+			return
+		}
+		_, _ = w.Write([]byte("payload:\n  - 8.8.8.8\n  - 1.1.1.1\n"))
+	}))
+	defer feed.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(feed.Certificate())
+	catalog, _ := writeScheduledOutputCatalog(t)
+	data := filepath.Join(t.TempDir(), "data")
+	now := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
+	resolver := &hostAddressResolver{}
+	start := func() (string, func()) {
+		origin, cancel, done, stderr := startServeServerWithFeed(t, catalog, data, resolver, func() time.Time {
+			return now.Add(time.Duration(stage.Load())*time.Minute + time.Duration(stage.Load()/2)*14*24*time.Hour)
+		}, roots, feed.Listener.Addr().String())
+		return origin, func() {
+			cancel()
+			if code := <-done; code != 0 {
+				t.Fatal(stderr.String())
+			}
+		}
+	}
+	origin, stop := start()
+	var list struct{ List struct{ ID string } }
+	func() {
+		defer stop()
+		preview := postJSON(t, origin+"/v1/lists/inspect", `{"url":"https://example.com/one"}`)
+		var result struct {
+			Values              []string
+			Duplicates, Skipped int
+			Refused             map[string]int
+		}
+		if err := json.Unmarshal(preview, &result); err != nil || len(result.Values) != 1 || result.Values[0] != "8.8.8.8" || result.Duplicates != 1 || result.Skipped != 1 || result.Refused["prefix_too_wide"] != 1 || result.Refused["special_use_destination"] != 1 {
+			t.Fatalf("preview %s err=%v", preview, err)
+		}
+		before := httpGet(t, origin+"/v1/lists", nil)
+		refused := postGuardedBody(t, origin+"/v1/lists", `{"title":"Mixed","domains":[],"urls":["https://example.com/one","https://127.0.0.1/blocked"]}`)
+		if refused.status != 422 || string(httpGet(t, origin+"/v1/lists", nil).body) != string(before.body) {
+			t.Fatalf("bad link created a partial list: %d", refused.status)
+		}
+		saved := postJSON(t, origin+"/v1/lists", `{"title":"Mixed","domains":[],"urls":["https://example.com/one","https://example.com/two","https://example.com/one"]}`)
+		if err := json.Unmarshal(saved, &list); err != nil || list.List.ID == "" {
+			t.Fatal(string(saved))
+		}
+	}()
+	origin, stop = start()
+	defer stop()
+	profile, output, link := createProfileOutput(t, origin, "Imported", "keenetic", list.List.ID)
+	file := string(httpGet(t, link, nil).body)
+	if strings.Count(file, "8.8.8.8") != 1 || !strings.Contains(file, "1.1.1.1") || strings.Contains(file, "127.0.0.1") {
+		t.Fatalf("merged BAT = %s", file)
+	}
+	contents := httpGet(t, origin+"/v1/lists/"+list.List.ID+"/contents", nil)
+	if strings.Count(string(contents.body), "https://example.com/") != 2 {
+		t.Fatal(string(contents.body))
+	}
+	mixed := postJSON(t, origin+"/v1/lists", `{"title":"Mixed names and addresses","domains":["vpn.example"],"urls":["https://example.com/two"]}`)
+	var named struct{ List struct{ ID string } }
+	if err := json.Unmarshal(mixed, &named); err != nil || named.List.ID == "" {
+		t.Fatal(string(mixed))
+	}
+	_, _, mixedLink := createProfileOutput(t, origin, "Both", "singbox", named.List.ID)
+	mixedFile := string(httpGet(t, mixedLink, nil).body)
+	if !strings.Contains(mixedFile, "vpn.example") || !strings.Contains(mixedFile, "8.8.8.8") {
+		t.Fatalf("missing linked address beside a name: %s", mixedFile)
+	}
+	stage.Store(1)
+
+	postJSON(t, origin+"/v1/profiles/"+profile+"/refresh", "{}")
+	postJSON(t, origin+"/v1/outputs/"+output+"/build", "{}")
+	refreshed := string(httpGet(t, link, nil).body)
+	if !strings.Contains(refreshed, "1.0.0.1") || strings.Contains(refreshed, "1.1.1.1") {
+		t.Fatalf("stale feed: %s", refreshed)
+	}
+	stage.Store(2)
+
+	_ = postGuarded(t, origin+"/v1/profiles/"+profile+"/refresh")
+	if response := postGuarded(t, origin+"/v1/outputs/"+output+"/build"); response.status < 400 || string(httpGet(t, link, nil).body) != refreshed {
+		t.Fatalf("outage build %d replaced the subscription", response.status)
+	}
+}

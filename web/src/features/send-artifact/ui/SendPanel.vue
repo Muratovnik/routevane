@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, watch } from 'vue'
+import RouterComparison from './RouterComparison.vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import {
   useDeployment,
@@ -38,6 +39,7 @@ import RvTextInput from '@/shared/ui/RvTextInput.vue'
  */
 const props = defineProps<{
   artifactId: string
+  outputId?: string
   breadcrumbs?: { label: string; to: string }[]
   embedded?: boolean
   /** The name the format's groups carry on a router; empty when it has none. */
@@ -51,8 +53,10 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** The operator asked for a connection this send can use. */
   addConnection: []
+  bound: [id: string]
   /** The device accepted the file. */
   applied: []
+  imported: []
   /** A file is being applied; the panel must stay open until it answers. */
   busy: [busy: boolean]
 }>()
@@ -64,6 +68,15 @@ const deployment = useDeployment(
   () => props.preferredDeviceId ?? '',
 )
 const connections = deployment.connections
+const creatingConnection = ref(false)
+const finishConnection = async (id: string, bound: boolean): Promise<void> => {
+  creatingConnection.value = false
+  if (!id) return
+  await connections.initialize()
+  if (connections.compatible.value.some((device) => device.id === id))
+    connections.selectedID.value = id
+  if (bound) emit('bound', id)
+}
 
 // A saved connection names itself; what it reaches is the note under its name,
 // which is the one place the screen states it.
@@ -103,7 +116,9 @@ const accountLabel = computed(() =>
   tor(`deploy.field.account.${props.targetId}`, t('send.field.account')),
 )
 const passwordLabel = computed(() =>
-  tor(`deploy.field.password.${props.targetId}`, t('send.field.password')),
+  deployment.tokenMode.value
+    ? t('auth.token.label')
+    : tor(`deploy.field.password.${props.targetId}`, t('send.field.password')),
 )
 const interfaceLabel = computed(() =>
   tor(
@@ -303,18 +318,24 @@ const offerToSave = computed(
     connections.secretStoreAvailable.value &&
     (!connections.storedCredential.value || deployment.overridePassword.value),
 )
-const saveLabel = computed(() =>
-  connections.storedCredential.value
+const saveLabel = computed(() => {
+  if (deployment.tokenMode.value) return t('auth.token.save')
+  return connections.storedCredential.value
     ? t('send.password.replace')
-    : t('send.password.save'),
-)
-// The message a failed send states. A refusal of the connection that relied on
-// its saved password says so, because the password is what to replace.
-const failureTitle = computed(() =>
-  deployment.savedPasswordRefused.value
-    ? 'send.password.rejected'
-    : (deployment.errorKey.value ?? ''),
-)
+    : t('send.password.save')
+})
+const failureTitle = computed(() => {
+  if (deployment.savedPasswordRefused.value)
+    return connections.selected.value?.credentialKind === 'token'
+      ? 'auth.token.rejected'
+      : 'send.password.rejected'
+  if (
+    deployment.tokenMode.value &&
+    deployment.errorKey.value === 'error.device_auth_rejected'
+  )
+    return 'auth.token.rejected'
+  return deployment.errorKey.value ?? ''
+})
 const offerAnotherPassword = computed(
   () =>
     deployment.savedPasswordRefused.value && !deployment.overridePassword.value,
@@ -338,8 +359,16 @@ const fieldError = (field: SendField): string | undefined => {
   })
 }
 
-const review = async (): Promise<void> => {
-  const invalid = await deployment.review()
+const importing = ref(false)
+const comparing = ref(false)
+const setImportBusy = (value: boolean) => {
+  importing.value = value
+  emit('busy', value)
+}
+const review = async (compare = false): Promise<void> => {
+  if (importing.value || deployment.busy.value) return
+  comparing.value = compare
+  const invalid = await deployment.review(compare)
   if (invalid === null) return
   await nextTick()
   document.getElementById(fieldID(invalid))?.focus()
@@ -377,6 +406,14 @@ onMounted(() => {
     class="send"
     :class="{ 'send--embedded': embedded }"
   >
+    <slot
+      v-if="creatingConnection && deployment.requirements.value"
+      name="connection"
+      :requirements="deployment.requirements.value"
+      :store-available="connections.secretStoreAvailable.value"
+      :closed="(id: string) => finishConnection(id, false)"
+      :bound="(id: string) => finishConnection(id, true)"
+    />
     <RvPageHeader
       v-if="!embedded"
       :breadcrumb-label="t('profile.breadcrumb')"
@@ -385,13 +422,13 @@ onMounted(() => {
       title-id="send-title"
     >
       <RvStatus
-        v-if="deployment.state.value !== 'idle'"
+        v-if="deployment.targetsState.value === 'ready'"
         :label="t(statusKey)"
         :tone="statusTone"
       />
     </RvPageHeader>
     <RvStatus
-      v-else-if="deployment.state.value !== 'idle'"
+      v-else-if="deployment.targetsState.value === 'ready'"
       :label="t(statusKey)"
       :tone="statusTone"
     />
@@ -422,7 +459,7 @@ onMounted(() => {
     />
 
     <template v-if="deployment.targetsState.value === 'ready'">
-      <form class="send__form" novalidate @submit.prevent="review">
+      <form class="send__form" novalidate @submit.prevent="review()">
         <RvStateNotice
           v-if="connections.state.value === 'failed'"
           :body="t('send.connection.failed.body')"
@@ -441,9 +478,13 @@ onMounted(() => {
             t('send.connection.none.format', { format: targetTitle })
           }}</span>
           <RvButton
-            v-if="embedded"
+            v-if="$slots.connection || embedded"
             size="compact"
-            @click="emit('addConnection')"
+            @click="
+              $slots.connection
+                ? (creatingConnection = true)
+                : emit('addConnection')
+            "
             ><RvIcon name="plus" />{{ t('send.connection.add') }}</RvButton
           >
           <NuxtLink v-else class="send__link" to="/connections">
@@ -459,7 +500,7 @@ onMounted(() => {
             <RvSelect
               v-model="connections.selectedID.value"
               :described-by="describedBy"
-              :disabled="deployment.busy.value"
+              :disabled="deployment.busy.value || importing"
               input-id="send-connection"
               :loading="connections.state.value === 'loading'"
               :loading-label="t('send.connection.loading')"
@@ -468,6 +509,17 @@ onMounted(() => {
             />
           </template>
         </RvField>
+        <RvButton
+          v-if="
+            $slots.connection &&
+            !noSavedConnections &&
+            connections.state.value === 'ready'
+          "
+          size="compact"
+          :disabled="deployment.state.value === 'applying'"
+          @click="creatingConnection = true"
+          ><RvIcon name="plus" />{{ t('send.connection.add') }}</RvButton
+        >
         <p
           v-if="
             connections.preferredUnavailable.value ||
@@ -489,7 +541,7 @@ onMounted(() => {
             <RvTextInput
               v-model="deployment.device.value"
               :described-by="describedBy"
-              :disabled="deployment.busy.value"
+              :disabled="deployment.busy.value || importing"
               :input-id="fieldID('address')"
               mono
               :invalid="invalid"
@@ -500,7 +552,7 @@ onMounted(() => {
 
         <template v-if="deployment.requirements.value?.needsCredential">
           <RvField
-            v-if="connections.manual.value"
+            v-if="connections.manual.value && !deployment.tokenMode.value"
             :error="fieldError('username')"
             :input-id="fieldID('username')"
             :label="accountLabel"
@@ -510,7 +562,7 @@ onMounted(() => {
                 v-model="deployment.username.value"
                 autocomplete="username"
                 :described-by="describedBy"
-                :disabled="deployment.busy.value"
+                :disabled="deployment.busy.value || importing"
                 :input-id="fieldID('username')"
                 :invalid="invalid"
                 mono
@@ -523,17 +575,41 @@ onMounted(() => {
             "
             class="send__saved"
           >
-            <RvFact :label="t('devices.credential.saved')" />
+            <RvFact
+              :label="
+                t(
+                  connections.selected.value?.credentialKind === 'token'
+                    ? 'auth.token.saved'
+                    : 'devices.credential.saved',
+                )
+              "
+            />
             <RvButton
               v-if="savedPasswordInUse && !offerAnotherPassword"
-              :disabled="deployment.busy.value"
+              :disabled="deployment.busy.value || importing"
               size="compact"
               variant="quiet"
               @click="enterAnotherPassword"
             >
-              {{ t('send.password.override') }}
+              {{
+                t(
+                  connections.selected.value?.credentialKind === 'token'
+                    ? 'auth.token.override'
+                    : 'send.password.override',
+                )
+              }}
             </RvButton>
           </div>
+          <RvSwitch
+            v-if="
+              deployment.passwordNeeded.value &&
+              deployment.requirements.value?.supportsToken
+            "
+            v-model="deployment.tokenMode.value"
+            :label="t('auth.token.use')"
+            :description="t('auth.token.source')"
+            :disabled="deployment.busy.value || importing"
+          />
           <RvField
             v-if="deployment.passwordNeeded.value"
             :error="fieldError('password')"
@@ -543,9 +619,11 @@ onMounted(() => {
             <template #default="{ describedBy, invalid }">
               <RvTextInput
                 v-model="deployment.password.value"
-                autocomplete="current-password"
+                :autocomplete="
+                  deployment.tokenMode.value ? 'off' : 'current-password'
+                "
                 :described-by="describedBy"
-                :disabled="deployment.busy.value"
+                :disabled="deployment.busy.value || importing"
                 :input-id="fieldID('password')"
                 :invalid="invalid"
                 type="password"
@@ -555,8 +633,14 @@ onMounted(() => {
           <RvSwitch
             v-if="offerToSave"
             v-model="deployment.savePassword.value"
-            :description="t('send.password.save.consequence')"
-            :disabled="deployment.busy.value"
+            :description="
+              t(
+                deployment.tokenMode.value
+                  ? 'auth.token.where'
+                  : 'send.password.save.consequence',
+              )
+            "
+            :disabled="deployment.busy.value || importing"
             :label="saveLabel"
           />
           <RvStatus
@@ -581,7 +665,7 @@ onMounted(() => {
             <RvTextInput
               v-model="deployment.interfaceName.value"
               :described-by="describedBy"
-              :disabled="deployment.busy.value"
+              :disabled="deployment.busy.value || importing"
               :input-id="fieldID('interface')"
               :invalid="invalid"
               mono
@@ -592,14 +676,22 @@ onMounted(() => {
 
         <div class="send__submit">
           <RvButton
-            :disabled="!deployment.available.value"
-            :loading="deployment.state.value === 'planning'"
+            :disabled="!deployment.available.value || importing"
+            :loading="!comparing && deployment.state.value === 'planning'"
             :loading-label="t('send.review.busy')"
             type="submit"
             :variant="deployment.plan.value === null ? 'primary' : 'secondary'"
           >
             {{ t('send.review') }}
           </RvButton>
+          <RvButton
+            v-if="targetId === 'keenetic-dns' || targetId === 'keenetic'"
+            :disabled="!deployment.available.value || importing"
+            :loading="comparing && deployment.state.value === 'planning'"
+            :loading-label="t('compare.busy')"
+            @click="review(true)"
+            >{{ t('compare.action') }}</RvButton
+          >
         </div>
       </form>
 
@@ -611,7 +703,13 @@ onMounted(() => {
       >
         <template v-if="offerAnotherPassword" #action>
           <RvButton @click="enterAnotherPassword">
-            {{ t('send.password.override') }}
+            {{
+              t(
+                connections.selected.value?.credentialKind === 'token'
+                  ? 'auth.token.override'
+                  : 'send.password.override',
+              )
+            }}
           </RvButton>
         </template>
       </RvStateNotice>
@@ -625,32 +723,66 @@ onMounted(() => {
         class="send__plan"
       >
         <h2 id="send-plan-title" class="send__section-title">
-          {{ t('send.plan') }}
+          {{
+            t(deployment.plan.value.comparison ? 'compare.title' : 'send.plan')
+          }}
         </h2>
         <RvFacts :items="planFacts" />
-        <template v-if="deployment.plan.value.fqdnChanges !== undefined">
-          <p class="send__note">{{ t('send.plan.fqdn') }}</p>
-          <div
-            v-if="deployment.plan.value.fqdnChanges.length > 0"
-            class="send__commands"
-          >
+        <RouterComparison
+          v-if="deployment.plan.value.comparison"
+          :comparison="deployment.plan.value.comparison"
+          :output-id="outputId ?? ''"
+          :device="currentRecipient?.device ?? ''"
+          :destination="currentRecipient?.interfaceName ?? ''"
+          :busy="importing"
+          @busy="setImportBusy"
+          @imported="emit('imported')"
+        />
+        <template v-else>
+          <template v-if="deployment.plan.value.routeChanges">
             <RvCodeBlock
-              :caption="t('send.plan.fqdn.commands')"
-              :text="deployment.plan.value.fqdnChanges.join('\n')"
+              v-if="deployment.plan.value.routeChanges.upsert.length"
+              :caption="t('compare.upsert')"
+              :text="deployment.plan.value.routeChanges.upsert.join('\n')"
             />
-          </div>
-          <p v-else class="send__note">{{ t('send.plan.fqdn.unchanged') }}</p>
+            <RvCodeBlock
+              v-if="deployment.plan.value.routeChanges.remove.length"
+              :caption="t('compare.remove')"
+              :text="deployment.plan.value.routeChanges.remove.join('\n')"
+            />
+            <p
+              v-if="
+                !deployment.plan.value.routeChanges.upsert.length &&
+                !deployment.plan.value.routeChanges.remove.length
+              "
+            >
+              {{ t('compare.unchanged') }}
+            </p>
+          </template>
+          <template v-if="deployment.plan.value.fqdnChanges !== undefined">
+            <p class="send__note">{{ t('send.plan.fqdn') }}</p>
+            <div
+              v-if="deployment.plan.value.fqdnChanges.length > 0"
+              class="send__commands"
+            >
+              <RvCodeBlock
+                :caption="t('send.plan.fqdn.commands')"
+                :text="deployment.plan.value.fqdnChanges.join('\n')"
+              />
+            </div>
+            <p v-else class="send__note">{{ t('send.plan.fqdn.unchanged') }}</p>
+          </template>
+          <p class="send__note">{{ t('send.plan.backup') }}</p>
+          <RvButton
+            :disabled="deployment.busy.value || importing"
+            :loading="deployment.state.value === 'applying'"
+            :loading-label="t('send.apply.busy')"
+            variant="primary"
+            @click="deployment.apply"
+          >
+            {{ t('send.apply') }}
+          </RvButton>
         </template>
-        <p class="send__note">{{ t('send.plan.backup') }}</p>
-        <RvButton
-          :disabled="deployment.busy.value"
-          :loading="deployment.state.value === 'applying'"
-          :loading-label="t('send.apply.busy')"
-          variant="primary"
-          @click="deployment.apply"
-        >
-          {{ t('send.apply') }}
-        </RvButton>
       </section>
 
       <section
@@ -705,7 +837,13 @@ onMounted(() => {
         >
           <template v-if="offerAnotherPassword" #action>
             <RvButton @click="enterAnotherPassword">
-              {{ t('send.password.override') }}
+              {{
+                t(
+                  connections.selected.value?.credentialKind === 'token'
+                    ? 'auth.token.override'
+                    : 'send.password.override',
+                )
+              }}
             </RvButton>
           </template>
         </RvStateNotice>
@@ -842,6 +980,7 @@ onMounted(() => {
 
 .send__submit {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--rv-space-3);
   align-items: center;
 }

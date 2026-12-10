@@ -74,7 +74,7 @@ type fqdnSpyDeployer struct {
 	previewErr error
 }
 
-func (*fqdnSpyDeployer) FQDNEndpoint(Connection) (string, error) { return "device-endpoint", nil }
+func (*fqdnSpyDeployer) FQDNEndpoint(Connection) (string, error) { return "http://192.0.2.1", nil }
 func (*fqdnSpyDeployer) DesiredFQDNGroups(DeviceInfo, DeployArtifact) ([]ManagedFQDNGroup, error) {
 	return nil, nil
 }
@@ -85,8 +85,8 @@ func (f *fqdnSpyDeployer) PreviewFQDNGroups(context.Context, DeviceInfo, Connect
 
 type emptyFQDNLedger struct{}
 
-func (emptyFQDNLedger) ManagedFQDNOwnership(context.Context, string, string) (ManagedFQDNOwnership, error) {
-	return ManagedFQDNOwnership{}, nil
+func (emptyFQDNLedger) ManagedFQDNOwnership(_ context.Context, endpoint, outputID string) (ManagedFQDNOwnership, error) {
+	return ManagedFQDNOwnership{Endpoint: endpoint, OutputID: outputID}, nil
 }
 func (emptyFQDNLedger) ReplaceManagedFQDNOwnership(context.Context, ManagedFQDNOwnership) error {
 	return nil

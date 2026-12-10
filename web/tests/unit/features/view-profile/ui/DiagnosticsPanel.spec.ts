@@ -57,15 +57,35 @@ describe('DiagnosticsPanel', () => {
     await expect
       .poll(() => bodyRows(screen))
       .toEqual([
+        ['Excluded', 'Alpha', '127.0.0.1'],
+        ['Excluded', 'Beta', '127.0.0.1'],
         ['Included', 'Beta', '10.0.0.0/8'],
         ['Included', 'Beta', '10.0.0.2'],
         ['Included', 'Beta', '10.0.0.10'],
-        ['Excluded', 'Alpha', '127.0.0.1'],
-        ['Excluded', 'Beta', '127.0.0.1'],
         ['Included', 'Alpha', '2001:db8::2'],
         ['Included', 'Alpha', '2001:db8::10'],
         ['Included', 'Alpha', 'youtube.com'],
       ])
+  })
+
+  it('keeps actionable problems separate from expected planner decisions', async () => {
+    const screen = await renderPanel([
+      rule('a', 'unknown', true),
+      {
+        ...rule('a', 'duplicate.example', true),
+        reasons: ['lower_priority_overlap'],
+      },
+      rule('b', 'example.com'),
+    ])
+    await expect
+      .element(screen.getByRole('rowgroup', { name: 'Problems' }))
+      .toMatchTextContent('unknown')
+    await expect
+      .element(screen.getByRole('rowgroup', { name: 'Planner decisions' }))
+      .toMatchTextContent('duplicate.example')
+    await expect
+      .element(screen.getByRole('rowgroup', { name: 'Included' }))
+      .toMatchTextContent('example.com')
   })
 
   it('shows only the excluded rules when asked, and every rule again after', async () => {
@@ -79,8 +99,8 @@ describe('DiagnosticsPanel', () => {
     // The words of an option take the pointer, as they do for the operator.
     await screen.getByText('Excluded 2', { exact: true }).click()
     await expect
-      .element(screen.getByRole('radio', { name: 'Excluded 2' }))
-      .toBeChecked()
+      .element(screen.getByRole('button', { name: 'Excluded 2' }))
+      .toHaveAttribute('aria-pressed', 'true')
     await expect
       .poll(() => bodyRows(screen))
       .toEqual([
@@ -90,8 +110,8 @@ describe('DiagnosticsPanel', () => {
 
     await screen.getByText('All', { exact: true }).click()
     await expect
-      .element(screen.getByRole('radio', { name: 'All', exact: true }))
-      .toBeChecked()
+      .element(screen.getByRole('button', { name: 'All', exact: true }))
+      .toHaveAttribute('aria-pressed', 'true')
     await expect.poll(() => bodyRows(screen)).toHaveLength(4)
   })
 
@@ -101,6 +121,6 @@ describe('DiagnosticsPanel', () => {
     await expect
       .poll(() => bodyRows(screen))
       .toEqual([['Alpha', 'example.com']])
-    expect(screen.getByRole('radio').all()).toEqual([])
+    expect(screen.getByRole('button', { name: /^Excluded / }).all()).toEqual([])
   })
 })

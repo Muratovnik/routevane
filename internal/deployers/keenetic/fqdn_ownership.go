@@ -20,6 +20,7 @@ type fqdnRoute struct {
 type fqdnGroup struct {
 	Entries     []string
 	Description string
+	Reject      bool
 	Excluded    bool
 }
 
@@ -68,8 +69,10 @@ func (s *session) observedGroups(ctx context.Context) (map[string]fqdnGroup, map
 
 func scopedGroups(artifact application.DeployArtifact, wanted, existing map[string]fqdnGroup, routes map[string]fqdnRoute, beforeWrite bool) (map[string]fqdnGroup, map[string]fqdnRoute, error) {
 	owned := map[string]bool{}
+	permittedReject := map[string]bool{}
 	for _, group := range artifact.OwnedFQDNGroups {
 		owned[group.Name] = true
+		permittedReject[group.Name] = group.Reject
 	}
 	groups := map[string]fqdnGroup{}
 	attached := map[string]fqdnRoute{}
@@ -109,7 +112,10 @@ func scopedGroups(artifact application.DeployArtifact, wanted, existing map[stri
 		if !owned[name] && !desired {
 			continue
 		}
-		if !keeneticdns.ValidGroupName(name) || route.Reject || !validInterfaceWord(route.Interface) || route.Gateway != "" || route.Ambiguous {
+		if beforeWrite && route.Reject && !permittedReject[name] {
+			return nil, nil, fmt.Errorf("%w: unrecorded reject policy for %q", errors.Join(ErrDeviceAnswer, application.ErrFQDNOwnershipConflict), name)
+		}
+		if !keeneticdns.ValidGroupName(name) || !validInterfaceWord(route.Interface) || route.Gateway != "" || route.Ambiguous {
 			return nil, nil, fmt.Errorf("%w: unsupported route for group %q", ErrDeviceAnswer, name)
 		}
 		attached[name] = route
@@ -133,7 +139,7 @@ func (d *FQDNDeployer) DesiredFQDNGroups(device application.DeviceInfo, artifact
 	result := make([]application.ManagedFQDNGroup, 0, len(wanted))
 	for _, name := range sortedNames(wanted) {
 		group := wanted[name]
-		result = append(result, application.ManagedFQDNGroup{Name: name, Entries: group.Entries, Description: group.Description, Interface: device.Interface, Auto: true})
+		result = append(result, application.ManagedFQDNGroup{Name: name, Entries: group.Entries, Description: group.Description, Interface: device.Interface, Auto: true, Reject: group.Reject})
 	}
 	return result, nil
 }

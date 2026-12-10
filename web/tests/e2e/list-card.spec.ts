@@ -536,7 +536,7 @@ test('the list card fills the sheet rather than leaving a band above its footer'
   const newProfile = page.getByRole('dialog', { name: 'New list' })
   await newProfile.getByLabel('Name').fill('Tall fixture')
   await newProfile
-    .getByLabel('Domains', { exact: true })
+    .getByLabel('Domains, IP addresses and networks', { exact: true })
     .fill(
       Array.from({ length: 40 }, (_, index) => `row${index}.example`).join(
         '\n',

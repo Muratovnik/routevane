@@ -73,11 +73,12 @@ type CredentialCheck struct {
 // lives in the operating system's secret store or in one attempt, and nowhere
 // this product persists.
 type Device struct {
-	ID       string `json:"id"`
-	TargetID string `json:"target_id"`
-	Name     string `json:"name"`
-	Address  string `json:"address"`
-	Account  string `json:"account"`
+	CredentialKind string `json:"credential_kind,omitempty"`
+	ID             string `json:"id"`
+	TargetID       string `json:"target_id"`
+	Name           string `json:"name"`
+	Address        string `json:"address"`
+	Account        string `json:"account"`
 	// Interface is the device-side interface the deployer attaches routes to.
 	// It is connection metadata, not a credential, and is kept with the device
 	// so an unattended attempt has the same inputs as a manual one.
@@ -159,6 +160,7 @@ type DeviceConfig struct {
 	// targets. Unattended delivery for the latter records consent without
 	// inventing a password entry in the operating-system store.
 	NeedsCredential func(targetID string) bool
+	SupportsToken   func(targetID string) bool
 	// NeedsInterface keeps deployer connection requirements authoritative even
 	// for callers that bypass the browser form and use the local API directly.
 	NeedsInterface func(targetID string) bool
@@ -441,7 +443,7 @@ func (s *DeviceService) ForgetDevice(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.config.Secrets.DeleteSecret(ctx, secretKey(device.ID)); err != nil {
+	if err := s.deleteDeviceSecrets(ctx, device); err != nil {
 		return fmt.Errorf("remove the stored credential: %w", err)
 	}
 	if err := s.config.RetireManagedRoutes(ctx, device.TargetID, Connection{URL: device.Address, Username: device.Account, Interface: device.Interface}); err != nil {
@@ -467,6 +469,10 @@ const maxCredentialBytes = 1024
 // 0059). A password the device refuses is not kept and nothing is written; any
 // other outcome keeps it and is reported in the returned check.
 func (s *DeviceService) SaveCredential(ctx context.Context, id, secret string) (Device, CredentialCheck, error) {
+	return s.SaveTypedCredential(ctx, id, secret, "")
+}
+
+func (s *DeviceService) SaveTypedCredential(ctx context.Context, id, secret, kind string) (Device, CredentialCheck, error) {
 	device, err := s.Device(ctx, id)
 	if err != nil {
 		return Device{}, CredentialCheck{}, err
@@ -477,6 +483,12 @@ func (s *DeviceService) SaveCredential(ctx context.Context, id, secret string) (
 	if !s.config.NeedsCredential(device.TargetID) {
 		return Device{}, CredentialCheck{}, fmt.Errorf("the device's deployer takes no credential")
 	}
+	if kind == "password" {
+		kind = ""
+	}
+	if kind != "" && (kind != "token" || s.config.SupportsToken == nil || !s.config.SupportsToken(device.TargetID) || !ValidDeviceToken(secret)) {
+		return Device{}, CredentialCheck{}, ErrCredentialInvalid
+	}
 	if secret == "" || len(secret) > maxCredentialBytes {
 		return Device{}, CredentialCheck{}, ErrCredentialInvalid
 	}
@@ -484,27 +496,71 @@ func (s *DeviceService) SaveCredential(ctx context.Context, id, secret string) (
 	if !s.config.Secrets.Available() {
 		return Device{}, CredentialCheck{}, ErrSecretStoreUnavailable
 	}
+	priorKind := device.CredentialKind
+	device.CredentialKind = kind
 	check, err := s.checkCredential(ctx, device, secret)
 	if err != nil {
 		return Device{}, CredentialCheck{}, err
 	}
-	if err := s.config.Secrets.PutSecret(ctx, secretKey(device.ID), device.Account, secret); err != nil {
+	if err := s.config.Secrets.PutSecret(ctx, device.secretStoreKey(), device.Account, secret); err != nil {
 		return Device{}, CredentialCheck{}, fmt.Errorf("store the credential: %w", err)
 	}
-	if device.CredentialStored {
-		// The store now holds the replacement and the recorded fact was already
-		// true, so there is nothing to write.
-		return device, check, nil
+	if !device.CredentialStored || priorKind != kind {
+		now := s.config.Clock.Now().UTC()
+		if now.IsZero() {
+			return Device{}, CredentialCheck{}, s.compensateStoredSecret(ctx, device.secretStoreKey(), fmt.Errorf("clock returned zero time"))
+		}
+		device.CredentialStored, device.UpdatedAt = true, now
+		if err := s.config.Store.UpdateDevice(ctx, device); err != nil {
+			return Device{}, CredentialCheck{}, s.compensateStoredSecret(ctx, device.secretStoreKey(), err)
+		}
 	}
-	now := s.config.Clock.Now().UTC()
-	if now.IsZero() {
-		return Device{}, CredentialCheck{}, s.compensateStoredSecret(ctx, device.ID, fmt.Errorf("clock returned zero time"))
-	}
-	device.CredentialStored, device.UpdatedAt = true, now
-	if err := s.config.Store.UpdateDevice(ctx, device); err != nil {
-		return Device{}, CredentialCheck{}, s.compensateStoredSecret(ctx, device.ID, err)
+	// A crash or a locked vault can interrupt retirement of the old key after
+	// the type change committed. A retry also retires that inactive key.
+	if s.config.SupportsToken != nil && s.config.SupportsToken(device.TargetID) {
+		inactive := device
+		inactive.CredentialKind = ""
+		if kind == "" {
+			inactive.CredentialKind = "token"
+		}
+		if err := s.config.Secrets.DeleteSecret(ctx, inactive.secretStoreKey()); err != nil {
+			return Device{}, CredentialCheck{}, fmt.Errorf("remove replaced credential: %w", err)
+		}
 	}
 	return device, check, nil
+}
+
+// An existing password retains its vault identity. Keeping the two types under
+// distinct keys prevents an interrupted type change from sending the old
+// password in the token header or a token through the password challenge.
+func (d Device) secretStoreKey() string {
+	key := secretKey(d.ID)
+	if d.CredentialKind == "token" {
+		return key + " token"
+	}
+	return key
+}
+
+func (d Device) authenticatedConnection(secret string) Connection {
+	c := Connection{URL: d.Address, Username: d.Account, Interface: d.Interface}
+	if d.CredentialKind == "token" {
+		c.Token = secret
+	} else {
+		c.Password = secret
+	}
+	return c
+}
+
+func ValidDeviceToken(token string) bool {
+	if len(token) == 0 || len(token) > maxCredentialBytes {
+		return false
+	}
+	for i := range len(token) {
+		if token[i] < 0x21 || token[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // checkCredential asks the device, within its own budget, whether it accepts
@@ -514,7 +570,7 @@ func (s *DeviceService) SaveCredential(ctx context.Context, id, secret string) (
 func (s *DeviceService) checkCredential(ctx context.Context, device Device, secret string) (CredentialCheck, error) {
 	checkCtx, cancel := context.WithTimeout(ctx, CredentialCheckBudget)
 	defer cancel()
-	err := s.config.CheckCredential(checkCtx, device.TargetID, Connection{URL: device.Address, Username: device.Account, Password: secret, Interface: device.Interface})
+	err := s.config.CheckCredential(checkCtx, device.TargetID, device.authenticatedConnection(secret))
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		// The request itself ended: nobody is waiting for the outcome, and a
 		// password kept without the operator seeing the answer is not consent.
@@ -552,8 +608,8 @@ func credentialCheckCode(err error) string {
 // used only when the device had no credential before, because a replaced
 // secret cannot be restored and its flag is already correct. A failed delete
 // is reported together with the original failure, never with the secret.
-func (s *DeviceService) compensateStoredSecret(ctx context.Context, id string, cause error) error {
-	if compErr := s.config.Secrets.DeleteSecret(ctx, secretKey(id)); compErr != nil {
+func (s *DeviceService) compensateStoredSecret(ctx context.Context, key string, cause error) error {
+	if compErr := s.config.Secrets.DeleteSecret(ctx, key); compErr != nil {
 		return errors.Join(fmt.Errorf("%w: %v", ErrSecretCompensationFailed, compErr), cause)
 	}
 	return cause
@@ -578,16 +634,28 @@ func (s *DeviceService) revokeCredentialAndConsent(ctx context.Context, device D
 	return s.clearCredential(ctx, device, true)
 }
 
+func (s *DeviceService) deleteDeviceSecrets(ctx context.Context, device Device) error {
+	if err := s.config.Secrets.DeleteSecret(ctx, secretKey(device.ID)); err != nil {
+		return err
+	}
+	if s.config.SupportsToken != nil && s.config.SupportsToken(device.TargetID) || device.CredentialKind == "token" {
+		device.CredentialKind = "token"
+		return s.config.Secrets.DeleteSecret(ctx, device.secretStoreKey())
+	}
+	return nil
+}
+
 // clearCredential deletes the secret unconditionally, because one can outlive
 // its flag (a crash between the two writes), and records that none is held.
 func (s *DeviceService) clearCredential(ctx context.Context, device Device, disableAuto bool) (Device, error) {
-	if err := s.config.Secrets.DeleteSecret(ctx, secretKey(device.ID)); err != nil {
+	if err := s.deleteDeviceSecrets(ctx, device); err != nil {
 		return Device{}, fmt.Errorf("remove the stored credential: %w", err)
 	}
 	now := s.config.Clock.Now().UTC()
 	if now.IsZero() {
 		return Device{}, fmt.Errorf("clock returned zero time")
 	}
+	device.CredentialKind = ""
 	device.CredentialStored, device.UpdatedAt = false, now
 	if disableAuto {
 		device.AutoDeliver = false
@@ -621,7 +689,7 @@ func (s *DeviceService) EnableAutoDelivery(ctx context.Context, id, secret strin
 		if !device.CredentialStored {
 			return Device{}, ErrCredentialRequired
 		}
-	} else if err := s.config.Secrets.DeleteSecret(ctx, secretKey(device.ID)); err != nil {
+	} else if err := s.deleteDeviceSecrets(ctx, device); err != nil {
 		return Device{}, fmt.Errorf("remove an obsolete stored credential: %w", err)
 	}
 	now := s.config.Clock.Now().UTC()
@@ -670,5 +738,5 @@ func (s *DeviceService) DeviceCredential(ctx context.Context, id string) (string
 	if !device.CredentialStored {
 		return "", ErrNotFound
 	}
-	return s.config.Secrets.Secret(ctx, secretKey(device.ID))
+	return s.config.Secrets.Secret(ctx, device.secretStoreKey())
 }

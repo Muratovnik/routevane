@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTemplateRef } from 'vue'
 import {
   ToastAction,
   ToastClose,
@@ -35,6 +36,18 @@ defineProps<{
 }>()
 
 const { dismiss, notices } = useNotify()
+const viewport = useTemplateRef<InstanceType<typeof ToastViewport>>('viewport')
+
+// Reka 2.10.4 marks its two tabbable focus proxies aria-hidden. Keep their
+// native order and Reka's forwarding handlers while exposing keyboard focus.
+const exposeFocusProxies = (): void => {
+  const list = viewport.value?.$el as HTMLElement | undefined
+  if (!list) return
+  for (const proxy of [list.previousElementSibling, list.nextElementSibling]) {
+    if (proxy?.matches('span[tabindex="0"][aria-hidden="true"]'))
+      proxy.removeAttribute('aria-hidden')
+  }
+}
 
 const duration = (notice: ShownNotice): number =>
   notice.action === undefined ? NOTICE_DURATION : NOTICE_ACTION_DURATION
@@ -86,7 +99,13 @@ const run = (notice: ShownNotice): void => {
         <RvIcon name="close" />
       </ToastClose>
     </ToastRoot>
-    <ToastViewport class="rv-toaster" :label="label" />
+    <ToastViewport
+      ref="viewport"
+      class="rv-toaster"
+      :label="label"
+      @vue:mounted="exposeFocusProxies"
+      @vue:updated="exposeFocusProxies"
+    />
   </ToastProvider>
 </template>
 

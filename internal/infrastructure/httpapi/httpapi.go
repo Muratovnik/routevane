@@ -74,7 +74,8 @@ type Backend interface {
 	PreviewList(context.Context, string) (application.ListPreview, error)
 	// Custom lists are the operator-defined part of the catalog: created
 	// and edited here, planned exactly like a shipped list everywhere else.
-	CreateCustomList(ctx context.Context, title string, domains []string) (application.CustomList, error)
+	CreateListFromSources(ctx context.Context, title string, domains, urls []string) (application.CustomList, error)
+	PreviewImport(ctx context.Context, url string) (application.ImportPreview, error)
 	UpdateCustomList(ctx context.Context, id, title string, domains []string) (application.CustomList, error)
 	// RemoveList deletes one list from the library, whoever created it
 	// (ADR 0029). A profile naming it directly refuses the deletion; a profile
@@ -145,6 +146,8 @@ type Backend interface {
 	AddOutput(context.Context, string, string) (application.CreatedOutput, error)
 	SetOutputDevice(context.Context, string, string) (application.Output, error)
 	SetOutputFQDNPrefix(context.Context, string, string) (application.Output, error)
+	ImportFQDNGroup(context.Context, string, string, string, []string, bool) (application.CustomList, error)
+	SetOutputFQDNReject(context.Context, string, string, bool) (application.Output, error)
 	SetOutputKeepAddresses(context.Context, string, bool) (application.Output, error)
 	IssueSubscription(context.Context, string) (string, error)
 	Output(context.Context, string) (application.Output, error)
@@ -166,7 +169,7 @@ type Backend interface {
 	ForgetDevice(context.Context, string) error
 	// SaveDeviceCredential checks the password with a read-only login before
 	// keeping it (ADR 0059) and answers what the check found.
-	SaveDeviceCredential(ctx context.Context, id, secret string) (application.Device, application.CredentialCheck, error)
+	SaveTypedDeviceCredential(context.Context, string, string, string) (application.Device, application.CredentialCheck, error)
 	RemoveDeviceCredential(context.Context, string) (application.Device, error)
 	EnableAutoDelivery(ctx context.Context, id, secret string) (application.Device, error)
 	DisableAutoDelivery(context.Context, string) (application.Device, error)
@@ -210,11 +213,11 @@ func newServer(origin string, backend Backend, logger *slog.Logger, assets stati
 	h.mux = newRouteMux(func(route string) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.enter(route, w, r) })
 	})
-	server := &http.Server{Addr: parsed.Host, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
+	server := &http.Server{Addr: parsed.Host, Handler: withFixtureIdentity(h), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	return &Server{server: server, handler: h, origin: origin, uiAvailable: assets.available}, nil
 }
 
-func (s *Server) Handler() http.Handler { return s.handler }
+func (s *Server) Handler() http.Handler { return s.server.Handler }
 
 // SetVersion supplies the running binary's build identity. Call before Serve.
 func (s *Server) SetVersion(version string) {
@@ -511,7 +514,11 @@ func decodeJSONLimit(w http.ResponseWriter, r *http.Request, destination any, ma
 // reason locally. A loopback service that answers 422 with no local explanation
 // is not operable, and the log stays on the operator's own machine.
 func (h *handler) backendError(w http.ResponseWriter, err error) {
-	h.logger.Warn("request failed", "error", err.Error())
+	code := application.DeploymentFailureCode(err)
+	if code == "deploy_failed" && !errors.Is(err, application.ErrDeployFailed) {
+		code = "operation_failed"
+	}
+	h.logger.Warn("request failed", "code", code, "step", application.RefusalStep(err))
 	writeBackendError(w, err)
 }
 

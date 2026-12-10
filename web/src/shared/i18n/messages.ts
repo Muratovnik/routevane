@@ -27,6 +27,22 @@ export const localeNames: Record<Locale, string> = {
 }
 
 const ru: Dictionary = {
+  'profiles.lastDelivery': 'Отправлено: {when}',
+  'profile.schedule.next': 'Следующее обновление: {when}',
+  'send.connection.bind': 'Сохранить и привязать',
+  'send.connection.partial': 'Подключение создано. Настройка не завершена.',
+  'send.connection.bound': 'Формат привязан к подключению «{name}»',
+  'error.pageNotFound': 'Страница не найдена',
+  'error.pageUnavailable': 'Страница недоступна',
+  'error.backHome': 'На главную',
+  'devices.usedBy': 'Используется в профилях',
+  'devices.usedBy.empty': 'К этому подключению пока не привязаны форматы.',
+  'devices.usedBy.archived': 'В архиве',
+  'profile.forecast.basis': 'Вес и пересечения для формата «{format}»',
+  'profile.diagnostics.problems': 'Проблемы',
+  'profile.diagnostics.decisions': 'Решения планировщика',
+  'profile.unsaved': 'Уйти без сохранения изменений состава?',
+  'target.consumers': 'Для: {names}',
   'forecast.failure.coverage':
     'Недостаточно актуальных данных для расчёта. Повторите обновление источников.',
   'forecast.failure.unavailable': 'Расчёт недоступен. Повторите попытку.',
@@ -141,19 +157,39 @@ const ru: Dictionary = {
   'devices.address.refused': 'Сервис не принял этот адрес.',
   'deploy.field.password.keenetic': 'Пароль роутера',
   'deploy.field.password.keenetic-dns': 'Пароль роутера',
+  'auth.heading': 'Способ входа',
+  'auth.unavailable':
+    'На этой системе способ входа можно указать при отправке.',
+  'auth.token.use': 'Войти по токену',
+  'auth.token.source':
+    'Создайте токен в разделе «Пользователи и доступ» на KeeneticOS 5.2 или новее.',
+  'auth.token.label': 'Токен доступа',
+  'auth.token.save': 'Сохранить токен',
+  'auth.token.saved': 'Токен сохранён',
+  'auth.token.verified': 'Токен сохранён. Роутер принял его.',
+  'auth.token.unverified': 'Токен сохранён без проверки',
+  'auth.token.rejected':
+    'Роутер отклонил токен. Проверьте срок действия и права доступа.',
+  'auth.token.invalid': 'Введите действующий токен без пробелов.',
+  'auth.token.where': 'Токен хранится в системном хранилище учётных данных.',
+  'auth.token.override': 'Ввести другие данные для входа',
+  'auth.token.remove.title': 'Удалить токен подключения «{name}»?',
+  'auth.token.remove.body':
+    'Routevane удалит токен из системного хранилища. Отозвать его можно на роутере.',
+  'auth.token.removed': 'Токен удалён',
   'devices.credential.title': 'Пароль',
   'devices.credential.saved': 'Пароль сохранён',
   'devices.credential.save': 'Сохранить пароль',
   'devices.credential.replace': 'Заменить',
   'devices.credential.remove': 'Удалить',
-  'devices.credential.where': 'Хранится в системном хранилище паролей.',
+  'devices.credential.where': 'Пароль защищён средствами операционной системы.',
   'devices.credential.remove.title': 'Удалить пароль подключения «{name}»?',
   'devices.credential.remove.body':
     'Для отправки на это подключение пароль придётся вводить заново.',
   'devices.credential.removed': 'Пароль удалён',
   'devices.credential.rejected':
     'Роутер не принял этот пароль, он не сохранён.',
-  'devices.credential.check.verified': 'Роутер принял вход с ним.',
+  'devices.credential.check.verified': 'Роутер принял учётные данные.',
   'devices.credential.check.interface':
     'Роутер принял вход, но интерфейса «{name}» на нём нет. Проверьте «Интерфейс для маршрутов».',
   'devices.credential.check.unverified': 'Пароль сохранён без проверки',
@@ -162,6 +198,7 @@ const ru: Dictionary = {
     'В системе нет хранилища учётных данных, пароль сохранить нельзя.',
   'devices.credential.removeEffect': 'Удаление пароля выключит и автоотправку.',
   'devices.auto.switch': 'Отправлять новые версии автоматически',
+  'auth.autoNeedsCredential': 'Сначала сохраните пароль или токен',
   'devices.auto.needsCredential': 'Сначала сохраните пароль',
   'devices.auto.noStore': 'В системе нет хранилища учётных данных',
   'settings.formats.title': 'Форматы',
@@ -434,13 +471,55 @@ const ru: Dictionary = {
   'profile.breadcrumb': 'Путь',
 
   'listCard.new': 'Новый список',
-  // Свой список пока определяется только доменами, поэтому у формы создания
-  // своя подсказка и свой предел — состав каталожного списка шире.
-  'listCard.new.domains.field': 'Домены',
+  'listCard.new.domains.field': 'Домены, IP-адреса и подсети',
   'listCard.new.domains.hint':
-    'Один домен на строку. Поддомены учитываются автоматически.',
-  'listCard.new.domains.invalid': 'Строка {line} не похожа на домен.',
-  'listCard.new.domains.limit': 'За один раз — не более 64 доменов.',
+    'По одной записи в строке, до 1024 записей. Домен включает поддомены.',
+  'listCard.new.domains.invalid':
+    'Проверьте домен, адрес или подсеть в строке {line}.',
+  'listCard.new.domains.limit':
+    'Вручную можно сохранить до 1024 записей. Для больших списков оставьте обновление по ссылкам.',
+  'listCard.feed.format.rules': 'Смешанный список (BAT, v2fly, YAML, текст)',
+  'import.choose':
+    'В строке {line} указана папка или репозиторий. Выберите файл из подборки или вставьте прямую ссылку.',
+  'import.links': 'Ссылки на источники',
+  'import.hint':
+    'До 8 HTTPS-ссылок на файлы, по одной в строке. Подойдут ссылки на файлы GitHub и Raw.',
+  'import.examples': 'Добавить из подборки',
+  'import.empty': 'Нет подходящих источников',
+  'import.exampleSearch': 'Найти сервис или автора',
+  'import.check': 'Проверить источники',
+  'import.recheck': 'Проверить снова',
+  'import.remove': 'Убрать {url}',
+  'import.badLink':
+    'Строка {line}. Укажите HTTPS-ссылку на конкретный файл без параметров и данных входа.',
+  'import.limit': 'В одном списке может быть до 8 источников.',
+  'import.checkFirst':
+    'Проверьте ссылки. Исправьте или уберите источники, из которых не удалось получить записи.',
+  'import.badFeed':
+    'Не удалось получить записи. Проверьте доступность и формат файла.',
+  'import.checking': 'Загружаем файлы…',
+  'import.received':
+    'Подходит {count} · пропущено {skipped} · отклонено {refused}',
+  'import.policy':
+    'Пропущены неподдерживаемые строки, включая точные имена full:, шаблоны и ссылки на другие списки. Отклонены служебные адреса и слишком широкие сети.',
+  'import.snapshot': 'Сохранить разовую копию',
+  'import.live':
+    'Ссылки сохранятся в списке. При обновлении профиля Routevane заново прочитает файлы.',
+  'import.frozen':
+    'Сохранятся только проверенные записи. Изменения в источниках на список не повлияют.',
+  'import.total': 'До сборки — {count} записей · повторов {duplicates}',
+  'import.file': 'Добавить из файла',
+  'import.fileEmpty': 'TXT, LST, BAT или массив JSON до 1 МБ',
+  'import.badFile':
+    'Не удалось прочитать записи. Выберите текстовый файл в UTF-8.',
+  'import.largeFile': 'Файл больше 1 МБ.',
+  'import.fileResult': 'Прочитано записей — {count}, пропущено — {skipped}.',
+  'import.show': 'Посмотреть записи',
+  'import.hide': 'Скрыть записи',
+  'import.filter': 'Найти домен или адрес',
+  'import.matches': 'Показано {shown} из {count}',
+  'import.manual':
+    'Можно добавить свои записи или собрать список только из источников.',
   'listCard.title.field': 'Название',
   'listCard.title.invalid': 'Укажите название списка.',
   'listCard.title.save': 'Переименовать',
@@ -505,12 +584,12 @@ const ru: Dictionary = {
   'listCard.domains': 'Состав списка',
   'listCard.domains.info': 'Что в этой таблице',
   'listCard.domains.intro':
-    'Домены, IP-адреса и сети. Выключенная строка не попадёт в файлы при следующей пересборке.',
+    'Состав списка до сборки. Какие записи попали в файл выбранного формата, видно в диагностике профиля.',
   'listCard.domains.count': {
-    few: '{count} записи включено',
-    many: '{count} записей включено',
-    one: '{count} запись включена',
-    other: '{count} записи включено',
+    few: 'В списке включены {count} записи',
+    many: 'В списке включено {count} записей',
+    one: 'В списке включена {count} запись',
+    other: 'В списке включены {count} записи',
   },
   'listCard.domains.hint':
     'По одной на строку: домен, IP-адрес или CIDR. Поддомены входят автоматически.',
@@ -544,20 +623,22 @@ const ru: Dictionary = {
   'listCard.membership.active': 'Активен',
   'listCard.membership.inactive': 'Неактивен',
   'listCard.openLibrary': 'Открыть в библиотеке',
+  'listCard.createProfile': 'Создать профиль с этим списком',
+  'create.listMissing': 'Исходный список недоступен. Выберите другой список.',
   'listCard.remove': 'Удалить список',
-  'listCard.new.domains.placeholder': 'example.com\nvideo.example.net',
+  'listCard.new.domains.placeholder': 'example.com\n192.0.2.7\n198.51.100.0/24',
   'listCard.domains.placeholder': 'example.com\n203.0.113.0/24',
   'listDetail.open.aria': 'Открыть состав списка {list}',
   'listDetail.source.http': 'Внешний фид',
   'listDetail.source.dns': 'DNS-наблюдение',
 
   'export.format.raw-json': 'JSON · все правила',
-  'export.format.keenetic-route-bat': 'BAT · маршруты',
-  'export.format.keenetic-fqdn-group': 'TXT · DNS-группы',
-  'export.format.mikrotik-address-list-rsc': 'RSC · списки адресов',
-  'export.format.openwrt-nftset-conf': 'CONF · nftset',
-  'export.format.amnezia-split-tunnel-json': 'JSON · раздельное туннелирование',
-  'export.format.singbox-ruleset-json': 'JSON · набор правил',
+  'export.format.keenetic-route-bat': 'Статические IPv4-маршруты (BAT)',
+  'export.format.keenetic-fqdn-group': 'DNS-маршруты (группы FQDN)',
+  'export.format.mikrotik-address-list-rsc': 'Списки адресов (RSC)',
+  'export.format.openwrt-nftset-conf': 'Наборы nftables через dnsmasq',
+  'export.format.amnezia-split-tunnel-json': 'Раздельное туннелирование (JSON)',
+  'export.format.singbox-ruleset-json': 'Набор правил (JSON)',
 
   'profile.loading': 'Загружаем профиль…',
   'profile.missing': 'Профиль не найден',
@@ -589,7 +670,7 @@ const ru: Dictionary = {
     'Формат не принимает {count} из собранных правил. Исключённое — в диагностике.',
   'profile.notice.degraded': 'Источник данных был недоступен',
   'profile.notice.degraded.body':
-    'Использованы сохранённые ранее адреса ({count}). Пересоберите профиль позже.',
+    'Для источников ({count}) использованы данные предыдущего обновления. Пересоберите профиль позже.',
   'profile.notice.stale': 'Показан предыдущий проверенный файл',
   'profile.notice.stale.body':
     'Новая сборка не завершилась — прошлый файл в силе.',
@@ -658,13 +739,22 @@ const ru: Dictionary = {
   'profile.diagnostics.reason.fresh_community_observation':
     'свежее наблюдение сообщества',
   'profile.diagnostics.reason.stale_observation': 'наблюдение устарело',
-  'profile.diagnostics.reason.invalid_resource': 'некорректный ресурс',
+  'profile.diagnostics.reason.invalid_resource':
+    'не удалось разобрать домен, адрес или сеть',
   'profile.diagnostics.reason.unsupported_by_target':
-    'формат это не поддерживает',
+    'формат не принимает правила этого типа',
+  'profile.diagnostics.unsupported.domain_exact':
+    'формат не принимает отдельные домены',
+  'profile.diagnostics.unsupported.domain_suffix':
+    'формат не принимает домены с поддоменами',
+  'profile.diagnostics.unsupported.ipv4': 'формат не принимает IPv4-адреса',
+  'profile.diagnostics.unsupported.ipv6': 'формат не принимает IPv6-адреса',
+  'profile.diagnostics.unsupported.prefix4': 'формат не принимает IPv4-сети',
+  'profile.diagnostics.unsupported.prefix6': 'формат не принимает IPv6-сети',
   'profile.diagnostics.reason.not_required_for_domain_capable_target':
     'покрыт доменными правилами; в настройках формата его можно оставить',
   'profile.diagnostics.reason.wide_network_expansion':
-    'диапазон слишком широк для автоматического добавления',
+    'источник не объявил эту сеть целиком',
   'profile.diagnostics.reason.shared_cdn_or_cloud':
     'общая CDN- или облачная сеть',
   'profile.diagnostics.reason.critical_direct_conflict':
@@ -677,7 +767,7 @@ const ru: Dictionary = {
   'profile.diagnostics.reason.source_degraded':
     'использованы сохранённые данные источника',
   'profile.diagnostics.reason.lower_priority_overlap':
-    'правило принадлежит списку с более высоким приоритетом',
+    'это правило уже включено из списка с более высоким приоритетом',
   'profile.diagnostics.reason.operator_excluded': 'исключено вручную в списке',
   'profile.diagnostics.reason.special_use_destination':
     'служебный или локальный адрес',
@@ -711,7 +801,7 @@ const ru: Dictionary = {
   'profile.edit.discard': 'Отменить изменения',
   'profile.edit.saving': 'Сохраняем…',
   'profile.composition.lists': 'Списки профиля',
-  'profile.overlap.unavailable': 'Добавьте выход, чтобы проверить пересечения',
+  'profile.overlap.unavailable': 'Добавьте формат, чтобы проверить пересечения',
   'profile.priority.move.aria':
     'Изменить приоритет списка {list}, позиция {position}',
   'profile.forecast.overflow': '{target}: ≈ {count} из {max} — не вместится',
@@ -800,6 +890,51 @@ const ru: Dictionary = {
   'deploy.field.interface.keenetic-dns.hint':
     'ID подключения или интерфейса Keenetic.',
   'send.address.invalid': 'Ожидается адрес вида {example}.',
+  'outputs.reject': 'Блокировать при отключении туннеля',
+  'outputs.reject.note':
+    'Выберите списки, трафик которых нельзя направлять в обход туннеля. Настройка действует только для этого формата.',
+  'outputs.reject.failed':
+    'Не удалось сохранить настройку блокировки. Повторите сохранение.',
+  'compare.action': 'Сравнить с роутером',
+  'compare.busy': 'Читаем настройки…',
+  'compare.title': 'Сравнение с роутером',
+  'compare.readOnly':
+    'Настройки роутера не изменились. Здесь показаны группы и маршруты, которыми этот формат не управляет.',
+  'compare.none': 'Для сравнения нет групп или маршрутов.',
+  'compare.explain':
+    'Считаем совпадения на том же интерфейсе. Прогноз учитывает последний опубликованный файл.',
+  'compare.coverage':
+    'На роутере — {now} из {total}. После отправки — {after} из {total}.',
+  'compare.details': 'Записи группы · {count}',
+  'compare.all': 'Все записи',
+  'compare.ambiguous': 'несколько маршрутов',
+  'compare.excluded': 'есть исключения',
+  'compare.now': 'Не покрыты на роутере',
+  'compare.after': 'Не будут покрыты после отправки',
+  'compare.protectionGap':
+    'Не удаляйте ручную группу. В файле не для всех записей предусмотрена блокировка при отключении туннеля. Проверьте приоритет списков и настройки блокировки.',
+  'compare.transfer': 'Перенести в свой список',
+  'compare.copy':
+    'Новый список войдёт в текущий профиль. Ручная группа останется на роутере.',
+  'compare.copyProtected':
+    'Список войдёт в профиль с блокировкой при отключении туннеля. Ручная группа останется на роутере.',
+  'compare.ineligible':
+    'Для переноса нужна группа с 1–1024 записями и одним маршрутом auto на выбранном интерфейсе без шлюза и исключений.',
+  'compare.saved':
+    'Список добавлен в профиль. Пересоберите файл и проверьте изменения перед отправкой.',
+  'compare.conflict':
+    'Эта группа уже переносилась. Проверьте состав и настройки ранее созданного списка.',
+  'compare.failed':
+    'Не удалось подтвердить перенос. Повторите действие для этой группы.',
+  'compare.covered': 'Ручные маршруты, покрытые файлом',
+  'compare.missing': 'Ручные маршруты вне файла',
+  'compare.commands': 'Показать команды снятия покрытых маршрутов',
+  'compare.caution':
+    'Routevane не выполняет эти команды. Сохраните резервную копию и проверьте покрытие. До следующей отправки снятые маршруты могут быть недоступны.',
+  'compare.manual': 'Только для ручного выполнения',
+  'compare.upsert': 'Добавить или обновить маршруты',
+  'compare.remove': 'Удалить ранее созданные маршруты',
+  'compare.unchanged': 'Маршруты останутся прежними.',
   'send.review': 'Показать изменения',
   'send.review.busy': 'Готовим изменения…',
   'send.plan': 'Что будет сделано',
@@ -857,6 +992,8 @@ const ru: Dictionary = {
     'Формат остался в профиле. Ниже — то, что сейчас осталось на роутерах.',
   'cleanup.stopped.profile':
     'Профиль не удалён. Ниже — то, что сейчас осталось на роутерах.',
+  'error.route_ownership_conflict':
+    'У статического маршрута другие параметры или несколько записей. Проверьте его на роутере перед отправкой.',
   'error.fqdn_ownership_conflict':
     'FQDN-группа с таким именем не управляется этим подключением. Проверьте или перенесите её вручную перед применением. Изменения не внесены.',
   'outputs.prefix': 'Префикс FQDN-групп',
@@ -893,6 +1030,8 @@ const ru: Dictionary = {
   'outputs.menu.reissue': 'Выпустить новую ссылку…',
   'outputs.menu.remove': 'Убрать формат…',
   'outputs.settings.title': 'Настройки формата · {target}',
+  'outputs.settings.effects':
+    'Блокировка изменится при следующей отправке. Остальные настройки — при сборке.',
   'outputs.settings.nextBuild': 'Применится при следующей сборке',
   'outputs.settings.rebuild': 'Пересобрать сейчас',
   'outputs.keepAddresses': 'Оставлять адреса рядом с доменами',
@@ -967,7 +1106,7 @@ const ru: Dictionary = {
   'configTransfer.file.empty': 'Файл не выбран',
   'configTransfer.file.choose': 'Выбрать файл',
   'configTransfer.file.replace': 'Заменить',
-  'configTransfer.file.limit': 'Не больше 64 МБ.',
+  'configTransfer.file.limit': 'Не больше 96 МБ.',
   'configTransfer.boundary':
     'Импорт работает только в пустой установке. Пароли, токены, адреса пользовательских источников и история в файл не входят.',
   'configTransfer.afterImport':
@@ -1020,7 +1159,7 @@ const ru: Dictionary = {
   'configTransfer.warning.outputs_require_publication':
     'Опубликуйте форматы заново и создайте новые подписки.',
   'configTransfer.failure.fileType': 'Выберите файл .json.',
-  'configTransfer.failure.fileSize': 'Файл больше 64 МБ.',
+  'configTransfer.failure.fileSize': 'Файл больше 96 МБ.',
   'configTransfer.failure.fileRead': 'Не удалось прочитать конфигурацию.',
   'configTransfer.failure.preview': 'Не удалось проверить конфигурацию.',
   'configTransfer.apply': 'Импортировать',
@@ -1036,7 +1175,7 @@ const ru: Dictionary = {
   'error.notFound': 'Локальный сервис не нашёл эти данные.',
   'error.unavailable': 'Файл сейчас недоступен. Повторите позже.',
   'error.operationFailed':
-    'Устройство не приняло данные: адрес, аккаунт или пароль не подошли.',
+    'Устройство не приняло данные: адрес, логин или пароль не подошли.',
   'error.unexpected': 'Не получилось. Повторите ещё раз.',
   'error.connection_invalid':
     'Данные подключения не подходят этому устройству.',
@@ -1089,6 +1228,22 @@ const ru: Dictionary = {
 }
 
 const en: Dictionary = {
+  'profiles.lastDelivery': 'Sent: {when}',
+  'profile.schedule.next': 'Next refresh: {when}',
+  'send.connection.bind': 'Save and bind',
+  'send.connection.partial': 'Connection created. Setup is incomplete.',
+  'send.connection.bound': 'Format bound to {name}',
+  'error.pageNotFound': 'Page not found',
+  'error.pageUnavailable': 'Page unavailable',
+  'error.backHome': 'Back to home',
+  'devices.usedBy': 'Used in profiles',
+  'devices.usedBy.empty': 'No formats use this connection yet.',
+  'devices.usedBy.archived': 'Archived',
+  'profile.forecast.basis': 'Rule counts and overlaps for {format}',
+  'profile.diagnostics.problems': 'Problems',
+  'profile.diagnostics.decisions': 'Planner decisions',
+  'profile.unsaved': 'Leave without saving changes to the composition?',
+  'target.consumers': 'For: {names}',
   'forecast.failure.coverage':
     'Not enough current source data to calculate. Retry the source refresh.',
   'forecast.failure.unavailable': 'Calculation unavailable. Try again.',
@@ -1203,6 +1358,25 @@ const en: Dictionary = {
   'devices.address.refused': 'The service did not accept this address.',
   'deploy.field.password.keenetic': 'Router password',
   'deploy.field.password.keenetic-dns': 'Router password',
+  'auth.heading': 'Sign-in method',
+  'auth.unavailable': 'Enter a credential when sending on this system.',
+  'auth.token.use': 'Use an access token',
+  'auth.token.source':
+    'Create a token under Users and access on KeeneticOS 5.2 or later.',
+  'auth.token.label': 'Access token',
+  'auth.token.save': 'Save token',
+  'auth.token.saved': 'Token saved',
+  'auth.token.verified': 'Token saved. The router accepted it.',
+  'auth.token.unverified': 'Token saved without verification',
+  'auth.token.rejected':
+    'The router rejected the token. Check its expiration and permissions.',
+  'auth.token.invalid': 'Enter a valid token without spaces.',
+  'auth.token.where': 'The token is kept in the system credential store.',
+  'auth.token.override': 'Use a different credential',
+  'auth.token.remove.title': 'Remove the saved token for “{name}”?',
+  'auth.token.remove.body':
+    'Routevane will remove the token from the system store. You can revoke it on the router.',
+  'auth.token.removed': 'Token removed',
   'devices.credential.title': 'Password',
   'devices.credential.saved': 'Password saved',
   'devices.credential.save': 'Save password',
@@ -1215,7 +1389,7 @@ const en: Dictionary = {
   'devices.credential.removed': 'Password removed',
   'devices.credential.rejected':
     'The router did not accept this password, so it was not saved.',
-  'devices.credential.check.verified': 'The router accepted a sign-in with it.',
+  'devices.credential.check.verified': 'The router accepted the credentials.',
   'devices.credential.check.interface':
     'The router accepted the sign-in, but it has no interface “{name}”. Check the route interface.',
   'devices.credential.check.unverified': 'Password saved without a check',
@@ -1225,6 +1399,7 @@ const en: Dictionary = {
   'devices.credential.removeEffect':
     'Removing the password also turns automatic delivery off.',
   'devices.auto.switch': 'Send new versions automatically',
+  'auth.autoNeedsCredential': 'Save a password or access token first',
   'devices.auto.needsCredential': 'Save the password first',
   'devices.auto.noStore': 'This system has no credential store',
   'settings.formats.title': 'Formats',
@@ -1490,13 +1665,53 @@ const en: Dictionary = {
   'profile.breadcrumb': 'Path',
 
   'listCard.new': 'New list',
-  // A custom list is still defined by domains alone, so the creation form keeps
-  // its own hint and its own bound; a catalog list's contents are wider.
-  'listCard.new.domains.field': 'Domains',
+  'listCard.new.domains.field': 'Domains, IP addresses and networks',
   'listCard.new.domains.hint':
-    'One domain per line. Subdomains are covered automatically.',
-  'listCard.new.domains.invalid': 'Line {line} does not look like a domain.',
-  'listCard.new.domains.limit': 'At most 64 domains at a time.',
+    'One entry per line, up to 1,024 entries. Domains include subdomains.',
+  'listCard.new.domains.invalid':
+    'Check the domain, address or network on line {line}.',
+  'listCard.new.domains.limit':
+    'Save up to 1,024 manual entries. Keep larger lists linked to their sources.',
+  'listCard.feed.format.rules': 'Mixed rules (BAT, v2fly, YAML, text)',
+  'import.choose':
+    'Line {line} points to a folder or repository. Choose a file from the collection or paste a direct link.',
+  'import.links': 'Source URLs',
+  'import.hint':
+    'Up to 8 HTTPS file URLs, one per line. GitHub file and raw links both work.',
+  'import.examples': 'Add a suggested source',
+  'import.empty': 'No matching sources',
+  'import.exampleSearch': 'Find a service or publisher',
+  'import.check': 'Check sources',
+  'import.recheck': 'Check again',
+  'import.remove': 'Remove {url}',
+  'import.badLink':
+    'Line {line} needs a direct HTTPS file URL without query parameters or credentials.',
+  'import.limit': 'Use up to 8 sources per list.',
+  'import.checkFirst':
+    'Check the links. Fix or remove any source with no usable entries.',
+  'import.badFeed':
+    'No usable entries. Check that the file is accessible and uses a supported format.',
+  'import.checking': 'Reading files…',
+  'import.received': 'Usable {count} · skipped {skipped} · refused {refused}',
+  'import.policy':
+    'Skipped lines include unsupported exact full: names, patterns and nested lists. Refused rules include special-use addresses and overly broad networks.',
+  'import.snapshot': 'Save a one-time copy',
+  'import.live':
+    'The list will keep the links and read their files again when the profile refreshes.',
+  'import.frozen':
+    'Only the checked entries will be saved. Source changes will not affect this list.',
+  'import.total': 'Before build — {count} unique · {duplicates} duplicates',
+  'import.file': 'Add from file',
+  'import.fileEmpty': 'TXT, LST, BAT or a JSON array up to 1 MB',
+  'import.badFile': 'No readable entries. Choose a UTF-8 text file.',
+  'import.largeFile': 'The file exceeds 1 MB.',
+  'import.fileResult': 'Entries read — {count}, skipped — {skipped}.',
+  'import.show': 'Show entries',
+  'import.hide': 'Hide entries',
+  'import.filter': 'Find a domain or address',
+  'import.matches': 'Showing {shown} of {count}',
+  'import.manual':
+    'Add your own entries or create a list entirely from sources.',
   'listCard.title.field': 'Name',
   'listCard.title.invalid': 'Name the list.',
   'listCard.title.save': 'Rename',
@@ -1557,10 +1772,10 @@ const en: Dictionary = {
   'listCard.domains': 'List contents',
   'listCard.domains.info': 'What this table holds',
   'listCard.domains.intro':
-    'Domains, IP addresses and networks. A switched-off row leaves the files on the next rebuild.',
+    'List entries before a build. Profile diagnostics show which entries reached the file for each format.',
   'listCard.domains.count': {
-    one: '{count} entry on',
-    other: '{count} entries on',
+    one: '{count} entry enabled in this list',
+    other: '{count} entries enabled in this list',
   },
   'listCard.domains.hint':
     'One per line: a domain, an IP address or a CIDR. Subdomains are included automatically.',
@@ -1592,20 +1807,23 @@ const en: Dictionary = {
   'listCard.membership.active': 'Active',
   'listCard.membership.inactive': 'Inactive',
   'listCard.openLibrary': 'Open in the library',
+  'listCard.createProfile': 'Create a profile with this list',
+  'create.listMissing':
+    'The original list is unavailable. Choose another list.',
   'listCard.remove': 'Delete the list',
-  'listCard.new.domains.placeholder': 'example.com\nvideo.example.net',
+  'listCard.new.domains.placeholder': 'example.com\n192.0.2.7\n198.51.100.0/24',
   'listCard.domains.placeholder': 'example.com\n203.0.113.0/24',
   'listDetail.open.aria': 'Open the contents of list {list}',
   'listDetail.source.http': 'External feed',
   'listDetail.source.dns': 'DNS observation',
 
   'export.format.raw-json': 'JSON · all rules',
-  'export.format.keenetic-route-bat': 'BAT · routes',
-  'export.format.keenetic-fqdn-group': 'TXT · DNS groups',
-  'export.format.mikrotik-address-list-rsc': 'RSC · address lists',
-  'export.format.openwrt-nftset-conf': 'CONF · nftset',
-  'export.format.amnezia-split-tunnel-json': 'JSON · split tunneling',
-  'export.format.singbox-ruleset-json': 'JSON · rule-set',
+  'export.format.keenetic-route-bat': 'Static IPv4 routes (BAT)',
+  'export.format.keenetic-fqdn-group': 'DNS routes (FQDN groups)',
+  'export.format.mikrotik-address-list-rsc': 'Address lists (RSC)',
+  'export.format.openwrt-nftset-conf': 'nftables sets via dnsmasq',
+  'export.format.amnezia-split-tunnel-json': 'Split tunneling (JSON)',
+  'export.format.singbox-ruleset-json': 'Rule set (JSON)',
 
   'profile.loading': 'Loading the profile…',
   'profile.missing': 'Profile not found',
@@ -1633,7 +1851,7 @@ const en: Dictionary = {
     'The format does not accept {count} of the built rules. Diagnostics names them.',
   'profile.notice.degraded': 'A data source was unavailable',
   'profile.notice.degraded.body':
-    'Previously stored addresses were used ({count}). Rebuild the profile later.',
+    'Stored data was used for {count} sources. Rebuild the profile later.',
   'profile.notice.stale': 'Showing the previous verified file',
   'profile.notice.stale.body':
     'The new build did not finish — the last file stands.',
@@ -1702,13 +1920,26 @@ const en: Dictionary = {
   'profile.diagnostics.reason.fresh_community_observation':
     'fresh community observation',
   'profile.diagnostics.reason.stale_observation': 'stale observation',
-  'profile.diagnostics.reason.invalid_resource': 'invalid resource',
+  'profile.diagnostics.reason.invalid_resource':
+    'could not parse the domain, address or network',
   'profile.diagnostics.reason.unsupported_by_target':
-    'not supported by this format',
+    'the format cannot use this type of rule',
+  'profile.diagnostics.unsupported.domain_exact':
+    'the format cannot use exact domain names',
+  'profile.diagnostics.unsupported.domain_suffix':
+    'the format cannot use domains with subdomains',
+  'profile.diagnostics.unsupported.ipv4':
+    'the format cannot use IPv4 addresses',
+  'profile.diagnostics.unsupported.ipv6':
+    'the format cannot use IPv6 addresses',
+  'profile.diagnostics.unsupported.prefix4':
+    'the format cannot use IPv4 networks',
+  'profile.diagnostics.unsupported.prefix6':
+    'the format cannot use IPv6 networks',
   'profile.diagnostics.reason.not_required_for_domain_capable_target':
     'covered by domain rules; format settings can keep it',
   'profile.diagnostics.reason.wide_network_expansion':
-    'network is too broad to add automatically',
+    'the source did not declare this network',
   'profile.diagnostics.reason.shared_cdn_or_cloud':
     'shared CDN or cloud network',
   'profile.diagnostics.reason.critical_direct_conflict':
@@ -1720,7 +1951,7 @@ const en: Dictionary = {
     'adjacent rules combined without loss',
   'profile.diagnostics.reason.source_degraded': 'using saved source data',
   'profile.diagnostics.reason.lower_priority_overlap':
-    'the rule belongs to a higher-priority list',
+    'already included from a higher-priority list',
   'profile.diagnostics.reason.operator_excluded': 'excluded in the list',
   'profile.diagnostics.reason.special_use_destination':
     'special-use or local address',
@@ -1754,7 +1985,7 @@ const en: Dictionary = {
   'profile.edit.discard': 'Discard changes',
   'profile.edit.saving': 'Saving…',
   'profile.composition.lists': 'Lists in the profile',
-  'profile.overlap.unavailable': 'Add an output to check overlaps',
+  'profile.overlap.unavailable': 'Add a format to check overlaps',
   'profile.priority.move.aria':
     'Change priority of list {list}, position {position}',
   'profile.forecast.overflow': '{target}: ≈ {count} of {max} — will not fit',
@@ -1844,6 +2075,50 @@ const en: Dictionary = {
   'deploy.field.interface.keenetic-dns.hint':
     'The ID of the Keenetic connection or interface.',
   'send.address.invalid': 'Expected an address like {example}.',
+  'outputs.reject': 'Block when the tunnel disconnects',
+  'outputs.reject.note':
+    'Choose lists that must stop passing traffic if the tunnel disconnects. This only affects this format.',
+  'outputs.reject.failed':
+    'Could not save the blocking setting. Try saving again.',
+  'compare.action': 'Compare with router',
+  'compare.busy': 'Reading settings…',
+  'compare.title': 'Router comparison',
+  'compare.readOnly':
+    'The router is unchanged. These groups and routes are outside the control of this format.',
+  'compare.none': 'No groups or routes to compare.',
+  'compare.explain':
+    'Coverage is counted on the same interface. The forecast uses the latest published file.',
+  'compare.coverage':
+    'On router — {now} of {total}. After sending — {after} of {total}.',
+  'compare.details': 'Group entries · {count}',
+  'compare.all': 'All entries',
+  'compare.ambiguous': 'multiple routes',
+  'compare.excluded': 'contains exclusions',
+  'compare.now': 'Not covered on the router',
+  'compare.after': 'Still uncovered after sending',
+  'compare.protectionGap':
+    'Keep the manual group. The proposed routes do not protect every entry if the tunnel disconnects. Check list priority and blocking settings.',
+  'compare.transfer': 'Copy to a custom list',
+  'compare.copy':
+    'The new list will join this profile. The original group stays on the router.',
+  'compare.copyProtected':
+    'The new list will join this profile with blocking enabled if the tunnel disconnects. The original group stays on the router.',
+  'compare.ineligible':
+    'Copying requires 1–1,024 entries and one auto route on this interface, without a gateway or exclusions.',
+  'compare.saved':
+    'List added to the profile. Rebuild the file and preview changes before sending.',
+  'compare.conflict':
+    'This group was copied before. Check the existing list and its settings.',
+  'compare.failed': 'Could not confirm the copy. Retry this group.',
+  'compare.covered': 'Manual routes covered by the file',
+  'compare.missing': 'Manual routes outside the file',
+  'compare.commands': 'Show removal commands for covered routes',
+  'compare.caution':
+    'Routevane will not run these commands. Back up the router and check coverage first. Removed routes may be unavailable until the next send.',
+  'compare.manual': 'For manual use only',
+  'compare.upsert': 'Add or update routes',
+  'compare.remove': 'Remove previously created routes',
+  'compare.unchanged': 'No routes will change.',
   'send.review': 'Preview changes',
   'send.review.busy': 'Preparing the changes…',
   'send.plan': 'What will happen',
@@ -1897,6 +2172,8 @@ const en: Dictionary = {
     'The format stays in the profile. Below is what is still on the routers.',
   'cleanup.stopped.profile':
     'The profile was not deleted. Below is what is still on the routers.',
+  'error.route_ownership_conflict':
+    'A static route has a different policy or multiple entries. Review it on the router before sending.',
   'error.fqdn_ownership_conflict':
     'An FQDN group with this name is not managed by this connection. Review or migrate it manually before applying. No changes were made.',
   'outputs.prefix': 'FQDN group prefix',
@@ -1933,6 +2210,8 @@ const en: Dictionary = {
   'outputs.menu.reissue': 'Issue a new link…',
   'outputs.menu.remove': 'Remove format…',
   'outputs.settings.title': 'Format settings · {target}',
+  'outputs.settings.effects':
+    'Blocking changes on the next send. Other settings apply at the next build.',
   'outputs.settings.nextBuild': 'Applies at the next build',
   'outputs.settings.rebuild': 'Rebuild now',
   'outputs.keepAddresses': 'Keep addresses beside domains',
@@ -2008,7 +2287,7 @@ const en: Dictionary = {
   'configTransfer.file.empty': 'No file selected',
   'configTransfer.file.choose': 'Choose file',
   'configTransfer.file.replace': 'Replace',
-  'configTransfer.file.limit': 'Up to 64 MB.',
+  'configTransfer.file.limit': 'Up to 96 MB.',
   'configTransfer.boundary':
     'Import works only in an empty installation. Passwords, tokens, custom-source addresses, and history are not in the file.',
   'configTransfer.afterImport':
@@ -2049,7 +2328,7 @@ const en: Dictionary = {
   'configTransfer.warning.outputs_require_publication':
     'Publish the formats again and create new subscriptions.',
   'configTransfer.failure.fileType': 'Choose a .json file.',
-  'configTransfer.failure.fileSize': 'The file is larger than 64 MB.',
+  'configTransfer.failure.fileSize': 'The file is larger than 96 MB.',
   'configTransfer.failure.fileRead': 'The configuration could not be read.',
   'configTransfer.failure.preview': 'The configuration could not be checked.',
   'configTransfer.apply': 'Import',

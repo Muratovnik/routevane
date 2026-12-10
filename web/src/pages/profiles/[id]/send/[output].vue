@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 
+import SendConnectionDialog from '@/features/devices/ui/SendConnectionDialog.vue'
 import SendPanel from '@/features/send-artifact/ui/SendPanel.vue'
 import { useProfileView } from '@/features/view-profile/model/useProfileView'
 import { useLocale } from '@/shared/i18n/useLocale'
@@ -151,13 +152,27 @@ onMounted(reload)
       v-else-if="output !== null && output.latest !== null"
       :key="`${profileId}:${output.id}:${output.targetID}:${output.latest.id}`"
       :artifact-id="output.latest.id"
+      :output-id="output.id"
       :breadcrumbs="breadcrumbs"
       :group-prefix="groupPrefix"
       :heading="heading"
       :preferred-device-id="output.deviceID"
       :target="target"
       :target-id="output.targetID"
-    />
+      @imported="reload"
+      @bound="reload"
+    >
+      <template #connection="{ requirements, storeAvailable, closed, bound }">
+        <SendConnectionDialog
+          :output-id="output.id"
+          :target-id="output.targetID"
+          :requirements="requirements"
+          :store-available="storeAvailable"
+          @close="closed"
+          @bound="bound"
+        />
+      </template>
+    </SendPanel>
   </AppShell>
 </template>
 

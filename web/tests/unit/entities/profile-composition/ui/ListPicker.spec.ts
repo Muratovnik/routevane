@@ -583,7 +583,7 @@ describe('ListPicker', () => {
       '198.51.100.7',
       '198.51.100.0/24',
       'iplist',
-      '3 entries on',
+      '3 entries enabled in this list',
     ])
       await expect.element(card).toMatchTextContent(shown)
     // The value already says what it is; the caption does not repeat it.
@@ -632,7 +632,7 @@ describe('ListPicker', () => {
 
     await expect
       .element(
-        screen.getByText('Domains, IP addresses and networks.', {
+        screen.getByText('List entries before a build.', {
           exact: false,
         }),
       )

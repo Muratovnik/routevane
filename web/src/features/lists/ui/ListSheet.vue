@@ -2,7 +2,11 @@
 import { computed, nextTick, ref, watch } from 'vue'
 
 import { useLocale } from '@/shared/i18n/useLocale'
-import { normalizeDomain } from '@/shared/lib/destinationList'
+import { useImportSources } from '../model/useImportSources'
+import { FEED_EXAMPLES, MAX_MANUAL } from '../lib/importSources'
+import RvIcon from '@/shared/ui/RvIcon.vue'
+import RvFilePicker from '@/shared/ui/RvFilePicker.vue'
+import RvSwitch from '@/shared/ui/RvSwitch.vue'
 import type { ChoiceOption, SegmentOption } from '@/shared/ui/types'
 import RvButton from '@/shared/ui/RvButton.vue'
 import RvCombobox from '@/shared/ui/RvCombobox.vue'
@@ -25,14 +29,47 @@ const props = defineProps<{
 const emit = defineEmits<{
   add: [listID: string]
   close: []
-  create: [draft: { domains: string[]; title: string }]
+  create: [draft: { domains: string[]; title: string; urls?: string[] }]
   'retry-attachment': []
 }>()
 
 const { t } = useLocale()
 const mode = ref<'create' | 'existing'>('create')
 const title = ref('')
-const domains = ref('')
+const sources = useImportSources()
+const {
+  links,
+  entries: domains,
+  snapshot,
+  reading,
+  fileName,
+  fileNote,
+  linksError,
+  suggestions,
+  rows,
+  manual,
+  checked,
+  total,
+} = sources
+const filter = ref('')
+const expanded = ref(false)
+const matches = computed(() =>
+  total.value.values.filter((value) =>
+    value.includes(filter.value.trim().toLowerCase()),
+  ),
+)
+const examples = computed(() =>
+  FEED_EXAMPLES.filter(
+    (example) => !rows.value.some((row) => row.url === example.value),
+  ),
+)
+const hasSkipped = computed(() =>
+  rows.value.some(
+    ({ preview }) =>
+      preview &&
+      (preview.skipped > 0 || Object.keys(preview.refused).length > 0),
+  ),
+)
 const picked = ref('')
 const titleError = ref('')
 const domainsError = ref('')
@@ -56,6 +93,9 @@ const modes = computed<SegmentOption[]>(() => [
 watch(
   () => props.open,
   (open) => {
+    sources.reset()
+    expanded.value = false
+    filter.value = ''
     if (!open) return
     mode.value = 'create'
     title.value = ''
@@ -75,32 +115,30 @@ const dialogTitle = computed(() =>
     : t('lists.list.new'),
 )
 
+watch(domains, () => {
+  domainsError.value = ''
+})
+watch(title, () => {
+  titleError.value = ''
+})
 const parsedDomains = (): string[] | null => {
-  const result: string[] = []
-  const lines = domains.value.split(/\r?\n/)
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]?.trim() ?? ''
-    if (line === '') continue
-    const domain = normalizeDomain(line)
-    if (domain === null) {
-      domainsError.value = t('listCard.new.domains.invalid', {
-        line: index + 1,
-      })
-      return null
-    }
-    result.push(domain)
+  if (manual.value.invalid) {
+    domainsError.value = t('listCard.new.domains.invalid', {
+      line: manual.value.invalid,
+    })
+    return null
   }
-  const unique = [...new Set(result)].sort()
-  if (unique.length === 0) {
+  const values = snapshot.value ? total.value.values : manual.value.values
+  if (!values.length && !rows.value.length) {
     domainsError.value = t('listCard.domains.required')
     return null
   }
-  if (unique.length > 64) {
+  if (values.length > MAX_MANUAL) {
     domainsError.value = t('listCard.new.domains.limit')
     return null
   }
   domainsError.value = ''
-  return unique
+  return values
 }
 
 // Naming what is missing moves the keyboard to the first field that lacks it.
@@ -110,7 +148,7 @@ const focusField = async (id: string): Promise<void> => {
 }
 
 const submit = async (): Promise<void> => {
-  if (props.busy) return
+  if (props.busy || reading.value) return
   if (mode.value === 'existing') {
     if (picked.value === '') {
       pickError.value = t('lists.category.pick.required')
@@ -122,6 +160,10 @@ const submit = async (): Promise<void> => {
   }
   const nextTitle = title.value.trim()
   titleError.value = nextTitle === '' ? t('listCard.title.invalid') : ''
+  if (!sources.prepare()) {
+    await focusField('library-list-sources')
+    return
+  }
   const nextDomains = parsedDomains()
   if (nextTitle === '' || nextDomains === null) {
     await focusField(
@@ -129,7 +171,13 @@ const submit = async (): Promise<void> => {
     )
     return
   }
-  emit('create', { domains: nextDomains, title: nextTitle })
+  emit('create', {
+    domains: nextDomains,
+    title: nextTitle,
+    ...(!snapshot.value && rows.value.length
+      ? { urls: rows.value.map((row) => row.url) }
+      : {}),
+  })
 }
 </script>
 
@@ -146,7 +194,7 @@ const submit = async (): Promise<void> => {
       <RvSegmented
         v-if="categoryTitle !== null && !createdPendingAttachment"
         v-model="modeValue"
-        :disabled="busy"
+        :disabled="busy || reading"
         :label="t('lists.list.flow.label')"
         name="library-list-flow"
         :options="modes"
@@ -163,13 +211,129 @@ const submit = async (): Promise<void> => {
             <RvTextInput
               v-model="title"
               :described-by="describedBy"
-              :disabled="busy"
+              :disabled="busy || reading"
               input-id="library-list-title"
               :invalid="invalid"
               maxlength="120"
             />
           </template>
         </RvField>
+
+        <section class="list-sheet__sources">
+          <RvField
+            v-slot="{ describedBy, invalid }"
+            input-id="library-list-sources"
+            :label="t('import.links')"
+            :error="linksError"
+          >
+            <RvTextarea
+              v-model="links"
+              input-id="library-list-sources"
+              :disabled="busy || reading"
+              :described-by="describedBy"
+              :invalid="invalid"
+              :rows="links.includes('\n') ? 4 : 2"
+              mono
+              placeholder="https://github.com/…/blob/main/…"
+            />
+          </RvField>
+          <p class="list-sheet__note">{{ t('import.hint') }}</p>
+          <div v-if="suggestions" class="list-sheet__suggestions">
+            <p role="status" class="list-sheet__note">
+              {{ t('import.choose', { line: suggestions.line }) }}
+            </p>
+            <RvButton
+              v-for="option in suggestions.choices"
+              :key="option.value"
+              size="compact"
+              :disabled="busy || reading"
+              @click="sources.chooseFile(option.value)"
+              >{{ option.label }}</RvButton
+            >
+          </div>
+          <RvField
+            v-slot="{ describedBy }"
+            input-id="library-example"
+            :label="t('import.examples')"
+          >
+            <RvCombobox
+              input-id="library-example"
+              :model-value="''"
+              :described-by="describedBy"
+              :options="examples"
+              :disabled="busy || reading"
+              :placeholder="t('import.exampleSearch')"
+              :empty-label="t('import.empty')"
+              :toggle-label="t('import.examples')"
+              @update:model-value="sources.add"
+            />
+          </RvField>
+          <template v-if="links.trim()">
+            <RvButton
+              class="list-sheet__inspect"
+              :disabled="busy || reading"
+              :loading="reading"
+              @click="sources.inspect"
+              >{{
+                checked && rows.length ? t('import.recheck') : t('import.check')
+              }}</RvButton
+            >
+            <p v-if="reading" role="status" class="list-sheet__note">
+              {{ t('import.checking') }}
+            </p>
+            <article
+              v-for="row in rows"
+              :key="row.url"
+              class="list-sheet__source"
+            >
+              <div class="list-sheet__description">
+                <span>{{
+                  row.url.replace('https://raw.githubusercontent.com/', '')
+                }}</span>
+                <p v-if="row.preview" class="list-sheet__note">
+                  {{
+                    t('import.received', {
+                      count: row.preview.values.length,
+                      skipped: row.preview.skipped,
+                      refused: Object.values(row.preview.refused).reduce(
+                        (sum, n) => sum + n,
+                        0,
+                      ),
+                    })
+                  }}
+                </p>
+                <p
+                  v-if="
+                    row.preview === null || row.preview?.values.length === 0
+                  "
+                  class="list-sheet__failure"
+                  role="alert"
+                >
+                  {{ t('import.badFeed') }}
+                </p>
+              </div>
+              <RvButton
+                :disabled="busy || reading"
+                variant="quiet"
+                icon-only
+                :label="t('import.remove', { url: row.url })"
+                @click="sources.remove(row.url)"
+                ><RvIcon name="close"
+              /></RvButton>
+            </article>
+            <p v-if="hasSkipped" class="list-sheet__note">
+              {{ t('import.policy') }}
+            </p>
+            <RvSwitch
+              v-if="rows.length"
+              v-model="snapshot"
+              :disabled="busy || reading"
+              :label="t('import.snapshot')"
+              :description="snapshot ? t('import.frozen') : t('import.live')"
+            />
+          </template>
+        </section>
+        <p class="list-sheet__note">{{ t('import.manual') }}</p>
         <RvField
           class="list-sheet__field"
           :error="domainsError"
@@ -180,8 +344,9 @@ const submit = async (): Promise<void> => {
           <template #default="{ describedBy, invalid }">
             <RvTextarea
               v-model="domains"
+              :rows="4"
               :described-by="describedBy"
-              :disabled="busy"
+              :disabled="busy || reading"
               input-id="library-list-domains"
               :invalid="invalid"
               mono
@@ -189,6 +354,60 @@ const submit = async (): Promise<void> => {
             />
           </template>
         </RvField>
+
+        <RvFilePicker
+          input-id="library-import-file"
+          :label="t('import.file')"
+          :file-name="fileName"
+          :empty-label="t('import.fileEmpty')"
+          :action-label="t('import.file')"
+          :disabled="busy || reading"
+          accept=".txt,.lst,.bat,.json,text/plain"
+          @select="sources.readFile"
+        />
+        <p v-if="fileNote" role="status" class="list-sheet__note">
+          {{ fileNote }}
+        </p>
+        <section
+          v-if="
+            total.values.length &&
+            !manual.invalid &&
+            (!links.trim() || (rows.length && checked))
+          "
+          class="list-sheet__sources"
+        >
+          <RvButton
+            variant="quiet"
+            class="list-sheet__inspect"
+            :aria-expanded="expanded"
+            @click="expanded = !expanded"
+            >{{ expanded ? t('import.hide') : t('import.show') }}</RvButton
+          >
+          <template v-if="expanded">
+            <RvField
+              v-slot="{ describedBy }"
+              input-id="library-import-filter"
+              :label="t('import.filter')"
+              ><RvTextInput
+                v-model="filter"
+                input-id="library-import-filter"
+                :described-by="describedBy"
+            /></RvField>
+            <p class="list-sheet__note">
+              {{
+                t('import.matches', {
+                  shown: Math.min(matches.length, 100),
+                  count: matches.length,
+                })
+              }}
+            </p>
+            <ul class="list-sheet__preview rv-mono">
+              <li v-for="value in matches.slice(0, 100)" :key="value">
+                {{ value }}
+              </li>
+            </ul>
+          </template>
+        </section>
       </template>
 
       <template v-else-if="mode === 'existing' && !createdPendingAttachment">
@@ -203,7 +422,7 @@ const submit = async (): Promise<void> => {
           <RvCombobox
             v-model="picked"
             :described-by="describedBy"
-            :disabled="busy"
+            :disabled="busy || reading"
             :empty-label="t('lists.category.pick.empty')"
             input-id="library-existing-list"
             :invalid="invalid"
@@ -226,11 +445,28 @@ const submit = async (): Promise<void> => {
       />
     </form>
     <template #footer>
+      <p
+        v-if="
+          mode === 'create' &&
+          !createdPendingAttachment &&
+          total.values.length &&
+          !manual.invalid &&
+          (!links.trim() || (rows.length && checked))
+        "
+        class="list-sheet__summary"
+      >
+        <strong role="status">{{
+          t('import.total', {
+            count: total.values.length,
+            duplicates: total.duplicates,
+          })
+        }}</strong>
+      </p>
       <RvButton :disabled="busy" variant="quiet" @click="emit('close')">
         {{ t('action.cancel') }}
       </RvButton>
       <RvButton
-        :disabled="busy"
+        :disabled="busy || reading"
         :loading="busy"
         type="button"
         variant="primary"
@@ -254,12 +490,62 @@ const submit = async (): Promise<void> => {
   gap: var(--rv-space-5);
 }
 
+.list-sheet__summary {
+  margin-inline-end: auto;
+  font-size: var(--rv-text-dense);
+  color: var(--rv-color-ink);
+  flex: 1 1 12rem;
+}
+
 .list-sheet__field {
   max-width: var(--rv-measure-field);
 }
 
 .list-sheet__note {
   color: var(--rv-color-ink-muted);
+  font-size: var(--rv-text-dense);
+}
+
+.list-sheet__sources,
+.list-sheet__description {
+  display: grid;
+  min-width: 0;
+  gap: var(--rv-space-3);
+  overflow-wrap: anywhere;
+}
+
+.list-sheet__description {
+  gap: var(--rv-space-1);
+}
+
+.list-sheet__inspect {
+  justify-self: start;
+}
+
+.list-sheet__suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rv-space-2);
+}
+
+.list-sheet__source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--rv-space-2);
+  border-block-start: var(--rv-border-hair) solid var(--rv-color-rule);
+  padding-block-start: var(--rv-space-2);
+  font-size: var(--rv-text-dense);
+}
+
+.list-sheet__failure {
+  color: var(--rv-color-ink);
+  font-weight: 500;
+}
+
+.list-sheet__preview {
+  list-style: none;
+  padding: 0;
   font-size: var(--rv-text-dense);
 }
 </style>

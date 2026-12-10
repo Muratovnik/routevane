@@ -33,7 +33,7 @@ is edited by the operator on top of it. A profile publishes in one or more
 **formats**, and a format owns its subscription link, its chain of published
 files and, when delivery is set up, the connection that carries them. A
 **connection** is one registered access — an address, an account, an interface
-and, if the operator saves one, a password — and it names the access rather than what stands
+and, if the operator saves one, a credential — and it names the access rather than what stands
 at the far end, which may be a router, an application or a service (ADR 0041).
 The API, the schema and the code keep `output` and `device`; the interface word
 and the identifier differ here deliberately, as they already do for three wire
@@ -67,7 +67,7 @@ Sections, addressable by URL:
    than leaking migration names. The primary action is «Build a profile», and
    the empty shelf does not repeat it.
    **Archive** is a filter of the same table, not a second block: once any
-   profile is archived a segmented control above the table reads «Active ·
+   profile is archived the filter chips above the table read «Active ·
    Archive N», where N is the server's count of archived profiles and not the
    number of rows loaded. The archive lists its profiles with the same columns
    plus when each was archived, and an informer beside the control carries the
@@ -147,8 +147,7 @@ Sections, addressable by URL:
    fragment redirects here. A breadcrumb returns to the profile shelf. The Contents
    tab uses the same workspace as profile creation: the dense composition table
    on the left, profile name, existing formats, and save/cancel on the right
-   (ADR 0027). The existing formats are a summary; adding or changing one
-   remains on the Publishing tab.
+   (ADR 0027). The format block offers the same picker as Publishing and a remove action beside each format. Removal opens the confirmation for that format. The «В профиле» filter starts selected here. The first format is named beside its rule counts and overlaps. Leaving for another profile or section asks before discarding a changed composition. Moving between tabs of this profile preserves the draft.
    Membership changes keep row positions stable. The table owns selection,
    removal and priority changes by pointer or keyboard; opening a row inspects
    the list without changing membership. Intersection counts and their name disclosures on
@@ -214,6 +213,11 @@ Sections, addressable by URL:
    profile only once the profile is stored. «Открыть в библиотеке» leads to the
    other flow in a new tab, leaving the draft behind it untouched, and the
    composing screen re-reads the catalog when its window comes back.
+   When opened in Lists, a saved list offers «Создать профиль с этим списком».
+   It passes only the list ID in the URL fragment. The composer checks that ID
+   against the loaded catalog, selects it once and leaves the draft editable.
+   A missing ID produces an explanation and an empty selection. Opening the
+   draft never creates a profile, publishes a file or contacts a device.
    The header carries one profile menu: one-off export and send drill into
    named submenus of formats, then «Добавить формат…», «Пересобрать файлы»
    and, after a separator, «В архив»; an archived profile offers only export
@@ -292,7 +296,7 @@ Sections, addressable by URL:
    filter, a search field, columns for list, value and reason, and a state
    column only when the file excluded something. When it did, a choice beside
    the filters — «Все» / «Исключено N» — narrows the table to the excluded
-   rules alone. Rows read in address order rather than as text: IPv4, then
+   rules alone. The list card counts entries enabled in the library. Format-specific refusals name the rule kind from the snapshot when available. Excluded rules are grouped under Problems for refusals and Planner decisions for overlaps, domain coverage and manual exclusions. Included rules follow. Within each group, rows read in address order: IPv4, then
    IPv6, each by its numeric value, so 10.0.0.2 precedes 10.0.0.10 and a
    compressed IPv6 form sorts with its long form. A network stands at its
    address, the wider before the narrower, and a single address after the
@@ -315,7 +319,15 @@ Sections, addressable by URL:
    place. Creating a
    category and creating a list are each one bounded dialog — a centred box, not
    a working sheet — with the name at the shared field width and the actions
-   together at the right of its footer. Category management names itself once,
+   together at the right of its footer. The list dialog accepts pasted entries,
+   a local file and links to HTTPS files. Checking the links writes nothing.
+   Each source shows usable, skipped and refused counts. A failed source can
+   be retried or removed. The footer shows the size of the union before
+   planning and the number of duplicates. The operator can inspect and filter
+   the union, then keep the links or choose «Сохранить разовую копию».
+   [ADR 0062](adr/0062-mixed-custom-lists.md) defines what each choice stores.
+
+   Category management names itself once,
    in its dialog title; a row is opened by the whole row, so it carries no
    chevron beside its menu, and the actions column of the table is named
    «Действия» for a reader's software, so no two column headers share a name. A category's
@@ -348,14 +360,17 @@ Sections, addressable by URL:
    the composer and the list card say the same.
 5. `/profiles/{profileId}/send/{outputId}` — **Send.** The same panel the
    profile opens as a side sheet stands at this address for links and
-   bookmarks. An action, not a step:
+   bookmarks. Keenetic connections accept a password or a router-issued access
+   token. Switching the sign-in method clears the masked field. Saving a token
+   clears its typed value. If the router refuses it, the field receives focus
+   and accepts a replacement. A system without a credential store accepts a
+   token for one manual send. See [ADR 0063](adr/0063-keenetic-issued-access-tokens.md).
+
+   An action, not a step:
    automatic applying with a plan, a backup and an audit trail when the format
    has a deployer, and the by-hand path always stated below it. The trail
    «Профили › {profile}» stands above the title «Отправка · {format}»; a status
-   appears only once an attempt exists. The connection choice uses the field
-   labels of Connections and does not repeat the chosen connection's facts;
-   with no saved connection it reads «Нет сохранённых подключений» with a link
-   to add one. A connection whose password is saved shows «Пароль сохранён» and
+   names the current state from readiness through the last attempt. The connection choice uses the field labels of Connections. «Добавить подключение» opens a form for this format inside the send panel. Saving binds the new connection to the format. Password storage and automatic delivery are separate choices. A refusal after registration leaves the saved connection available and identifies the unfinished setup. A connection whose password is saved shows «Пароль сохранён» and
    «Ввести другой для этой отправки», which reveals the field for this send only;
    otherwise the password field is shown, with «Сохранить пароль в подключении»
    when the system has a credential store, stating that the password will be
@@ -375,12 +390,7 @@ Sections, addressable by URL:
    connections on the left, the selected connection or the creation form on
    the right. The first saved connection is selected on arrival. An empty
    registry states across the whole work area that it holds nothing and offers
-   «Добавить подключение» beside that statement, rather than putting a form in
-   front of someone who has not asked for one; the form that action opens takes
-   the work area at a single-column form width, with no list column. With saved
-   connections «Добавить подключение» belongs to the collection, so it sits in
-   the list's own header beside their number and stays there, disabled, while
-   the form is open. The form's «Отменить» discards the draft and reopens
+   the primary «Добавить подключение» action in the page header. Opening the form disables that action until the form closes. With an empty registry the form occupies the single-column work area. The form's «Отменить» discards the draft and reopens
    whatever it replaced — the connection, the first saved one, or the empty
    registry's statement — so the work area is never left empty; choosing a
    connection from the list instead keeps the draft for the next «Добавить
@@ -519,7 +529,7 @@ Sections, addressable by URL:
    must be recreated. Catalog-source on/off choices and the library's default
    list priority still transfer. The browser
    preserves the exact UTF-8 JSON text through preview and apply, rejects a file
-   over the shared 64 MiB boundary before reading it, and never parses then
+   over the shared 96 MiB boundary before reading it, and never parses then
    rewrites the document sent to the server.
 
 The URL hash carries only page location — the active tab, the first-setup
@@ -549,6 +559,19 @@ current profile in any available file dialect without adding a consumer, issuing
 subscription or changing publication history. File-dialect labels describe the
 bytes (for example `BAT · routes` or `JSON · all rules`), never pretend that
 downloading connects the profile to a product.
+
+## Comparing a router and copying a group
+
+«Сравнить с роутером» uses the connection in the send form. Changing the
+connection invalidates the comparison. This view has no send action.
+For DNS groups it shows current and projected coverage on the matching
+interface and offers the uncovered entries for inspection. The operator
+can copy a compatible manual group into the profile with
+«Перенести в свой список». The original group stays on the router.
+«Блокировать при отключении туннеля» applies separately to each selected
+list in this DNS format. Its route policy takes effect on the next send.
+For IPv4 the comparison shows covered and uncovered manual routes separately.
+Removal commands are text for the owner to review and run outside Routevane.
 
 ## Detail modes
 
@@ -805,7 +828,11 @@ declares a literal colour, size, space, radius or duration.
 
 ## Components
 
-`web/src/shared/ui` owns the primitives: `RvButton`, `RvStatus`, `RvStateNotice`,
+Tabs identify addressable facets of one object. Segmented controls choose a setting or a display mode. Filter chips narrow a collection and expose their selected state to assistive technology. A format picker names the technology first and includes supported devices or applications in its search. Connection rows name the consumer beside the technology.
+
+The profile shelf reports completed archives, restores and deletions in the corner notification stack. An archive offers Undo for the profile just moved. Each published format can show its last delivery or a later failed attempt. Opening a connection lists the profiles that use it, links to Publishing and marks archived profiles.
+
+`web/src/shared/ui` owns the shared primitives, including `RvButton`, `RvStatus`, `RvStateNotice`,
 `RvFacts`, `RvField`, `RvTextInput`, `RvTextarea`, `RvSegmented`, `RvTabs`,
 `RvDialog`, `RvSelect`, `RvCombobox`, `RvSearchSelect`, `RvMenu`, `RvInfoTip`, `RvIcon`,
 `RvDisclosure`, `RvTable`, `RvFilePicker`, `RvCopyButton`, `RvCodeBlock`, `RvSection`. Nuxt UI supplies
@@ -868,7 +895,9 @@ panel opened from a field is aligned to its leading edge and never narrower
 than it; a single choice or name field is `--rv-measure-field` wide; a stack of
 dialogs dims the page once.
 Composition selection is the shared `ListPicker` entity used by the create
-and edit flows, and its list card is one modal `RvDialog`. There is
+and edit flows. With at least 80rem of available width, the list card docks
+beside the composition table and the table stays interactive. At smaller
+widths the card opens in a modal sheet. There is
 one button, one status mark, one fact ledger, one icon set. A refresh command
 carries the refresh glyph and turns that glyph in place while its sources are
 read, keeping the width it had at rest; while it works it is disabled and
@@ -899,7 +928,7 @@ position, with the accent at low emphasis while it is on, a segmented choice its
 raised ground and a stronger edge, a file picker its dashed edge, a pressed filter chip the
 accent at low emphasis. A quiet control — a menu trigger, a handle, a dialog's
 close control — has no ground or edge at rest, so it gives up none and takes
-the disabled ink alone. Each component owns its own disabled rule and the
+the disabled ink alone. Inside raised menu panels, disabled items and their glyphs take the raised-surface disabled ink, with at least 3:1 contrast on both the panel and its hover ground. Each component owns its own disabled rule and the
 library's lowered opacity is overridden there. Only the row a drag leaves
 behind is faded, with `--rv-drag-ghost-opacity`; it is a placeholder, not a
 control.

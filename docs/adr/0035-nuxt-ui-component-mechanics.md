@@ -4,6 +4,10 @@ status: adopted
 
 # ADR 0035: Nuxt UI supplies interactive component mechanics
 
+The adoption criteria are superseded by
+[ADR 0064](0064-use-maintained-nuxt-ui-controls.md). The component-specific
+behavior and the reasons for the menu and disclosure exceptions remain below.
+
 ## Context
 
 Routevane had accumulated local interaction code around headless primitives.

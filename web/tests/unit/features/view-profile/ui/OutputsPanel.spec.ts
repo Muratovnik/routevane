@@ -94,6 +94,27 @@ const renderPanel = (overrides: Record<string, unknown> = {}) =>
 describe('OutputsPanel connection cell', () => {
   beforeEach(() => useLocale().setLocale('en'))
 
+  it('keeps the format action aligned with the schedule control after a failed refresh', async () => {
+    const screen = await renderPanel({
+      schedule: { ...SCHEDULE, lastRefreshFailed: true },
+      targetGroups: [
+        {
+          kind: 'router',
+          targets: [{ id: 'router', title: 'Router', fileExtension: 'txt' }],
+        },
+      ],
+    })
+    const field = screen
+      .getByRole('combobox', { name: 'Source refresh' })
+      .element()
+      .getBoundingClientRect()
+    const add = screen
+      .getByRole('button', { name: 'Add a format' })
+      .element()
+      .getBoundingClientRect()
+    expect(Math.abs(field.bottom - add.bottom)).toBeLessThan(3)
+  })
+
   it('keeps the refresh rule above the table and the connection field in the row', async () => {
     const screen = await renderPanel({
       devices: [{ ...CONNECTED_DEVICE, autoDeliver: false }],

@@ -4,6 +4,7 @@ import { render } from 'vitest-browser-vue'
 
 import { useLocale } from '@/shared/i18n/useLocale'
 
+import { useNotify } from '@/shared/model/useNotify'
 import DevicesView from '@/features/devices/ui/DevicesView.vue'
 
 const DEVICES = '/v1/devices'
@@ -819,7 +820,7 @@ it('selects the created identity after a failed reread recovers without repeatin
     .toHaveValue('http://10.255.0.9')
   await expect
     .element(screen.getByRole('button', { name: 'Save', exact: true }))
-    .toBeDisabled()
+    .not.toBeInTheDocument()
   await screen.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect
     .element(
@@ -955,7 +956,7 @@ it('saves a renamed connection through the update endpoint and says nothing abou
   const screen = await render(DevicesView)
   const save = screen.getByRole('button', { name: 'Save', exact: true })
   // Nothing has changed yet, so there is nothing to save.
-  await expect.element(save).toBeDisabled()
+  await expect.element(save).not.toBeInTheDocument()
 
   await screen.getByLabelText('Connection name').fill('Study router')
   // The consent this connection gave names a destination and an account, and
@@ -968,7 +969,9 @@ it('saves a renamed connection through the update endpoint and says nothing abou
   await expect.element(save).toBeEnabled()
   await save.click()
 
-  await expect.element(screen.getByText('Parameters saved.')).toBeVisible()
+  await expect
+    .poll(() => useNotify().notices.value.at(-1)?.title)
+    .toBe('Parameters saved.')
   await expect
     .element(screen.getByRole('heading', { name: 'Study router' }))
     .toBeVisible()
@@ -1024,7 +1027,7 @@ it('keeps an updated same-device card through a failed reread and retry', async 
     .toHaveValue('http://10.255.0.9')
   await expect
     .element(screen.getByRole('button', { name: 'Save', exact: true }))
-    .toBeDisabled()
+    .not.toBeInTheDocument()
 
   await screen.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect
@@ -1079,12 +1082,10 @@ it('states that a changed destination ends the setup, then reports the state the
   await screen.getByRole('button', { name: 'Save', exact: true }).click()
 
   await expect
-    .element(
-      screen.getByText(
-        'Parameters saved. The saved password was deleted. Automatic delivery was turned off.',
-      ),
+    .poll(() => useNotify().notices.value.at(-1)?.title)
+    .toBe(
+      'Parameters saved. The saved password was deleted. Automatic delivery was turned off.',
     )
-    .toBeVisible()
   await expect.element(screen.getByLabelText('Router password')).toBeVisible()
   await expect.element(toggle).toHaveAttribute('aria-checked', 'false')
   await expect.element(toggle).toBeDisabled()

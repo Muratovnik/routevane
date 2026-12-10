@@ -9,6 +9,8 @@ import (
 
 func decode(format domain.FeedFormat, body []byte) ([]domain.Resource, int, error) {
 	switch format {
+	case domain.FeedFormatRules:
+		return DecodeRules(body)
 	case domain.FeedFormatText:
 		return decodeText(body)
 	case domain.FeedFormatJSON:

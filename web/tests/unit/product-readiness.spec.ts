@@ -63,6 +63,7 @@ const bounded = async (value: Promise<void>): Promise<void> => {
 const productAt = (origin: string) => ({
   origin,
   expectedUIDigest: UI_DIGEST,
+  fixtureID: 'owned',
   assertAlive: vi.fn(),
 })
 
@@ -106,7 +107,10 @@ describe('browser product readiness', () => {
   it('accepts the authenticated generated UI with Nuxt root attributes', async () => {
     await withListener(
       (_, response) => {
-        response.writeHead(200, { 'x-routevane-ui-digest': UI_DIGEST })
+        response.writeHead(200, {
+          'x-routevane-ui-digest': UI_DIGEST,
+          'x-routevane-fixture-id': 'owned',
+        })
         response.end('<!doctype html><div id="__nuxt" class="isolate"></div>')
       },
       async (origin) => {
@@ -117,19 +121,28 @@ describe('browser product readiness', () => {
     )
   })
 
-  it('rejects a foreign listener before waiting for its unfinished body', async () => {
-    await withListener(
-      (_, response) => {
-        response.writeHead(200, { 'x-routevane-ui-digest': 'foreign-digest' })
-        response.flushHeaders()
-      },
-      async (origin) => {
-        await expect(
-          bounded(waitForAuthenticatedRoot(productAt(origin), 1000)),
-        ).rejects.toThrow('listener identity mismatch')
-      },
-    )
-  })
+  it.each([
+    [UI_DIGEST, 'other'],
+    ['foreign-digest', 'owned'],
+  ])(
+    'rejects a foreign listener (%s, %s) before waiting for its unfinished body',
+    async (digest, id) => {
+      await withListener(
+        (_, response) => {
+          response.writeHead(200, {
+            'x-routevane-ui-digest': digest,
+            'x-routevane-fixture-id': id,
+          })
+          response.flushHeaders()
+        },
+        async (origin) => {
+          await expect(
+            bounded(waitForAuthenticatedRoot(productAt(origin), 1000)),
+          ).rejects.toThrow('listener identity mismatch')
+        },
+      )
+    },
+  )
 
   it.each(['headers', 'body'] as const)(
     'enforces the readiness deadline when %s never finish',
@@ -139,7 +152,10 @@ describe('browser product readiness', () => {
         (_, response) => {
           requests += 1
           if (stall === 'body') {
-            response.writeHead(200, { 'x-routevane-ui-digest': UI_DIGEST })
+            response.writeHead(200, {
+              'x-routevane-ui-digest': UI_DIGEST,
+              'x-routevane-fixture-id': 'owned',
+            })
             response.write('<div id="__nuxt">')
           }
         },

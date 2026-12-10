@@ -43,7 +43,7 @@ export type ConfigTransferExport = { blob: Blob; fileName: string }
 const FALLBACK_FILE_NAME = 'routevane-config.json'
 const CONFIG_TRANSFER_DIGEST_HEADER = 'X-Routevane-Transfer-Digest'
 
-export const configTransferMaximumFileBytes = 64 * 1024 * 1024
+export const configTransferMaximumFileBytes = 96 * 1024 * 1024
 
 /**
  * A portable configuration is opaque to the client. The server is the one

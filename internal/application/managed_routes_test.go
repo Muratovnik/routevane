@@ -210,6 +210,19 @@ func TestManagedRouteReconciliationRemovesOwnedStaleRoutesWhenAnOutputHasNoRoute
 	}
 }
 
+func TestManagedRouteRemovalRefusesAnObservedReplacementOfTheLastClaim(t *testing.T) {
+	prefix := managedPrefix("192.0.2.10/32")
+	prior := ManagedRouteOwnership{
+		Scope:  managedScope(),
+		Routes: []ManagedRoute{{Prefix: prefix, CreatedByRoutevane: true}},
+		Claims: []ManagedRouteClaim{{OutputID: managedOutputA, Prefix: prefix}},
+	}
+	mutation, _, err := reconcileManagedRoutes(prior, managedOutputA, nil, []ManagedRouteSpec{{Prefix: prefix, Protected: true}})
+	if !errors.Is(err, ErrRouteOwnershipConflict) || len(mutation.Remove) != 0 || len(mutation.Upsert) != 0 {
+		t.Fatalf("removed changed physical route: %+v err=%v", mutation, err)
+	}
+}
+
 func TestManagedRouteOwnershipRefusesIPv6BeforeItCanAuthorizeAChange(t *testing.T) {
 	state := ManagedRouteOwnership{
 		Scope:  managedScope(),

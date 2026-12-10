@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -143,6 +146,7 @@ type fqdnE2EDevice struct {
 	mu       sync.Mutex
 	groups   map[string]fqdnE2EGroup
 	routes   map[string]string
+	reject   map[string]bool
 	commands int
 	// keepDeletedGroups acknowledges a group deletion without performing it,
 	// so a read-back finds the group still there.
@@ -150,7 +154,7 @@ type fqdnE2EDevice struct {
 }
 
 func newFQDNE2EDevice() *fqdnE2EDevice {
-	return &fqdnE2EDevice{base: newFakeKeeneticDevice(), groups: map[string]fqdnE2EGroup{}, routes: map[string]string{}}
+	return &fqdnE2EDevice{base: newFakeKeeneticDevice(), groups: map[string]fqdnE2EGroup{}, routes: map[string]string{}, reject: map[string]bool{}}
 }
 
 func (d *fqdnE2EDevice) snapshot() (map[string]fqdnE2EGroup, map[string]string, int) {
@@ -191,21 +195,22 @@ func (d *fqdnE2EDevice) handler() http.Handler {
 		case "/rci/dns-proxy/route":
 			routes := make([]map[string]any, 0, len(d.routes))
 			for name, attached := range d.routes {
-				routes = append(routes, map[string]any{"group": name, "interface": attached, "auto": true})
+				routes = append(routes, map[string]any{"group": name, "interface": attached, "auto": true, "reject": d.reject[name]})
 			}
 			writeDeviceJSON(w, routes)
 		case "/ci/startup-config":
 			var config struct {
 				Groups map[string]fqdnE2EGroup
 				Routes map[string]string
+				Reject map[string]bool
 			}
 			if r.Method == http.MethodGet {
-				config.Groups, config.Routes = d.groups, d.routes
+				config.Groups, config.Routes, config.Reject = d.groups, d.routes, d.reject
 				writeDeviceJSON(w, config)
 			} else if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&config); err != nil {
 				w.WriteHeader(http.StatusBadRequest)
 			} else {
-				d.groups, d.routes = config.Groups, config.Routes
+				d.groups, d.routes, d.reject = config.Groups, config.Routes, config.Reject
 				w.WriteHeader(http.StatusOK)
 			}
 		case "/rci/":
@@ -277,12 +282,298 @@ func (d *fqdnE2EDevice) applyCommand(line string) bool {
 	if len(fields) >= 5 && fields[0] == "dns-proxy" && fields[1] == "route" && fields[2] == "object-group" {
 		if remove && len(fields) == 5 {
 			delete(d.routes, fields[3])
+			delete(d.reject, fields[3])
 			return true
 		}
-		if _, exists := d.groups[fields[3]]; exists && len(fields) == 6 && fields[5] == "auto" {
+		if _, exists := d.groups[fields[3]]; exists && (len(fields) == 6 || len(fields) == 7 && fields[6] == "reject") && fields[5] == "auto" {
 			d.routes[fields[3]] = fields[4]
+			d.reject[fields[3]] = len(fields) == 7
 			return true
 		}
 	}
 	return false
+}
+
+func TestKeeneticComparisonAndPerListReject(t *testing.T) {
+	catalog := writeAlphaBetaCatalog(t)
+	target, err := os.ReadFile(filepath.Join("..", "..", "catalog", "targets", "keenetic-dns.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(catalog, "targets", "keenetic-dns.yaml"), target, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := newFQDNE2EDevice()
+	d.groups["partial"] = fqdnE2EGroup{Description: "Handmade", Entries: []string{"a.claude.ai", "other.example"}}
+	d.groups["full"] = fqdnE2EGroup{Entries: []string{"claude.ai"}}
+	d.routes["partial"], d.routes["full"] = deviceInterfaceName, deviceInterfaceName
+	server := httptest.NewServer(d.handler())
+	defer server.Close()
+	origin, stop, done, stderr := startServeServer(t, catalog, filepath.Join(t.TempDir(), "data"), runtimeDeps{DeviceDialer: redirectDialer{target: server.Listener.Addr().String()}})
+	defer func() {
+		stop()
+		if code := <-done; code != 0 {
+			t.Errorf("serve=%d %s", code, stderr.String())
+		}
+	}()
+	var made struct{ List struct{ ID string } }
+	if err := json.Unmarshal(postJSON(t, origin+"/v1/lists", `{"title":"Claude","domains":["claude.ai"]}`), &made); err != nil {
+		t.Fatal(err)
+	}
+	profile, out, _ := createProfileOutput(t, origin, "AI", "keenetic-dns", made.List.ID)
+	artifact := refreshAndBuild(t, origin, profile, out).Artifact.ID
+	url := origin + "/v1/artifacts/" + artifact + "/deploy"
+	send := func(options map[string]any) httpResponse {
+		t.Helper()
+		options["device"], options["username"], options["password"], options["interface"] = "http://10.255.0.1", deviceUser, devicePassword, deviceInterfaceName
+		raw, err := json.Marshal(options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return postGuardedBody(t, url, string(raw))
+	}
+	compare := func(onRouter, partial, full int) {
+		t.Helper()
+		_, _, before := d.snapshot()
+		r := send(map[string]any{"compare": true})
+		var result struct {
+			Plan struct {
+				Comparison struct {
+					Groups []struct {
+						Name      string
+						OnRouter  int      `json:"on_router"`
+						AfterSend int      `json:"after_send"`
+						Uncovered []string `json:"uncovered_after_send"`
+					}
+				}
+			}
+		}
+		if err := json.Unmarshal(r.body, &result); err != nil || r.status != 200 {
+			t.Fatalf("compare: %d %s", r.status, r.body)
+		}
+		g := result.Plan.Comparison.Groups
+		if len(g) != 2 || g[0].Name != "full" || g[0].OnRouter != onRouter || g[0].AfterSend != full || len(g[0].Uncovered) != 0 || g[1].Name != "partial" || g[1].OnRouter != onRouter || g[1].AfterSend != partial || !slices.Equal(g[1].Uncovered, []string{"other.example"}) {
+			t.Fatalf("comparison: %s", r.body)
+		}
+		if _, _, after := d.snapshot(); after != before {
+			t.Fatalf("comparison submitted commands: %d → %d", before, after)
+		}
+	}
+	set := func(enabled bool) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"list_id": made.List.ID, "reject": enabled})
+		if r := putGuardedBody(t, origin+"/v1/outputs/"+out+"/fqdn-reject", string(b)); r.status != 200 {
+			t.Fatalf("policy: %s", r.body)
+		}
+	}
+	apply := func(id string) {
+		t.Helper()
+		r := send(map[string]any{"confirm": true, "attempt_id": strings.Repeat(id, 32)})
+		if r.status != 200 || !strings.Contains(string(r.body), `"applied":true`) {
+			t.Fatalf("send: %d %s", r.status, r.body)
+		}
+	}
+	compare(0, 1, 1)
+	set(true)
+	apply("1")
+	var owned string
+	groups, _, _ := d.snapshot()
+	for name := range groups {
+		if name != "full" && name != "partial" {
+			owned = name
+		}
+	}
+	d.mu.Lock()
+	active := d.reject[owned]
+	d.mu.Unlock()
+	if owned == "" || !active {
+		t.Fatalf("reject missing: %s", owned)
+	}
+	compare(1, 1, 1)
+	d.mu.Lock()
+	d.routes[owned] = "Wireguard1"
+	d.mu.Unlock()
+	compare(0, 1, 1)
+	set(false)
+	apply("2")
+	d.mu.Lock()
+	active = d.reject[owned]
+	d.reject[owned] = true
+	d.mu.Unlock()
+	if active {
+		t.Fatal("reject survived disabling")
+	}
+	_, _, before := d.snapshot()
+	r := send(map[string]any{"confirm": true, "attempt_id": strings.Repeat("3", 32)})
+	if r.status != http.StatusConflict || !strings.Contains(string(r.body), "fqdn_ownership_conflict") {
+		t.Fatalf("foreign reject: %d %s", r.status, r.body)
+	}
+	if _, _, after := d.snapshot(); after != before {
+		t.Fatal("ownership refusal submitted a mutation")
+	}
+}
+
+func TestImportManualFQDNGroupAtomicallyAndCompareAfterSending(t *testing.T) {
+	catalog := writeAlphaBetaCatalog(t)
+	target, err := os.ReadFile(filepath.Join("..", "..", "catalog", "targets", "keenetic-dns.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(catalog, "targets", "keenetic-dns.yaml"), target, 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	d := newFQDNE2EDevice()
+	const name = "manual-vpn"
+	entries := make([]string, 300)
+	for i := range entries {
+		entries[i] = fmt.Sprintf("name-%03d.example.org", i)
+	}
+	d.groups[name] = fqdnE2EGroup{Description: "Migration", Entries: entries}
+	d.routes[name] = deviceInterfaceName
+	d.reject[name] = true
+	router := httptest.NewServer(d.handler())
+	defer router.Close()
+	origin, stop, done, stderr := startServeServer(t, catalog, data, runtimeDeps{DeviceDialer: redirectDialer{target: router.Listener.Addr().String()}})
+	defer func() {
+		stop()
+		if code := <-done; code != 0 {
+			t.Errorf("serve=%d %s", code, stderr.String())
+		}
+	}()
+	var base struct{ List struct{ ID string } }
+	if err := json.Unmarshal(postJSON(t, origin+"/v1/lists", `{"title":"Initial","domains":["other.example.org"]}`), &base); err != nil {
+		t.Fatal(err)
+	}
+	profile, out, _ := createProfileOutput(t, origin, "VPN", "keenetic-dns", base.List.ID)
+	first := refreshAndBuild(t, origin, profile, out).Artifact.ID
+	remote := func(artifact string, options map[string]any) httpResponse {
+		t.Helper()
+		options["device"], options["username"], options["password"], options["interface"] = "http://10.255.0.1", deviceUser, devicePassword, deviceInterfaceName
+		raw, _ := json.Marshal(options)
+		return postGuardedBody(t, origin+"/v1/artifacts/"+artifact+"/deploy", string(raw))
+	}
+	read := func(id string, onRouter, afterSend int) (group struct {
+		Entries            []string
+		Name, Description  string
+		Reject, Auto       bool
+		OnRouter           int      `json:"on_router"`
+		AfterSend          int      `json:"after_send"`
+		UncoveredOnRouter  []string `json:"uncovered_on_router"`
+		UncoveredAfterSend []string `json:"uncovered_after_send"`
+	}) {
+		t.Helper()
+		reply := remote(id, map[string]any{"compare": true})
+		var payload struct {
+			Plan struct {
+				Comparison struct{ Groups []json.RawMessage }
+			}
+		}
+		if err := json.Unmarshal(reply.body, &payload); err != nil || len(payload.Plan.Comparison.Groups) != 1 {
+			t.Fatalf("comparison: %s", reply.body)
+		}
+		if err := json.Unmarshal(payload.Plan.Comparison.Groups[0], &group); err != nil || group.Name != name || !group.Auto || !group.Reject || !slices.Equal(group.Entries, entries) {
+			t.Fatalf("unexpected group: %s", payload.Plan.Comparison.Groups[0])
+		}
+		if group.OnRouter != onRouter || group.AfterSend != afterSend {
+			t.Fatalf("reject coverage on router/after send: got %d/%d, want %d/%d", group.OnRouter, group.AfterSend, onRouter, afterSend)
+		}
+		if !slices.Equal(group.UncoveredOnRouter, entries[onRouter:]) || !slices.Equal(group.UncoveredAfterSend, entries[afterSend:]) {
+			t.Fatal("uncovered entries do not identify the missing tunnel protection")
+		}
+		return group
+	}
+	g := read(first, 0, 0)
+	req := map[string]any{"request_id": strings.Repeat("c", 32), "title": g.Description, "entries": g.Entries, "reject": g.Reject}
+	importGroup := func() httpResponse {
+		raw, _ := json.Marshal(req)
+		return postGuardedBody(t, origin+"/v1/outputs/"+out+"/import-fqdn-group", string(raw))
+	}
+	db, err := sql.Open("sqlite", filepath.Join(data, "routevane.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER refuse_import BEFORE UPDATE OF fqdn_reject_lists ON outputs BEGIN SELECT RAISE(ABORT,'test failure at last write'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if result := importGroup(); result.status < 400 {
+		t.Fatalf("forced failure accepted %s", result.body)
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM custom_lists WHERE title='Migration'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("partial list: %d %v", n, err)
+	}
+	if _, err := db.ExecContext(ctx, `DROP TRIGGER refuse_import`); err != nil {
+		t.Fatal(err)
+	}
+	r := importGroup()
+	var created struct {
+		List struct {
+			ID      string
+			Domains []string
+		}
+	}
+	if err := json.Unmarshal(r.body, &created); err != nil || r.status != 201 || !slices.Equal(created.List.Domains, entries) {
+		t.Fatalf("import: %d %s", r.status, r.body)
+	}
+	if retry := importGroup(); retry.status != 201 || string(retry.body) != string(r.body) {
+		t.Fatalf("retry: %s", retry.body)
+	}
+	req["reject"] = false
+	if conflict := importGroup(); conflict.status != 409 {
+		t.Fatalf("conflicting retry: %s", conflict.body)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM profile_lists WHERE profile_id=? AND list_id=?`, profile, created.List.ID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("membership: %d %v", n, err)
+	}
+	if _, _, writes := d.snapshot(); writes != 0 {
+		t.Fatalf("the import changed the device: %d", writes)
+	}
+	current := refreshAndBuild(t, origin, profile, out).Artifact.ID
+	if r := remote(first, map[string]any{"compare": true}); r.status == 200 {
+		t.Fatal("old comparison accepted")
+	}
+	send := func(artifact, attempt string) {
+		t.Helper()
+		result := remote(artifact, map[string]any{"confirm": true, "attempt_id": strings.Repeat(attempt, 32)})
+		if result.status != 200 || !strings.Contains(string(result.body), `"applied":true`) {
+			t.Fatalf("send: %d %s", result.status, result.body)
+		}
+	}
+	send(current, "e")
+	read(current, 300, 300)
+	checkProtection := func(want int) {
+		t.Helper()
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		var protected int
+		for group, g := range d.groups {
+			if group != name && d.reject[group] {
+				protected += len(g.Entries)
+			}
+		}
+		if protected != want || !slices.Equal(d.groups[name].Entries, entries) || !d.reject[name] {
+			t.Fatalf("protected %d, manual group %d", protected, len(d.groups[name].Entries))
+		}
+	}
+	checkProtection(300)
+
+	// An equal entry claimed by the higher list loses protection individually.
+	postJSON(t, origin+"/v1/lists/"+base.List.ID+"/update", `{"title":"Initial","domains":["name-299.example.org"]}`)
+	partial := refreshAndBuild(t, origin, profile, out).Artifact.ID
+	read(partial, 300, 299)
+	send(partial, "d")
+	checkProtection(299)
+	read(partial, 299, 299)
+
+	// The higher-priority list absorbs all imported suffixes on the next build.
+	// Its route must not gain reject just because narrower manual rules used it.
+	postJSON(t, origin+"/v1/lists/"+base.List.ID+"/update", `{"title":"Initial","domains":["example.org"]}`)
+	overlap := refreshAndBuild(t, origin, profile, out).Artifact.ID
+	read(overlap, 299, 0)
+	send(overlap, "f")
+	checkProtection(0)
+	read(overlap, 0, 0)
 }

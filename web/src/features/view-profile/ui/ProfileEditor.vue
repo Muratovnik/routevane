@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onScopeDispose,
+  ref,
+  useTemplateRef,
+  watch,
+} from 'vue'
 
 import {
   cloneComposition,
@@ -43,6 +50,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  remove: [id: string]
   save: [name: string, composition: ProfileComposition]
 }>()
 
@@ -154,6 +162,14 @@ const dirty = computed(
 // What a profile cannot be stored without. Pressing save with one of them
 // missing states it beside what is missing and moves the keyboard there; the
 // button itself is withdrawn only while there is nothing to save.
+defineExpose({ dirty })
+watch(
+  dirty,
+  (value) => window.routevaneDesktop?.setUnsavedComposition?.(value),
+  { flush: 'sync' },
+)
+onScopeDispose(() => window.routevaneDesktop?.setUnsavedComposition?.(false))
+
 const nameMissing = computed(() => draftName.value.trim() === '')
 const listsMissing = computed(() => resolved.value.length === 0)
 const attempted = ref(false)
@@ -260,8 +276,12 @@ watch(stored, (next, previous) => {
           {{ t('profile.composition.lists') }}
         </h2>
         <div class="editor__composition-body">
+          <p v-if="outputs[0]">
+            {{ t('profile.forecast.basis', { format: outputs[0].title }) }}
+          </p>
           <ListPicker
             ref="picker"
+            initial-selected-only
             fill
             :categories="props.categories"
             :disabled="props.busy"
@@ -312,15 +332,15 @@ watch(stored, (next, previous) => {
             />
           </RvField>
 
-          <!-- What this profile already publishes, stated one connection per
-               line with the glyph of the format it is delivered in. It is a
-               fact about the stored profile, not a choice this form offers; the
-               caption names the list, so a reader of the list hears it. -->
-          <div v-if="outputs.length" class="editor__facts">
+          <div class="editor__facts">
             <span id="editor-formats" class="editor__label">{{
               t('profile.edit.connections')
             }}</span>
-            <ul aria-labelledby="editor-formats" class="editor__connections">
+            <ul
+              v-if="outputs.length"
+              aria-labelledby="editor-formats"
+              class="editor__connections"
+            >
               <li
                 v-for="output in outputs"
                 :key="output.id"
@@ -328,8 +348,17 @@ watch(stored, (next, previous) => {
               >
                 <RvIcon :name="targetIcon(output.targetID)" />
                 {{ output.title }}
+                <RvButton
+                  :disabled="busy"
+                  icon-only
+                  :label="t('outputs.remove.confirm', { target: output.title })"
+                  variant="quiet"
+                  @click="emit('remove', output.id)"
+                  ><RvIcon name="trash"
+                /></RvButton>
               </li>
             </ul>
+            <slot name="add-format" />
           </div>
           <!-- Above the act, and only while there is something to say: that the
                draft differs from what is stored, leaving it, and what stands
@@ -432,6 +461,11 @@ watch(stored, (next, previous) => {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+
+  /* Without a format the picker occupies the only row. With a format,
+     its caption takes just its natural height and the picker fills the rest. */
+  grid-template-rows: auto;
+  grid-auto-rows: minmax(0, 1fr);
   gap: var(--rv-space-5);
   align-items: start;
   min-width: 0;

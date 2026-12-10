@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Muratovnik/routevane/internal/application"
+	"github.com/Muratovnik/routevane/internal/planjson"
 	"github.com/Muratovnik/routevane/internal/renderers/keeneticdns"
 )
 
@@ -233,7 +234,7 @@ func reconcileGroups(wanted, existing map[string]fqdnGroup, routes map[string]fq
 		if wanted[name].Description != "" && wanted[name].Description != present.Description {
 			commands = append(commands, "object-group fqdn "+name+" description \""+wanted[name].Description+"\"")
 		}
-		if bound && attached.Interface == deviceInterface && attached.Auto {
+		if bound && attached.Interface == deviceInterface && attached.Auto && attached.Reject == wanted[name].Reject {
 			continue
 		}
 		if bound {
@@ -241,7 +242,11 @@ func reconcileGroups(wanted, existing map[string]fqdnGroup, routes map[string]fq
 		}
 		// auto selects the vendor's automatic-application policy. It is part
 		// of desired state, not evidence of interface connectivity.
-		commands = append(commands, "dns-proxy route object-group "+name+" "+deviceInterface+" auto")
+		command := "dns-proxy route object-group " + name + " " + deviceInterface + " auto"
+		if wanted[name].Reject {
+			command += " reject"
+		}
+		commands = append(commands, command)
 	}
 	return commands
 }
@@ -273,7 +278,7 @@ func compareGroups(wanted, existing map[string]fqdnGroup, routes map[string]fqdn
 		if wanted[name].Description != "" && wanted[name].Description != present.Description {
 			missing = append(missing, name+"@description")
 		}
-		if attached, bound := routes[name]; !bound || attached.Interface != deviceInterface || !attached.Auto {
+		if attached, bound := routes[name]; !bound || attached.Interface != deviceInterface || !attached.Auto || attached.Reject != wanted[name].Reject {
 			missing = append(missing, name+"@"+deviceInterface)
 		}
 	}
@@ -314,7 +319,44 @@ func artifactGroups(artifact application.DeployArtifact) (map[string]fqdnGroup, 
 	if total > MaxFQDNEntries {
 		return nil, fmt.Errorf("%w: %d entries", ErrArtifactMismatch, total)
 	}
+	if len(artifact.FQDNRejectLists) != 0 {
+		if err := assignRoutePolicy(artifact, groups); err != nil {
+			return nil, err
+		}
+	}
 	return groups, nil
+}
+
+// Published bytes carry entries grouped by list. The immutable snapshot holds
+// each entry's list identity, including for files built with older group names.
+func assignRoutePolicy(artifact application.DeployArtifact, groups map[string]fqdnGroup) error {
+	if err := planjson.Validate(artifact.PlanSnapshot); err != nil {
+		return fmt.Errorf("%w: unreadable FQDN plan", ErrArtifactMismatch)
+	}
+	var plan planjson.Plan
+	if err := json.Unmarshal(artifact.PlanSnapshot, &plan); err != nil || artifact.RoutingPlanHash == "" || plan.SemanticHash != artifact.RoutingPlanHash || plan.FormatKey != keeneticdns.Version {
+		return fmt.Errorf("%w: invalid FQDN plan identity", ErrArtifactMismatch)
+	}
+	selected := membership(artifact.FQDNRejectLists)
+	policy := make(map[string]bool, len(plan.Rules))
+	for _, rule := range plan.Rules {
+		_, reject := selected[rule.ListID]
+		if previous, known := policy[rule.Value]; known && previous != reject {
+			return fmt.Errorf("%w: ambiguous FQDN list identity", ErrArtifactMismatch)
+		}
+		policy[rule.Value] = reject
+	}
+	for name, g := range groups {
+		for i, entry := range g.Entries {
+			reject, known := policy[entry]
+			if !known || i > 0 && reject != g.Reject {
+				return fmt.Errorf("%w: FQDN group differs from published list", ErrArtifactMismatch)
+			}
+			g.Reject = reject
+		}
+		groups[name] = g
+	}
+	return nil
 }
 
 func sortedNames[T any](groups map[string]T) []string {
@@ -343,9 +385,9 @@ func (*FQDNDeployer) Requirements() application.ConnectionRequirements {
 	return application.ConnectionRequirements{
 		AddressLabel:    "Адрес устройства",
 		AddressExample:  "http://192.168.1.1",
-		NeedsCredential: true,
-		NeedsInterface:  true,
-		InterfaceLabel:  "Интерфейс устройства",
+		NeedsCredential: true, SupportsToken: true,
+		NeedsInterface: true,
+		InterfaceLabel: "Интерфейс устройства",
 	}
 }
 

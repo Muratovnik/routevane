@@ -9,6 +9,7 @@ declare global {
   interface Window {
     routevaneDesktop?: Readonly<{
       backendOrigin?: string
+      setUnsavedComposition?: (dirty: boolean) => void
       updates?: {
         state: () => Promise<DesktopUpdateState>
         apply: () => Promise<void>

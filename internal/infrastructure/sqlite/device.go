@@ -13,7 +13,7 @@ import (
 // parameters, so the bound lives here rather than in the request.
 const deviceLimit = 200
 
-const deviceColumns = `SELECT id,target_id,name,address,account,interface,auto_deliver,credential_stored,created_at_ns,updated_at_ns`
+const deviceColumns = `SELECT id,target_id,name,address,account,interface,auto_deliver,credential_stored,created_at_ns,updated_at_ns,credential_kind`
 
 func validDevice(device application.Device) bool {
 	return validID(device.ID) &&
@@ -42,9 +42,9 @@ func (s *Store) CreateDevice(ctx context.Context, device application.Device) err
 		return application.ErrIdentityCollision
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO devices(id,target_id,name,address,account,interface,auto_deliver,credential_stored,created_at_ns,updated_at_ns) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO devices(id,target_id,name,address,account,interface,auto_deliver,credential_stored,created_at_ns,updated_at_ns,credential_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		device.ID, device.TargetID, device.Name, device.Address, device.Account, device.Interface, boolInt(device.AutoDeliver), boolInt(device.CredentialStored),
-		device.CreatedAt.UTC().UnixNano(), device.UpdatedAt.UTC().UnixNano())
+		device.CreatedAt.UTC().UnixNano(), device.UpdatedAt.UTC().UnixNano(), device.CredentialKind)
 	if err != nil {
 		return fmt.Errorf("insert device: %w", err)
 	}
@@ -103,8 +103,8 @@ func (s *Store) UpdateDevice(ctx context.Context, device application.Device) err
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	result, err := s.db.ExecContext(ctx,
-		`UPDATE devices SET name=?,address=?,account=?,interface=?,auto_deliver=?,credential_stored=?,updated_at_ns=? WHERE id=? AND target_id=?`,
-		device.Name, device.Address, device.Account, device.Interface, boolInt(device.AutoDeliver), boolInt(device.CredentialStored), device.UpdatedAt.UTC().UnixNano(), device.ID, device.TargetID)
+		`UPDATE devices SET name=?,address=?,account=?,interface=?,auto_deliver=?,credential_stored=?,updated_at_ns=?,credential_kind=? WHERE id=? AND target_id=?`,
+		device.Name, device.Address, device.Account, device.Interface, boolInt(device.AutoDeliver), boolInt(device.CredentialStored), device.UpdatedAt.UTC().UnixNano(), device.CredentialKind, device.ID, device.TargetID)
 	if err != nil {
 		return fmt.Errorf("update device: %w", err)
 	}
@@ -140,7 +140,7 @@ func scanDevice(row rowScanner) (application.Device, error) {
 	var device application.Device
 	var autoDeliver, credentialStored int
 	var created, updated int64
-	if err := row.Scan(&device.ID, &device.TargetID, &device.Name, &device.Address, &device.Account, &device.Interface, &autoDeliver, &credentialStored, &created, &updated); err != nil {
+	if err := row.Scan(&device.ID, &device.TargetID, &device.Name, &device.Address, &device.Account, &device.Interface, &autoDeliver, &credentialStored, &created, &updated, &device.CredentialKind); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return application.Device{}, application.ErrNotFound
 		}

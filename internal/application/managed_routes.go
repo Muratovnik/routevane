@@ -3,6 +3,7 @@ package application
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -27,10 +28,17 @@ type ManagedRouteScope struct {
 	Interface string
 }
 
+var ErrRouteOwnershipConflict = errors.New("static route requires manual review")
+
 // ManagedRouteSpec is one observed or desired physical route. Labels contain
 // the complete provenance set only for desired Routevane routes; Description is
 // the compact device value.
 type ManagedRouteSpec struct {
+	// RemovalCommand describes a manual transfer for an observed, unambiguous route.
+	RemovalCommand string
+	// Protected is an observed route whose policy or duplicate identity cannot
+	// be reproduced by the direct prefix/interface command in this ledger.
+	Protected   bool
 	Prefix      netip.Prefix
 	Description string
 	Labels      []string
@@ -277,6 +285,18 @@ func reconcileManagedRoutes(prior ManagedRouteOwnership, outputID string, desire
 	if !ok {
 		return ManagedRouteMutation{}, ManagedRouteOwnership{}, fmt.Errorf("invalid current managed routes")
 	}
+	// A retained prefix claim cannot authorize changing a different physical
+	// route that now occupies the same endpoint/interface/prefix.
+	for _, route := range prior.Routes {
+		if route.CreatedByRoutevane && currentSet[route.Prefix].Protected {
+			return ManagedRouteMutation{}, ManagedRouteOwnership{}, ErrRouteOwnershipConflict
+		}
+	}
+	for _, spec := range desired {
+		if currentSet[spec.Prefix].Protected {
+			return ManagedRouteMutation{}, ManagedRouteOwnership{}, ErrRouteOwnershipConflict
+		}
+	}
 	priorRoutes := make(map[netip.Prefix]ManagedRoute, len(prior.Routes))
 	for _, route := range prior.Routes {
 		priorRoutes[route.Prefix] = route
@@ -366,7 +386,7 @@ func verifyManagedRouteMutation(next ManagedRouteOwnership, mutation ManagedRout
 			missing = append(missing, route.Prefix.String())
 			continue
 		}
-		if route.CreatedByRoutevane && observed.Description != route.Description {
+		if route.CreatedByRoutevane && (observed.Protected || observed.Description != route.Description) {
 			mismatched = append(mismatched, route.Prefix.String())
 		}
 	}

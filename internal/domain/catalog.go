@@ -61,13 +61,16 @@ func (s Seed) Normalize() (Seed, error) {
 }
 
 type ListDefinition struct {
-	ID              string
-	Title           string
-	Components      []ComponentDefinition
-	Seeds           []Seed
-	DNSNames        []string
-	Sources         []SourceDefinition
-	CatalogRevision string
+	// KeepFeedAddresses preserves explicit address feeds in a mixed custom list.
+	// It does not promote DNS-derived sightings or bypass address admission.
+	KeepFeedAddresses bool
+	ID                string
+	Title             string
+	Components        []ComponentDefinition
+	Seeds             []Seed
+	DNSNames          []string
+	Sources           []SourceDefinition
+	CatalogRevision   string
 	// ExcludedValues are canonical destinations (NormalizeRuleValue form) the
 	// operator switched off for this list. They are policy, not observation
 	// state: the planner rejects any observed candidate with one of these
@@ -98,8 +101,9 @@ const (
 type FeedFormat string
 
 const (
-	FeedFormatText FeedFormat = "text"
-	FeedFormatJSON FeedFormat = "json"
+	FeedFormatRules FeedFormat = "rules"
+	FeedFormatText  FeedFormat = "text"
+	FeedFormatJSON  FeedFormat = "json"
 	// FeedFormatDomainList is the v2fly domain-list dialect: bare names with
 	// optional "full:", "keyword:", "regexp:" and "include:" directives. It is
 	// a separate format because the same bytes read as plain text would take a

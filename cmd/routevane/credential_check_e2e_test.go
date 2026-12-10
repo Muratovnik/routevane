@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Muratovnik/routevane/internal/application"
@@ -229,5 +230,88 @@ func TestSavingARouterPasswordChecksItWithAReadOnlyLoginFirst(t *testing.T) {
 		if strings.Contains(logs, secret) {
 			t.Fatalf("the log carries %q: %s", secret, logs)
 		}
+	}
+}
+
+func TestKeeneticTokenUsesOnlyTheTokenHeaderAndCanBeRevoked(t *testing.T) {
+	const token = "issued-on-local-router-for-this-test"
+	const rejected = "revoked-local-router-token"
+	device := newFakeKeeneticDevice()
+	device.authenticated = true
+	base := device.handler()
+	var loginAttempts atomic.Int32
+	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/auth") {
+			loginAttempts.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("X-NDMA-TKN") != token {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/rci/show/version" {
+			writeDeviceJSON(w, map[string]string{"release": "5.2.0", "model": "test", "manufacturer": "Keenetic"})
+			return
+		}
+		base.ServeHTTP(w, r)
+	}))
+	defer router.Close()
+	secrets := &keyedTestSecrets{secrets: map[string]string{}}
+	resolver := &hostAddressResolver{}
+	resolver.set(map[string][]string{"youtube.expiry.test": {"192.0.2.10"}})
+	origin, stop, done, stderr := startServeServer(t, filepath.Join("..", "..", "testdata", "expiry", "catalog"), filepath.Join(t.TempDir(), "data"), runtimeDeps{DeviceDialer: redirectDialer{target: router.Listener.Addr().String()}, Secrets: secrets, Resolver: resolver})
+	defer func() {
+		stop()
+		if code := <-done; code != 0 {
+			t.Errorf("serve=%d", code)
+		}
+	}()
+	created := postJSON(t, origin+"/v1/devices", `{"name":"Lab","target_id":"keenetic","address":"http://10.255.0.1","account":"admin","interface":"Wireguard0"}`)
+	var reg struct{ Device application.Device }
+	if err := json.Unmarshal(created, &reg); err != nil || reg.Device.ID == "" {
+		t.Fatalf("register: %s", created)
+	}
+	endpoint := origin + "/v1/devices/" + reg.Device.ID + "/credential"
+	save := func(value string) httpResponse {
+		raw, _ := json.Marshal(map[string]string{"credential": value, "credential_kind": "token"})
+		return postGuardedBody(t, endpoint, string(raw))
+	}
+	if r := save(rejected); r.status != 422 || !strings.Contains(string(r.body), "device_auth_rejected") {
+		t.Fatalf("revoked: %d %s", r.status, r.body)
+	}
+	if r := save(token); r.status != 200 || !strings.Contains(string(r.body), `"credential_kind":"token"`) || !strings.Contains(string(r.body), `"result":"verified"`) || strings.Contains(string(r.body), token) {
+		t.Fatalf("save token: %d", r.status)
+	}
+	profile, out, _ := createProfileOutput(t, origin, "Video", "keenetic", "youtube")
+	artifact := refreshAndBuild(t, origin, profile, out).Artifact.ID
+	url := origin + "/v1/artifacts/" + artifact + "/deploy"
+	send := func(v map[string]any) httpResponse {
+		raw, _ := json.Marshal(v)
+		return postGuardedBody(t, url, string(raw))
+	}
+	typed := map[string]any{"device": "http://10.255.0.1", "interface": deviceInterfaceName, "token": token}
+	if r := send(typed); r.status != 200 {
+		t.Fatalf("one-use token: %d %s", r.status, r.body)
+	}
+	typed["password"] = devicePassword
+	if r := send(typed); r.status != 400 {
+		t.Fatalf("ambiguous credentials: %d", r.status)
+	}
+	saved := map[string]any{"device_id": reg.Device.ID, "expected_connection": map[string]string{"device": reg.Device.Address, "username": reg.Device.Account, "interface": deviceInterfaceName}, "confirm": true, "attempt_id": strings.Repeat("a", 32)}
+	if r := send(saved); r.status != 200 || !strings.Contains(string(r.body), `"applied":true`) {
+		t.Fatalf("saved token send: %d %s", r.status, r.body)
+	}
+	postJSON(t, endpoint+"/remove", `{}`)
+	delete(saved, "attempt_id")
+	delete(saved, "confirm")
+	if r := send(saved); r.status == 200 {
+		t.Fatal("removed token still used")
+	}
+	secrets.mu.Lock()
+	held := len(secrets.secrets)
+	secrets.mu.Unlock()
+	if held != 0 || loginAttempts.Load() != 0 || strings.Contains(stderr.String(), token) || strings.Contains(stderr.String(), rejected) {
+		t.Fatalf("token lifecycle: held=%d password login attempts=%d", held, loginAttempts.Load())
 	}
 }

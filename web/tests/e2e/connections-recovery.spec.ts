@@ -55,7 +55,7 @@ test('a saved connection survives a failed registry read and retries without ano
   )
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
-  ).toBeDisabled()
+  ).toHaveCount(0)
   const persisted = await page.request.get(`${origin}/v1/devices`)
   expect(await persisted.json()).toMatchObject({
     devices: [

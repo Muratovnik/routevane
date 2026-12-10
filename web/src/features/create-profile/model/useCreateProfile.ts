@@ -10,6 +10,7 @@ import {
 } from '@/entities/profile-composition/model/composition'
 import { useCompositionForecast } from '@/entities/profile-composition/model/forecast'
 import {
+  loadCatalog,
   loadCatalogCached,
   localizedTargetTitle,
   type Catalog,
@@ -49,7 +50,9 @@ export type CreatedProfileSetup = { profileID: string; targetID: string }
  * The name is proposed from what was picked and stays editable, so creating a
  * profile never waits on the operator inventing a title.
  */
-export const useCreateProfile = () => {
+export const useCreateProfile = (initialList = '') => {
+  const initialListMissing = ref(false)
+  let requestedList = initialList
   const preferences = useSurfacePreferences()
   const { locale, tor } = useLocale()
   const forecast = useCompositionForecast()
@@ -229,7 +232,7 @@ export const useCreateProfile = () => {
   const initialize = async (): Promise<void> => {
     catalogState.value = 'loading'
     const [loadedCatalog, deployables] = await Promise.allSettled([
-      loadCatalogCached(),
+      requestedList ? loadCatalog() : loadCatalogCached(),
       loadDeployableTargets(),
     ])
     if (loadedCatalog.status === 'rejected') {
@@ -241,6 +244,20 @@ export const useCreateProfile = () => {
     defaultPriority.value =
       loadedCatalog.value.defaultPriority ??
       loadedCatalog.value.listDetails.map((list) => list.id)
+    // Apply the handoff once, after a successful read. A retry or a later
+    // catalog refresh must not restore a choice the operator has since cleared.
+    if (requestedList) {
+      initialListMissing.value = !lists.value.some(
+        (list) => list.id === requestedList,
+      )
+      if (!initialListMissing.value)
+        composition.value = toggleCompositionList(
+          composition.value,
+          categories.value,
+          requestedList,
+        )
+      requestedList = ''
+    }
     catalogState.value =
       loadedCatalog.value.listDetails.length === 0 ? 'empty' : 'ready'
     if (deployables.status === 'fulfilled') {
@@ -346,6 +363,7 @@ export const useCreateProfile = () => {
     flowState,
     forecastFor,
     initialize,
+    initialListMissing,
     name,
     observing: forecast.observing,
     forecastPending: forecast.pending,

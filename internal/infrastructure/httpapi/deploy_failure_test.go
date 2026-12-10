@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,12 +84,8 @@ func TestADeviceRefusalNamesItsCauseStepAndFieldWithoutRepeatingTheDevice(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			const secret = "SuperSecret123"
-			attemptID := strings.Repeat("e", 32)
-			body := fmt.Sprintf(`{"attempt_id":%q,"device":"http://192.0.2.1","username":"admin","password":%q,"interface":"Wireguard0","confirm":%t}`, attemptID, secret, test.confirm)
-			if !test.confirm {
-				body = fmt.Sprintf(`{"device":"http://192.0.2.1","username":"admin","password":%q,"interface":"Wireguard0"}`, secret)
-			}
+			secret := rand.Text()
+			body := inlineDeploymentBody(t, secret, test.confirm)
 			response := httptest.NewRecorder()
 			server.Handler().ServeHTTP(response, mutationRequest(t, "/v1/artifacts/"+strings.Repeat("c", 32)+"/deploy", body))
 			assertRefusal := func(origin string, status int, raw []byte) {
@@ -109,7 +106,7 @@ func TestADeviceRefusalNamesItsCauseStepAndFieldWithoutRepeatingTheDevice(t *tes
 			}
 			assertRefusal("reply", response.Code, response.Body.Bytes())
 			if test.confirm {
-				stored := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8765/v1/deployment-attempts/"+attemptID, nil)
+				stored := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8765/v1/deployment-attempts/"+inlineDeploymentAttemptID, nil)
 				stored.RemoteAddr = "127.0.0.1:54321"
 				replay := httptest.NewRecorder()
 				server.Handler().ServeHTTP(replay, stored)

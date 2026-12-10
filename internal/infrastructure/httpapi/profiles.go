@@ -63,6 +63,10 @@ func (h *handler) listProfilePage(w http.ResponseWriter, r *http.Request, shelf 
 		h.backendError(w, err)
 		return
 	}
+	if shelf == application.ProfileShelfAll {
+		writeJSON(w, http.StatusOK, map[string]any{"profiles": page.Profiles, "archived_count": page.ArchivedCount})
+		return
+	}
 	writeJSON(w, http.StatusOK, page)
 }
 

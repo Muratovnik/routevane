@@ -308,14 +308,18 @@ func exportDevices(ctx context.Context, q *sql.Tx, d *application.ConfigTransfer
 	return rows.Err()
 }
 func exportOutputs(ctx context.Context, q *sql.Tx, d *application.ConfigTransferDocument) error {
-	rows, err := q.QueryContext(ctx, "SELECT id,profile_id,target_id,COALESCE(device_id,''),fqdn_group_prefix,keep_addresses FROM outputs WHERE removed_at_ns=0 ORDER BY id")
+	rows, err := q.QueryContext(ctx, "SELECT id,profile_id,target_id,COALESCE(device_id,''),fqdn_group_prefix,keep_addresses,fqdn_reject_lists FROM outputs WHERE removed_at_ns=0 ORDER BY id")
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var v application.TransferOutput
-		if err := rows.Scan(&v.Ref, &v.ProfileRef, &v.TargetID, &v.DeviceRef, &v.FQDNGroupPrefix, &v.KeepAddresses); err != nil {
+		var reject []byte
+		if err := rows.Scan(&v.Ref, &v.ProfileRef, &v.TargetID, &v.DeviceRef, &v.FQDNGroupPrefix, &v.KeepAddresses, &reject); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(reject, &v.FQDNRejectLists); err != nil {
 			return err
 		}
 		d.Outputs = append(d.Outputs, v)
@@ -460,7 +464,11 @@ func (s *Store) ApplyConfigTransfer(ctx context.Context, a application.ConfigTra
 		if o.DeviceID != "" {
 			device = o.DeviceID
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO outputs(id,profile_id,target_id,format_key,renderer_id,renderer_version,target_revision,created_at_ns,device_id,fqdn_group_prefix,keep_addresses) VALUES(?,?,?,?,?,?,?,?,?,?,?)", o.ID, o.ProfileID, o.TargetID, o.FormatKey, o.RendererID, o.RendererVersion, o.TargetRevision, now, device, o.FQDNGroupPrefix, o.KeepAddresses); err != nil {
+		reject, err := json.Marshal(append([]string{}, o.FQDNRejectLists...))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO outputs(id,profile_id,target_id,format_key,renderer_id,renderer_version,target_revision,created_at_ns,device_id,fqdn_group_prefix,keep_addresses,fqdn_reject_lists) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", o.ID, o.ProfileID, o.TargetID, o.FormatKey, o.RendererID, o.RendererVersion, o.TargetRevision, now, device, o.FQDNGroupPrefix, o.KeepAddresses, string(reject)); err != nil {
 			return err
 		}
 	}

@@ -23,16 +23,21 @@ func (h *handler) createCustomList(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Title   string   `json:"title"`
 		Domains []string `json:"domains"`
+		URLs    []string `json:"urls"`
 	}
-	if !decodeJSON(w, r, &request) {
+	if !decodeJSONLimit(w, r, &request, maxListValuesJSONBytes) {
 		return
 	}
-	list, err := h.backend.CreateCustomList(r.Context(), request.Title, request.Domains)
+	list, err := h.backend.CreateListFromSources(r.Context(), request.Title, request.Domains, request.URLs)
 	if err != nil {
 		h.backendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"list": list})
+	result := map[string]any{"list": list}
+	if len(request.URLs) > 0 {
+		result["source_count"] = len(domain.StableStrings(request.URLs))
+	}
+	writeJSON(w, http.StatusCreated, result)
 }
 
 func (h *handler) updateCustomList(w http.ResponseWriter, r *http.Request, listID string) {
@@ -40,7 +45,7 @@ func (h *handler) updateCustomList(w http.ResponseWriter, r *http.Request, listI
 		Title   string   `json:"title"`
 		Domains []string `json:"domains"`
 	}
-	if !decodeJSON(w, r, &request) {
+	if !decodeJSONLimit(w, r, &request, maxListValuesJSONBytes) {
 		return
 	}
 	list, err := h.backend.UpdateCustomList(r.Context(), listID, request.Title, request.Domains)
@@ -151,4 +156,19 @@ func (h *handler) setListValues(w http.ResponseWriter, r *http.Request, listID s
 		return
 	}
 	h.listContents(w, r, listID)
+}
+
+func (h *handler) inspectImport(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		URL string `json:"url"`
+	}
+	if !decodeJSON(w, r, &request) {
+		return
+	}
+	preview, err := h.backend.PreviewImport(r.Context(), request.URL)
+	if err != nil {
+		h.backendError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
 }

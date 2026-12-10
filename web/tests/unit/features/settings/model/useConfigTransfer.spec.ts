@@ -55,7 +55,7 @@ describe('useConfigTransfer', () => {
 
     await transfer.choose({
       name: 'large.json',
-      size: 64 * 1024 * 1024 + 1,
+      size: 96 * 1024 * 1024 + 1,
       arrayBuffer,
     } as unknown as File)
 
@@ -63,14 +63,14 @@ describe('useConfigTransfer', () => {
     expect(arrayBuffer).not.toHaveBeenCalled()
   })
 
-  it('accepts a file exactly at the 64 MiB boundary', async () => {
+  it('accepts a file exactly at the 96 MiB boundary', async () => {
     const arrayBuffer = vi.fn(async () => new TextEncoder().encode('{}').buffer)
     fetchMock.mockResolvedValueOnce(previewResponse())
     const transfer = useConfigTransfer()
 
     await transfer.choose({
       name: 'boundary.json',
-      size: 64 * 1024 * 1024,
+      size: 96 * 1024 * 1024,
       arrayBuffer,
     } as unknown as File)
 

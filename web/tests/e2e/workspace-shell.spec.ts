@@ -365,31 +365,35 @@ test('a catalog taller than the window scrolls inside its frame, not down the pa
   })
   expect(created.ok()).toBe(true)
   const { profile } = (await created.json()) as { profile: { id: string } }
-  const frames = [
-    ...WORKSPACE_FRAMES,
-    { path: `/profiles/${profile.id}`, testID: 'rv-list-picker-frame' },
-  ]
+  const checkScroll = async (testID: string, where: string) => {
+    const frame = page.getByTestId(testID)
+    await expect(frame).toBeVisible()
+    expect(
+      await frame.evaluate(
+        (element) => element.scrollHeight - element.clientHeight,
+      ),
+      where,
+    ).toBeGreaterThan(0)
+    expect(
+      await page
+        .getByRole('main')
+        .evaluate((element) => element.scrollHeight - element.clientHeight),
+      where,
+    ).toBe(0)
+  }
 
   for (const height of [900, 906]) {
     await page.setViewportSize({ width: 1440, height })
-    for (const { path, testID } of frames) {
-      const where = `${path} at ${height}`
+    for (const { path, testID } of WORKSPACE_FRAMES) {
       await page.goto(`${origin}${path}`)
-      const frame = page.getByTestId(testID)
-      await expect(frame).toBeVisible()
-      expect(
-        await frame.evaluate(
-          (element) => element.scrollHeight - element.clientHeight,
-        ),
-        where,
-      ).toBeGreaterThan(0)
-      expect(
-        await page
-          .getByRole('main')
-          .evaluate((element) => element.scrollHeight - element.clientHeight),
-        where,
-      ).toBe(0)
+      await checkScroll(testID, `${path} at ${height}`)
     }
+    const profilePath = `/profiles/${profile.id}`
+    await page.goto(origin + profilePath)
+    const selected = page.getByRole('button', { name: /^In profile / })
+    await expect(selected).toHaveAttribute('aria-pressed', 'true')
+    await selected.click()
+    await checkScroll('rv-list-picker-frame', `${profilePath} at ${height}`)
   }
 })
 

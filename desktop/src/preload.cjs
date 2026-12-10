@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld(
   'routevaneDesktop',
   Object.freeze({
     backendOrigin,
+    setUnsavedComposition: (dirty) =>
+      ipcRenderer.send('composition:dirty', dirty),
     updates: Object.freeze({
       state: () => ipcRenderer.invoke('updates:state'),
       apply: () => ipcRenderer.invoke('updates:apply'),

@@ -9,6 +9,7 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test'
 
 import { audit } from './support/audits'
 import { copyFor, type Copy } from './support/copy'
+import { seedFormatProfile } from './support/format-profile'
 import { chooseFormatAction, formatMenu, menuPanel } from './support/queries'
 import { test } from './support/served-product'
 
@@ -17,68 +18,19 @@ test.use({ productData: 'format-settings', productCatalog: 'catalog' })
 // The format names as the row menus announce them. A name the catalog
 // translates is the only one that differs between the languages.
 const TITLES = {
-  en: { bat: 'Keenetic', dns: 'Keenetic (domain-based)' },
-  ru: { bat: 'Keenetic', dns: 'Keenetic (по доменам)' },
+  en: {
+    bat: 'Static IPv4 routes (BAT)',
+    dns: 'DNS routes (FQDN groups)',
+    mikrotik: 'Address lists (RSC)',
+    openwrt: 'nftables sets via dnsmasq',
+  },
+  ru: {
+    bat: 'Статические IPv4-маршруты (BAT)',
+    dns: 'DNS-маршруты (группы FQDN)',
+    mikrotik: 'Списки адресов (RSC)',
+    openwrt: 'Наборы nftables через dnsmasq',
+  },
 } as const
-
-type Seeded = { profileId: string; outputs: Record<string, string> }
-
-/** A profile with one format each, made through the API the screens call. */
-const seedProfile = async (
-  request: APIRequestContext,
-  origin: string,
-  name: string,
-  targets: string[],
-): Promise<Seeded> => {
-  const headers = { Origin: origin, 'X-Routevane-Request': '1' }
-  const list = await request.post(`${origin}/v1/lists`, {
-    headers,
-    data: { title: `${name} list`, domains: ['example.com'] },
-  })
-  expect(list.ok()).toBe(true)
-  const { list: created } = (await list.json()) as { list: { id: string } }
-  // An address beside the domain, so a format that takes only addresses has
-  // something to publish.
-  const entries = await request.post(
-    `${origin}/v1/lists/${created.id}/domains`,
-    {
-      headers,
-      data: { values: ['192.0.2.10'], verdict: 'include' },
-    },
-  )
-  expect(entries.ok()).toBe(true)
-  const profile = await request.post(`${origin}/v1/profiles`, {
-    headers,
-    data: {
-      name,
-      lists: [created.id],
-      categories: [],
-      exclusions: [],
-      list_domains: {},
-    },
-  })
-  expect(profile.ok()).toBe(true)
-  const { profile: stored } = (await profile.json()) as {
-    profile: { id: string }
-  }
-  // A build reads the profile's lists, which a refresh has resolved.
-  const refreshed = await request.post(
-    `${origin}/v1/profiles/${stored.id}/refresh`,
-    { headers, data: {} },
-  )
-  expect(refreshed.ok()).toBe(true)
-  const outputs: Record<string, string> = {}
-  for (const target of targets) {
-    const output = await request.post(
-      `${origin}/v1/profiles/${stored.id}/outputs`,
-      { headers, data: { target_id: target } },
-    )
-    expect(output.ok()).toBe(true)
-    const body = (await output.json()) as { output: { id: string } }
-    outputs[target] = body.output.id
-  }
-  return { profileId: stored.id, outputs }
-}
 
 const storedKeep = async (
   request: APIRequestContext,
@@ -122,7 +74,7 @@ for (const language of ['en', 'ru'] as const) {
       assertProductAlive,
     }) => {
       test.setTimeout(120000)
-      const seeded = await seedProfile(
+      const seeded = await seedFormatProfile(
         page.request,
         origin,
         `Settings ${language}`,
@@ -132,9 +84,14 @@ for (const language of ['en', 'ru'] as const) {
       await openPublishing(page, origin, seeded.profileId, copy)
 
       // A format without group names has the switch and no prefix.
-      await chooseFormatAction(page, 'MikroTik', 'outputs.menu.settings', copy)
-      const dialog = dialogFor(page, 'MikroTik')
-      const keep = keepSwitch(page, 'MikroTik')
+      await chooseFormatAction(
+        page,
+        titles.mikrotik,
+        'outputs.menu.settings',
+        copy,
+      )
+      const dialog = dialogFor(page, titles.mikrotik)
+      const keep = keepSwitch(page, titles.mikrotik)
       await expect(keep).toBeVisible()
       await expect(keep).not.toBeChecked()
       await expect(
@@ -155,7 +112,12 @@ for (const language of ['en', 'ru'] as const) {
       expect(await storedKeep(page.request, origin, mikrotik)).toBe(true)
 
       // The page read the format again, so reopening shows what was stored.
-      await chooseFormatAction(page, 'MikroTik', 'outputs.menu.settings', copy)
+      await chooseFormatAction(
+        page,
+        titles.mikrotik,
+        'outputs.menu.settings',
+        copy,
+      )
       await expect(keep).toBeChecked()
       await page.keyboard.press('Escape')
       await expect(dialog).toBeHidden()
@@ -164,7 +126,12 @@ for (const language of ['en', 'ru'] as const) {
       await page
         .getByRole('tab', { name: copy('profile.tab.outputs'), exact: true })
         .click()
-      await chooseFormatAction(page, 'MikroTik', 'outputs.menu.settings', copy)
+      await chooseFormatAction(
+        page,
+        titles.mikrotik,
+        'outputs.menu.settings',
+        copy,
+      )
       await expect(keep).toBeChecked()
       await keep.click()
       await dialog
@@ -203,7 +170,7 @@ for (const language of ['en', 'ru'] as const) {
       page,
       origin,
     }) => {
-      const seeded = await seedProfile(
+      const seeded = await seedFormatProfile(
         page.request,
         origin,
         `Rebuild ${language}`,
@@ -212,18 +179,23 @@ for (const language of ['en', 'ru'] as const) {
       const mikrotik = seeded.outputs['mikrotik']!
       await openPublishing(page, origin, seeded.profileId, copy)
 
-      await chooseFormatAction(page, 'MikroTik', 'outputs.menu.settings', copy)
-      await keepSwitch(page, 'MikroTik').click()
+      await chooseFormatAction(
+        page,
+        titles.mikrotik,
+        'outputs.menu.settings',
+        copy,
+      )
+      await keepSwitch(page, titles.mikrotik).click()
       const built = page.waitForResponse(
         (response) =>
           response.url() === `${origin}/v1/outputs/${mikrotik}/build` &&
           response.request().method() === 'POST',
       )
-      await dialogFor(page, 'MikroTik')
+      await dialogFor(page, titles.mikrotik)
         .getByRole('button', { name: copy('outputs.settings.rebuild') })
         .click()
       expect((await built).ok()).toBe(true)
-      await expect(dialogFor(page, 'MikroTik')).toBeHidden()
+      await expect(dialogFor(page, titles.mikrotik)).toBeHidden()
       expect(await storedKeep(page.request, origin, mikrotik)).toBe(true)
     })
 
@@ -231,7 +203,7 @@ for (const language of ['en', 'ru'] as const) {
       page,
       origin,
     }) => {
-      const seeded = await seedProfile(
+      const seeded = await seedFormatProfile(
         page.request,
         origin,
         `No settings ${language}`,
@@ -239,7 +211,7 @@ for (const language of ['en', 'ru'] as const) {
       )
       await openPublishing(page, origin, seeded.profileId, copy)
 
-      for (const title of [titles.bat, 'OpenWrt']) {
+      for (const title of [titles.bat, titles.openwrt]) {
         await formatMenu(page, title, copy).click()
         await expect(
           menuPanel(page).getByRole('menuitem', {

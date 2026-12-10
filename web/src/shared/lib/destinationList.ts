@@ -17,21 +17,27 @@ export type DestinationList = {
 // A batch file is mostly not destinations: its labels and remarks are expected
 // content, so they are dropped in silence. `skipped` counts only what looked
 // like a destination and was not one.
-const commentPrefixes = ['#', '//', ';', '::']
+const commentPrefixes = ['#', '//', ';']
 const REMARK = /^rem(\s|$)/i
 const ROUTE_COMMAND = /^route(\s|$)/i
 const ROUTE_ADD = /^route\s+add\s+(\S+)\s+mask\s+(\S+)(\s|$)/i
-const HEX_GROUP = /^[0-9a-f]{1,4}$/i
-const HEX_OR_COLON = /^[0-9a-f:]+$/i
 // Go's address parser refuses a leading zero in an OCTET or in a prefix length,
 // so this one does too rather than send a value the server will reject.
 const OCTET = /^(0|[1-9]\d{0,2})$/
 const PREFIX_BITS = /^(0|[1-9]\d*)$/
 
-export const parseDestinationList = (text: string): DestinationList => {
+export const parseDestinationList = (
+  text: string,
+  options?: { preserveDuplicates: boolean },
+): DestinationList => {
   const body = stripBOM(text)
-  const collector = createCollector()
+  const collector = createCollector(options?.preserveDuplicates ?? false)
   const items = jsonArray(body.trim())
+  if (
+    items === null &&
+    (body.trim().startsWith('[') || body.trim().startsWith('{'))
+  )
+    return { values: [], skipped: 1 }
   if (items !== null) {
     for (const item of items) {
       if (typeof item === 'string') collector.take(item)
@@ -50,15 +56,11 @@ export const parseDestinationList = (text: string): DestinationList => {
       else collector.take(destination)
       continue
     }
-    collector.take(line.split(/\s+/)[0] ?? '')
+    collector.take(line.split(/\s(?:#|;|\/\/)/, 1)[0] ?? '')
   }
   return collector.result()
 }
 
-/**
- * normalizeDomain is the domain half of the grammar on its own, for the one
- * form that may still only carry domains: a custom list's definition.
- */
 export const normalizeDomain = (value: string): string | null => {
   const domain = value.trim().replace(/\.$/, '').toLowerCase()
   if (domain === '' || domain.length > 253 || /[^a-z0-9.-]/.test(domain))
@@ -77,7 +79,7 @@ export const normalizeDomain = (value: string): string | null => {
   return domain
 }
 
-const createCollector = () => {
+const createCollector = (preserveDuplicates: boolean) => {
   const values: string[] = []
   const seen = new Set<string>()
   let skipped = 0
@@ -94,19 +96,19 @@ const createCollector = () => {
       }
       // The same destination named twice is one destination, not a refusal.
       const key = value.toLowerCase()
-      if (seen.has(key)) return
+      if (!preserveDuplicates && seen.has(key)) return
       seen.add(key)
       values.push(value)
     },
   }
 }
 
-const normalizeDestination = (token: string): string | null => {
+export const normalizeDestination = (token: string): string | null => {
   const value = token.trim()
   if (value === '') return null
   if (value.includes('/')) return normalizePrefix(value)
   if (isIPv4(value)) return value
-  if (value.includes(':')) return isIPv6(value) ? value : null
+  if (value.includes(':')) return canonicalIPv6(value)
   return normalizeDomain(value)
 }
 
@@ -116,9 +118,8 @@ const normalizePrefix = (value: string): string | null => {
   const bits = value.slice(slash + 1)
   if (!PREFIX_BITS.test(bits)) return null
   const length = Number(bits)
-  if (isIPv4(address)) return length <= 32 ? value : null
-  if (isIPv6(address)) return length <= 128 ? value : null
-  return null
+  if (isIPv4(address)) return maskIPv4(address, length)
+  return canonicalIPv6(address, length)
 }
 
 const isIPv4 = (value: string): boolean => {
@@ -129,23 +130,53 @@ const isIPv4 = (value: string): boolean => {
   )
 }
 
-// A structural check, not a canonicalizer: hexadecimal groups joined by colons,
-// with at most one `::` standing in for the groups left out. Embedded IPv4 and
-// zone identifiers are refused rather than guessed at.
-const isIPv6 = (value: string): boolean => {
-  if (!HEX_OR_COLON.test(value) || !value.includes(':')) return false
-  const compression = value.indexOf('::')
-  if (compression === -1) {
-    const groups = value.split(':')
-    return groups.length === 8 && groups.every((group) => HEX_GROUP.test(group))
-  }
-  if (compression !== value.lastIndexOf('::')) return false
-  const [head = '', tail = ''] = value.split('::')
+// Mask host bits before counting unique entries, matching netip.Prefix.Masked.
+const masked = (numbers: number[], bits: number, width: number) =>
+  numbers.map((part, index) => {
+    const host = Math.max(0, Math.min(width, (index + 1) * width - bits))
+    return Math.floor(part / 2 ** host) * 2 ** host
+  })
+const maskIPv4 = (address: string, length: number): string | null => {
+  if (length < 0 || length > 32) return null
+  return (
+    masked(address.split('.').map(Number), length, 8).join('.') + '/' + length
+  )
+}
+
+// URL provides the browser's standard IPv6 parser and shortest spelling.
+// No request is sent. Exclude zone IDs, paths and credentials before parsing.
+const canonicalIPv6 = (address: string, length?: number): string | null => {
+  if (
+    !address.includes(':') ||
+    !/^[0-9a-f:.]+$/i.test(address) ||
+    (length !== undefined && length > 128)
+  )
+    return null
+  const authority = 'https://[' + address + ']/'
+  if (!URL.canParse(authority)) return null
+  const value = new URL(authority).hostname.slice(1, -1)
+  const [start = '', end = ''] = value.split('::')
+  const left = start ? start.split(':') : []
+  const right = end ? end.split(':') : []
   const groups = [
-    ...(head === '' ? [] : head.split(':')),
-    ...(tail === '' ? [] : tail.split(':')),
-  ]
-  return groups.length <= 7 && groups.every((group) => HEX_GROUP.test(group))
+    ...left,
+    ...Array<string>(8 - left.length - right.length).fill('0'),
+    ...right,
+  ].map((part) => Number.parseInt(part, 16))
+  if (groups.slice(0, 5).every((n) => n === 0) && groups[5] === 65535) {
+    const ip = groups
+      .slice(6)
+      .flatMap((part) => [Math.floor(part / 256), part % 256])
+      .join('.')
+    return length === undefined ? ip : maskIPv4(ip, length - 96)
+  }
+  if (length === undefined) return value
+  const network = masked(groups, length, 16)
+    .map((n) => n.toString(16))
+    .join(':')
+  return (
+    new URL('https://[' + network + ']/').hostname.slice(1, -1) + '/' + length
+  )
 }
 
 // `route ADD 34.0.240.0 MASK 255.255.240.0 0.0.0.0` is how a Keenetic states a
@@ -183,7 +214,9 @@ const jsonArray = (text: string): unknown[] | null => {
 }
 
 const isComment = (line: string): boolean =>
-  commentPrefixes.some((prefix) => line.startsWith(prefix)) || REMARK.test(line)
+  /^::(?:\s|$)/.test(line) ||
+  commentPrefixes.some((prefix) => line.startsWith(prefix)) ||
+  REMARK.test(line)
 
 // A file saved by a Windows tool opens with a byte order mark, which would
 // otherwise make its first destination unreadable.

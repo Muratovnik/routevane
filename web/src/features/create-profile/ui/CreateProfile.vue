@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localizedConsumers } from '@/shared/api/catalog'
 import { targetIcon } from '@/shared/lib/targetIcon'
 import { computed, nextTick, onMounted, useTemplateRef } from 'vue'
 
@@ -17,12 +18,13 @@ import RvStateNotice from '@/shared/ui/RvStateNotice.vue'
 import RvStatus from '@/shared/ui/RvStatus.vue'
 import RvTextInput from '@/shared/ui/RvTextInput.vue'
 
+const props = defineProps<{ initialList?: string }>()
 const emit = defineEmits<{
   created: [profileID: string, targetID: string]
 }>()
 
-const { formatNumber, t, tc } = useLocale()
-const setup = useCreateProfile()
+const { formatConsumers, formatNumber, t, tc, locale } = useLocale()
+const setup = useCreateProfile(props.initialList)
 
 // The one quiet status line this screen already has. A forecast that first has
 // to read a list's sources takes a few seconds, and saying so is better than
@@ -71,7 +73,12 @@ const targetChoices = computed<ChoiceGroup[]>(() =>
     options: group.targets.map((target) => ({
       label: setup.targetTitle(target),
       mono: `.${target.fileExtension}`,
-      note: targetNote(target.id),
+      note: [
+        formatConsumers(localizedConsumers(target, locale.value)),
+        targetNote(target.id),
+      ]
+        .filter(Boolean)
+        .join(' · '),
       value: target.id,
       icon: targetIcon(target.id),
       warning: overflowing(target.id)
@@ -161,6 +168,14 @@ const submit = async (): Promise<void> => {
       </RvStateNotice>
     </header>
 
+    <RvStateNotice
+      v-if="
+        setup.initialListMissing.value && !setup.resolvedListIDs.value.length
+      "
+      live
+      :title="t('create.listMissing')"
+      tone="warning"
+    />
     <RvStateNotice
       v-if="setup.catalogState.value === 'loading'"
       live

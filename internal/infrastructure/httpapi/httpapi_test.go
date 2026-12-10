@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -143,7 +144,10 @@ func (f *fakeBackend) PreviewList(context.Context, string) (application.ListPrev
 		Domains: []string{"api.example.com"}, DomainCount: 1, AddressCount: 2,
 	}, nil
 }
-func (f *fakeBackend) CreateCustomList(_ context.Context, title string, domains []string) (application.CustomList, error) {
+func (f *fakeBackend) PreviewImport(context.Context, string) (application.ImportPreview, error) {
+	return application.ImportPreview{}, nil
+}
+func (f *fakeBackend) CreateListFromSources(_ context.Context, title string, domains, _ []string) (application.CustomList, error) {
 	list := application.CustomList{ID: "custom-1234567890abcdef", Title: title, Domains: domains}
 	f.customLists = append(f.customLists, list)
 	return list, nil
@@ -484,7 +488,7 @@ func (f *fakeBackend) DeviceCards(context.Context) ([]application.DeviceCard, er
 	return []application.DeviceCard{{
 		Device: application.Device{
 			ID: strings.Repeat("d", 32), TargetID: "keenetic", Name: "Роутер",
-			Address: "http://192.0.2.1", Account: "admin",
+			Address: "http://192.0.2.1", Account: "test-user",
 		},
 		TargetTitle: "Keenetic", Deployable: true,
 	}}, nil
@@ -502,7 +506,7 @@ func (f *fakeBackend) UpdateDevice(_ context.Context, id, name, address, account
 	return application.Device{ID: id, TargetID: "keenetic", Name: name, Address: address, Account: account, Interface: interfaceName}, nil
 }
 func (f *fakeBackend) ForgetDevice(context.Context, string) error { return nil }
-func (f *fakeBackend) SaveDeviceCredential(_ context.Context, id, secret string) (application.Device, application.CredentialCheck, error) {
+func (f *fakeBackend) SaveTypedDeviceCredential(_ context.Context, id, secret, kind string) (application.Device, application.CredentialCheck, error) {
 	if f.deviceErr != nil {
 		return application.Device{}, application.CredentialCheck{}, f.deviceErr
 	}
@@ -1364,6 +1368,27 @@ func TestDestinationVerdictsTravelAsOneBatchAndAnswerWithTheContents(t *testing.
 	}
 }
 
+const inlineDeploymentAttemptID = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
+func inlineDeploymentBody(t *testing.T, secret string, confirm bool) string {
+	t.Helper()
+	request := map[string]any{
+		"device":    "http://192.0.2.1",
+		"username":  "test-user",
+		"password":  secret,
+		"interface": "Wireguard0",
+	}
+	if confirm {
+		request["attempt_id"] = inlineDeploymentAttemptID
+		request["confirm"] = true
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
 // TestDeployTakesTheCredentialAndNeverReturnsOrLogsIt is the assertion that
 // matters most about this endpoint: the password crosses the boundary once, in
 // the request body, and appears nowhere else.
@@ -1381,16 +1406,16 @@ func TestDeployTakesTheCredentialAndNeverReturnsOrLogsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const secret = "SuperSecret123"
+	secret := rand.Text()
 	path := "/v1/artifacts/" + strings.Repeat("c", 32) + "/deploy"
-	body := `{"attempt_id":"` + strings.Repeat("e", 32) + `","device":"http://192.0.2.1","username":"admin","password":"` + secret + `","interface":"Wireguard0","confirm":true}`
+	body := inlineDeploymentBody(t, secret, true)
 	response := httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, mutationRequest(t, path, body))
 	if response.Code != http.StatusOK {
 		t.Fatalf("code=%d body=%s", response.Code, response.Body.String())
 	}
 	if len(backend.deployCommands) != 1 {
-		t.Fatalf("commands = %#v", backend.deployCommands)
+		t.Fatalf("unexpected deployment commands (count %d)", len(backend.deployCommands))
 	}
 	command := backend.deployCommands[0]
 	if command.Connection.Password != secret || !command.Confirm {
@@ -1422,7 +1447,7 @@ func TestDeployWithoutConfirmationReportsThePlanAndChangesNothing(t *testing.T) 
 	}
 	path := "/v1/artifacts/" + strings.Repeat("c", 32) + "/deploy"
 	response := httptest.NewRecorder()
-	server.Handler().ServeHTTP(response, mutationRequest(t, path, `{"device":"http://192.0.2.1","username":"admin","password":"x","interface":"Wireguard0"}`))
+	server.Handler().ServeHTTP(response, mutationRequest(t, path, inlineDeploymentBody(t, rand.Text(), false)))
 	if response.Code != http.StatusOK {
 		t.Fatalf("code=%d body=%s", response.Code, response.Body.String())
 	}
@@ -1430,13 +1455,13 @@ func TestDeployWithoutConfirmationReportsThePlanAndChangesNothing(t *testing.T) 
 		t.Fatalf("body = %s", response.Body.String())
 	}
 	if len(backend.deployCommands) != 1 || backend.deployCommands[0].Confirm {
-		t.Fatalf("commands = %#v", backend.deployCommands)
+		t.Fatalf("unexpected deployment commands (count %d)", len(backend.deployCommands))
 	}
 }
 
 func TestDeployRefusesUnguardedAndMalformedRequests(t *testing.T) {
 	path := "/v1/artifacts/" + strings.Repeat("c", 32) + "/deploy"
-	body := `{"attempt_id":"` + strings.Repeat("e", 32) + `","device":"http://192.0.2.1","username":"admin","password":"x","interface":"Wireguard0","confirm":true}`
+	body := inlineDeploymentBody(t, rand.Text(), true)
 
 	// A cross-origin page must not be able to change a device, and neither must
 	// a request that omits the mutation marker.
@@ -1466,7 +1491,7 @@ func TestDeployRefusesUnguardedAndMalformedRequests(t *testing.T) {
 				t.Fatalf("code=%d body=%s", response.Code, response.Body.String())
 			}
 			if len(backend.deployCommands) != 0 {
-				t.Fatalf("a refused request reached the deployer: %#v", backend.deployCommands)
+				t.Fatal("a refused request reached the deployer")
 			}
 		})
 	}
@@ -1498,7 +1523,7 @@ func TestDeployReportsAFailureWithItsAuditTrail(t *testing.T) {
 	}
 	path := "/v1/artifacts/" + strings.Repeat("c", 32) + "/deploy"
 	response := httptest.NewRecorder()
-	server.Handler().ServeHTTP(response, mutationRequest(t, path, `{"attempt_id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","device":"http://192.0.2.1","username":"admin","password":"x","interface":"Wireguard0","confirm":true}`))
+	server.Handler().ServeHTTP(response, mutationRequest(t, path, inlineDeploymentBody(t, rand.Text(), true)))
 	if response.Code != http.StatusConflict {
 		t.Fatalf("code=%d body=%s", response.Code, response.Body.String())
 	}
@@ -1577,7 +1602,7 @@ func TestProfileShelvesAreReadByPathAndCarryTheArchivedCount(t *testing.T) {
 		}
 	}
 	// The unfiltered listing keeps its address and gains the count.
-	if response := get("/v1/profiles"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"archived_count":7`) || backend.profileShelf != application.ProfileShelfAll {
+	if response := get("/v1/profiles"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"archived_count":7`) || strings.Contains(response.Body.String(), `"next":`) || backend.profileShelf != application.ProfileShelfAll {
 		t.Fatalf("listing code=%d shelf=%q body=%s", response.Code, backend.profileShelf, response.Body.String())
 	}
 	// "all" is not a shelf a profile can be on, and any other word is not one at all.
@@ -1703,6 +1728,7 @@ var everyAPIPath = []struct {
 	{"/v1/config-transfer/apply", "config-transfer.apply"},
 	{"/v1/lists", "lists.collection"},
 	{"/v1/lists/priority", "lists.priority"},
+	{"/v1/lists/inspect", "lists.inspect"},
 	{"/v1/lists/example/preview", "lists.preview"},
 	{"/v1/lists/custom-1234567890abcdef/update", "lists.update"},
 	{"/v1/lists/example/remove", "lists.remove"},
@@ -1745,6 +1771,8 @@ var everyAPIPath = []struct {
 	{"/v1/outputs/" + testID + "/build", "outputs.build"},
 	{"/v1/outputs/" + testID + "/device", "outputs.device"},
 	{"/v1/outputs/" + testID + "/fqdn-prefix", "outputs.fqdn-prefix"},
+	{"/v1/outputs/" + testID + "/import-fqdn-group", "outputs.import-fqdn-group"},
+	{"/v1/outputs/" + testID + "/fqdn-reject", "outputs.fqdn-reject"},
 	{"/v1/outputs/" + testID + "/keep-addresses", "outputs.keep-addresses"},
 	{"/v1/outputs/" + testID + "/remove", "outputs.remove"},
 	{"/v1/outputs/" + testID + "/device-objects", "outputs.device-objects"},
@@ -2181,6 +2209,14 @@ func (f *fakeBackend) SetOutputFQDNPrefix(_ context.Context, id, prefix string) 
 		return application.Output{}, err
 	}
 	return application.Output{ID: id, TargetID: "keenetic-dns", FQDNGroupPrefix: prefix}, nil
+}
+
+func (f *fakeBackend) ImportFQDNGroup(_ context.Context, id, request, title string, entries []string, reject bool) (application.CustomList, error) {
+	return application.CustomList{ID: id, Title: title, Domains: entries}, nil
+}
+
+func (f *fakeBackend) SetOutputFQDNReject(_ context.Context, id, list string, reject bool) (application.Output, error) {
+	return application.Output{ID: id}, nil
 }
 
 // SetOutputKeepAddresses accepts the setting only on the one id the HTTP

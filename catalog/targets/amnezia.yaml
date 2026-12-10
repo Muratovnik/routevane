@@ -1,7 +1,9 @@
 id: amnezia
 format_key: amnezia-split-tunnel-json-v1
-title: AmneziaVPN
-title_en: AmneziaVPN
+title: Раздельное туннелирование (JSON)
+title_en: Split tunneling (JSON)
+consumers: AmneziaVPN
+consumers_en: AmneziaVPN
 kind: app
 renderer: amnezia-split-tunnel-json
 constraints:

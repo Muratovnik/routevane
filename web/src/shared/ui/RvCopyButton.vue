@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
+import RvIcon from '@/shared/ui/RvIcon.vue'
 import RvButton from '@/shared/ui/RvButton.vue'
 
 /**
@@ -53,7 +54,7 @@ const copy = async (): Promise<void> => {
 <template>
   <span class="rv-copy">
     <RvButton :variant="variant ?? 'secondary'" @click="copy">
-      {{ label }}
+      <RvIcon name="copy" />{{ label }}
     </RvButton>
     <span
       class="rv-copy__outcome"

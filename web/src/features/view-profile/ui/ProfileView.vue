@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { useEventListener } from '@vueuse/core'
+import AddFormat from '@/features/view-profile/ui/AddFormat.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import DiagnosticsPanel from '@/features/view-profile/ui/DiagnosticsPanel.vue'
@@ -420,6 +423,16 @@ const sendContext = computed<SendContext | null>(() => {
 // A send link for a format this page cannot send — gone, without a file yet,
 // or in an archived profile — says so once and leaves the address, so the
 // sheet does not open by itself later.
+const editor = ref<InstanceType<typeof ProfileEditor> | null>(null)
+const confirmDeparture = (): boolean =>
+  !editor.value?.dirty || window.confirm(t('profile.unsaved'))
+onBeforeRouteLeave(confirmDeparture)
+onBeforeRouteUpdate((to, from) => to.path === from.path || confirmDeparture())
+useEventListener('beforeunload', (event) => {
+  if (!editor.value?.dirty) return
+  event.preventDefault()
+  event.returnValue = true
+})
 const { notify } = useNotify()
 const unsendableKey = (outputID: string): string => {
   if (view.archived.value) return 'send.archived'
@@ -464,11 +477,15 @@ const formatTime = (value: string): string => {
   return Number.isNaN(parsed.valueOf()) ? '—' : dateTime.value.format(parsed)
 }
 
-const reasonLabel = (code: string): string =>
-  tor(
-    `profile.diagnostics.reason.${code}`,
+const reasonLabel = (code: string, kind?: string): string => {
+  const generic = tor(
+    'profile.diagnostics.reason.' + code,
     t('profile.diagnostics.reason.unknown'),
   )
+  return code === 'unsupported_by_target' && kind
+    ? tor('profile.diagnostics.unsupported.' + kind, generic)
+    : generic
+}
 
 const onSave = async (
   name: string,
@@ -540,12 +557,19 @@ const profileMenuItems = computed<MenuItem[]>(() => {
       label: t('profiles.menu.send'),
     })
   }
+  const reasonUnavailable =
+    view.hiddenTargetCount.value > 0
+      ? t('outputs.add.hidden')
+      : t('outputs.add.none')
   items.push(
     {
       disabled: view.busy.value || view.targetGroups.value.length === 0,
       icon: 'plus',
       key: 'add-format',
-      label: t('profiles.addFormat'),
+      label:
+        view.targetGroups.value.length === 0
+          ? t('profiles.addFormat') + ' · ' + reasonUnavailable
+          : t('profiles.addFormat'),
     },
     {
       disabled: view.busy.value || view.outputs.value.length === 0,
@@ -911,6 +935,7 @@ const announcedLinks = new Set<string>()
           >
             <ProfileEditor
               v-if="!view.archived.value && view.profile.value !== null"
+              ref="editor"
               :busy="view.busy.value"
               :categories="view.catalog.value?.categories ?? []"
               :exclusions="view.profile.value.exclusions"
@@ -921,8 +946,19 @@ const announcedLinks = new Set<string>()
               :selected="view.profile.value.lists"
               :selected-categories="view.profile.value.categories"
               :lists="view.catalog.value?.listDetails ?? []"
+              @remove="askConfirmation('remove', $event)"
               @save="onSave"
-            />
+            >
+              <template #add-format>
+                <AddFormat
+                  :busy="view.busy.value"
+                  :hidden-target-count="view.hiddenTargetCount.value"
+                  :target-groups="view.targetGroups.value"
+                  :target-title="view.targetTitle"
+                  @bind="onBind"
+                />
+              </template>
+            </ProfileEditor>
             <RvFacts v-else-if="facts.length > 0" :items="facts" />
             <section
               v-if="expert && technicalFacts.length > 0"
@@ -947,6 +983,12 @@ const announcedLinks = new Set<string>()
               :deployable="view.deployable"
               :devices="view.devices.value"
               :hidden-target-count="view.hiddenTargetCount.value"
+              :lists="
+                view.resolved.value.map((id) => ({
+                  id,
+                  title: view.listTitle(id),
+                }))
+              "
               :profile-id="profileId"
               :outputs="view.outputs.value"
               :schedule="view.schedule.value"

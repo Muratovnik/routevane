@@ -48,7 +48,7 @@ type targetArtifactConstraints struct {
 var targetPresentationFields = []string{
 	"ID",
 	"Title",
-	"TitleEN",
+	"TitleEN", "Consumers", "ConsumersEN",
 	"Kind",
 	"ManualInstallationHint",
 	"ManualInstallationSteps",

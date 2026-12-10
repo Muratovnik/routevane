@@ -94,6 +94,8 @@ type TargetOption struct {
 	// caller falls back to the catalog's own language rather than showing an
 	// empty name. Title has an honest fallback in the target id and takes it;
 	// an English title has none, because an id is not a translation.
+	Consumers                 string   `json:"consumers,omitempty"`
+	ConsumersEN               string   `json:"consumers_en,omitempty"`
 	TitleEN                   string   `json:"title_en,omitempty"`
 	ManualInstallationHintEN  string   `json:"manual_installation_hint_en,omitempty"`
 	ManualInstallationStepsEN []string `json:"manual_installation_steps_en,omitempty"`
@@ -119,10 +121,11 @@ type OutputArtifact struct {
 // appears under its stored identity, because hiding it would misreport what
 // the store holds.
 type OutputCard struct {
-	ID              string `json:"id"`
-	TargetID        string `json:"target_id"`
-	DeviceID        string `json:"device_id,omitempty"`
-	FQDNGroupPrefix string `json:"fqdn_group_prefix,omitempty"`
+	FQDNRejectLists []string `json:"fqdn_reject_lists,omitempty"`
+	ID              string   `json:"id"`
+	TargetID        string   `json:"target_id"`
+	DeviceID        string   `json:"device_id,omitempty"`
+	FQDNGroupPrefix string   `json:"fqdn_group_prefix,omitempty"`
 	// KeepAddresses is the output's setting; KeepAddressesAvailable says
 	// whether its format can hold it, so a screen offers it only there.
 	KeepAddresses          bool            `json:"keep_addresses"`
@@ -297,10 +300,11 @@ func (s *PublicationService) Targets() []TargetOption {
 		}
 		options = append(options, TargetOption{
 			ID: target.ID, Title: title, Kind: target.Kind, FormatKey: target.FormatKey, RendererID: target.RendererID,
-			FileExtension:             descriptor.FileExtension,
-			ManualInstallationHint:    target.ManualInstallationHint,
-			ManualInstallationSteps:   installationSteps(target.ManualInstallationSteps, target.ManualInstallationHint),
-			TitleEN:                   target.TitleEN,
+			FileExtension:           descriptor.FileExtension,
+			ManualInstallationHint:  target.ManualInstallationHint,
+			ManualInstallationSteps: installationSteps(target.ManualInstallationSteps, target.ManualInstallationHint),
+			TitleEN:                 target.TitleEN,
+			Consumers:               target.Consumers, ConsumersEN: target.ConsumersEN,
 			ManualInstallationHintEN:  target.ManualInstallationHintEN,
 			ManualInstallationStepsEN: installationSteps(target.ManualInstallationStepsEN, target.ManualInstallationHintEN),
 		})
@@ -412,7 +416,8 @@ func (s *PublicationService) outputCard(ctx context.Context, output Output, acti
 		DeviceName:     activity.DeviceName,
 		LatestDelivery: activity.LatestDelivery, LatestFailure: activity.LatestFailure,
 		CreatedAt: output.CreatedAt, FQDNGroupPrefix: output.FQDNGroupPrefix,
-		KeepAddresses: output.KeepAddresses,
+		FQDNRejectLists: output.FQDNRejectLists,
+		KeepAddresses:   output.KeepAddresses,
 	}
 	if target, renderer, err := s.target(output.TargetID); err == nil {
 		if target.Title != "" {

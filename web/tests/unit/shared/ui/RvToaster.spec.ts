@@ -43,6 +43,19 @@ describe('RvToaster', () => {
       .toBeVisible()
   })
 
+  it('keeps focusable entry and exit proxies visible to assistive technology while a notice is open', async () => {
+    await renderToaster()
+    useNotify().notify({ title: 'Profile saved' })
+    await expect.element(page.getByText('Profile saved')).toBeVisible()
+    const stack = page.getByRole('region', { name: 'Notifications' }).element()
+    const proxies = Array.from(stack.children).filter((element) =>
+      element.matches('span[tabindex="0"]'),
+    )
+    expect(proxies).toHaveLength(2)
+    for (const proxy of proxies)
+      expect(proxy.getAttribute('aria-hidden')).not.toBe('true')
+  })
+
   it('runs the one step a notice offers, and then goes', async () => {
     await renderToaster()
     const undo = vi.fn()

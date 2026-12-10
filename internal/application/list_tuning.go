@@ -272,7 +272,7 @@ func (s *PublicationService) AddListSource(ctx context.Context, listID, url stri
 		return CustomSource{}, ErrNotFound
 	}
 	switch format {
-	case domain.FeedFormatText, domain.FeedFormatJSON, domain.FeedFormatDomainList:
+	case domain.FeedFormatText, domain.FeedFormatJSON, domain.FeedFormatDomainList, domain.FeedFormatRules:
 	default:
 		return CustomSource{}, fmt.Errorf("invalid feed format")
 	}
@@ -282,7 +282,18 @@ func (s *PublicationService) AddListSource(ctx context.Context, listID, url stri
 	if err := s.config.FeedURL(url); err != nil {
 		return CustomSource{}, fmt.Errorf("invalid feed URL: %w", err)
 	}
+	s.publicationMu.Lock()
+	defer s.publicationMu.Unlock()
+	if !s.hasDefinition(listID) {
+		return CustomSource{}, ErrNotFound
+	}
 	s.tuning.mu.RLock()
+	for _, existing := range s.tuning.byID[listID].CustomSources {
+		if existing.URL == url && existing.Format == format {
+			s.tuning.mu.RUnlock()
+			return existing, nil
+		}
+	}
 	perList := len(s.tuning.byID[listID].CustomSources)
 	total := 0
 	for _, tuning := range s.tuning.byID {
@@ -302,9 +313,7 @@ func (s *PublicationService) AddListSource(ctx context.Context, listID, url stri
 			return CustomSource{}, fmt.Errorf("generate feed identity: %w", err)
 		}
 		feed := CustomSource{ID: customSourceIDPrefix + suffix, ListID: listID, URL: url, Format: format, CreatedAt: now, UpdatedAt: now}
-		s.publicationMu.Lock()
 		if err := s.config.Store.CreateCustomSource(ctx, feed); err != nil {
-			s.publicationMu.Unlock()
 			if errors.Is(err, ErrIdentityCollision) {
 				continue
 			}
@@ -317,7 +326,6 @@ func (s *PublicationService) AddListSource(ctx context.Context, listID, url stri
 		s.storeTuningLocked(listID, tuning)
 		s.tuning.mu.Unlock()
 		s.publicationGeneration++
-		s.publicationMu.Unlock()
 		return feed, nil
 	}
 	return CustomSource{}, ErrIdentityCollision

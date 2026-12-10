@@ -1,7 +1,9 @@
 id: keenetic-dns
 format_key: keenetic-fqdn-group-v1
-title: Keenetic (по доменам)
-title_en: Keenetic (domain-based)
+title: DNS-маршруты (группы FQDN)
+title_en: DNS routes (FQDN groups)
+consumers: KeeneticOS 5.0+
+consumers_en: KeeneticOS 5.0+
 kind: router
 renderer: keenetic-fqdn-group
 constraints:

@@ -362,7 +362,7 @@ describe('ProfileEditor', () => {
       screen.getByRole('cell', { name: 'No forecast' }).all(),
     ).toHaveLength(3)
     await expect
-      .element(screen.getByText('Add an output to check overlaps').first())
+      .element(screen.getByText('Add a format to check overlaps').first())
       .toBeVisible()
     await expect
       .element(screen.getByText('Overlaps unknown'))

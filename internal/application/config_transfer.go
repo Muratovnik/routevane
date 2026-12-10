@@ -32,9 +32,9 @@ const (
 	// ConfigTransferMaxBytes covers the current bounded product maximum with
 	// headroom: 200 profiles can each carry at most 512 253-byte local domains,
 	// while the other largest collections are 16,384 membership/verdict rows,
-	// 128 custom lists with 64 domains each, 200 devices, and 800 outputs.
+	// 128 custom lists with 1024 destinations each, 200 devices, and 800 outputs.
 	// Preview, apply, export, and the browser all use this one limit.
-	ConfigTransferMaxBytes = 64 << 20
+	ConfigTransferMaxBytes = 96 << 20
 	maxTransferProfiles    = 200
 	maxTransferDevices     = 200
 	maxTransferOutputs     = 800
@@ -379,6 +379,7 @@ func (v *TransferDevice) UnmarshalJSON(b []byte) error {
 
 type TransferOutput struct {
 	Ref, ProfileRef, TargetID, DeviceRef, FQDNGroupPrefix string
+	FQDNRejectLists                                       []string
 	// KeepAddresses is omitted while false, so a document that does not use
 	// it reads exactly as it did before the setting existed.
 	KeepAddresses bool
@@ -386,12 +387,13 @@ type TransferOutput struct {
 
 func (v TransferOutput) MarshalJSON() ([]byte, error) {
 	type w struct {
-		Ref             string `json:"ref"`
-		ProfileRef      string `json:"profile_ref"`
-		TargetID        string `json:"target_id"`
-		DeviceRef       string `json:"device_ref,omitempty"`
-		FQDNGroupPrefix string `json:"fqdn_group_prefix,omitempty"`
-		KeepAddresses   bool   `json:"keep_addresses,omitempty"`
+		Ref             string   `json:"ref"`
+		ProfileRef      string   `json:"profile_ref"`
+		TargetID        string   `json:"target_id"`
+		DeviceRef       string   `json:"device_ref,omitempty"`
+		FQDNGroupPrefix string   `json:"fqdn_group_prefix,omitempty"`
+		FQDNRejectLists []string `json:"fqdn_reject_lists,omitempty"`
+		KeepAddresses   bool     `json:"keep_addresses,omitempty"`
 	}
 	return json.Marshal(w(v))
 }
@@ -400,11 +402,12 @@ func (v *TransferOutput) UnmarshalJSON(b []byte) error {
 		Ref        string  `json:"ref"`
 		ProfileRef *string `json:"profile_ref"`
 		// The name this format used before ADR 0039 renamed it.
-		RetiredProfileRef *string `json:"route_ref"`
-		TargetID          string  `json:"target_id"`
-		DeviceRef         string  `json:"device_ref,omitempty"`
-		FQDNGroupPrefix   string  `json:"fqdn_group_prefix,omitempty"`
-		KeepAddresses     bool    `json:"keep_addresses,omitempty"`
+		RetiredProfileRef *string  `json:"route_ref"`
+		TargetID          string   `json:"target_id"`
+		DeviceRef         string   `json:"device_ref,omitempty"`
+		FQDNGroupPrefix   string   `json:"fqdn_group_prefix,omitempty"`
+		FQDNRejectLists   []string `json:"fqdn_reject_lists,omitempty"`
+		KeepAddresses     bool     `json:"keep_addresses,omitempty"`
 	}
 	var x w
 	if err := strictUnmarshal(b, &x); err != nil {
@@ -414,7 +417,7 @@ func (v *TransferOutput) UnmarshalJSON(b []byte) error {
 	if !ok {
 		return transferError("invalid_shape", "profile_ref")
 	}
-	*v = TransferOutput{Ref: x.Ref, ProfileRef: ref, TargetID: x.TargetID, DeviceRef: x.DeviceRef, FQDNGroupPrefix: x.FQDNGroupPrefix, KeepAddresses: x.KeepAddresses}
+	*v = TransferOutput{Ref: x.Ref, ProfileRef: ref, TargetID: x.TargetID, DeviceRef: x.DeviceRef, FQDNGroupPrefix: x.FQDNGroupPrefix, FQDNRejectLists: x.FQDNRejectLists, KeepAddresses: x.KeepAddresses}
 	return nil
 }
 
@@ -516,6 +519,10 @@ func (s *PublicationService) ExportConfigTransfer(ctx context.Context) ([]byte, 
 		return nil, priorityErr
 	}
 	doc.Settings.DefaultPriority = priority
+	for i := range doc.Outputs {
+		// A removed custom or catalog list can no longer supply a route policy.
+		doc.Outputs[i].FQDNRejectLists = slices.DeleteFunc(doc.Outputs[i].FQDNRejectLists, func(id string) bool { return !slices.Contains(priority, id) })
+	}
 	omitCustomSources(&doc)
 	canonicalizeTransferReferences(&doc)
 	s.completeTransferDefaultPriority(&doc)
@@ -989,6 +996,10 @@ func canonicalizeTransferReferences(d *ConfigTransferDocument) {
 	}
 	for i := range d.Outputs {
 		output := &d.Outputs[i]
+		for j, id := range output.FQDNRejectLists {
+			output.FQDNRejectLists[j] = list(id)
+		}
+		output.FQDNRejectLists = domain.StableStrings(output.FQDNRejectLists)
 		output.ProfileRef = profileRefs[output.ProfileRef]
 		if output.DeviceRef != "" {
 			output.DeviceRef = deviceRefs[output.DeviceRef]
@@ -1372,6 +1383,16 @@ func (s *PublicationService) validateTransferShape(d *ConfigTransferDocument, va
 		if err := ValidateFQDNPrefix(v.TargetID, v.FQDNGroupPrefix); err != nil {
 			return transferError("invalid_shape", p+"/fqdn_group_prefix")
 		}
+		if len(v.FQDNRejectLists) > 0 {
+			if target.RendererID != "keenetic-fqdn-group" || len(v.FQDNRejectLists) > maxCompositionItems || len(domain.StableStrings(v.FQDNRejectLists)) != len(v.FQDNRejectLists) {
+				return transferError("invalid_shape", p+"/fqdn_reject_lists")
+			}
+			for _, list := range v.FQDNRejectLists {
+				if !effectiveLists[list] {
+					return transferError("invalid_reference", p+"/fqdn_reject_lists")
+				}
+			}
+		}
 		if v.KeepAddresses && !target.Constraints.TakesNamesAndAddresses() {
 			return transferError("invalid_shape", p+"/keep_addresses")
 		}
@@ -1607,7 +1628,13 @@ func (s *PublicationService) prepareApply(d ConfigTransferDocument) (ConfigTrans
 		if err != nil {
 			return a, transferError("target_missing", "outputs")
 		}
-		a.Outputs[v.Ref] = Output{ID: id, ProfileID: a.ProfileIDs[v.ProfileRef], TargetID: v.TargetID, DeviceID: a.DeviceIDs[v.DeviceRef], FQDNGroupPrefix: v.FQDNGroupPrefix, KeepAddresses: v.KeepAddresses, FormatKey: target.FormatKey, RendererID: target.RendererID, RendererVersion: renderer.Version(), TargetRevision: domain.TargetRevision(target), CreatedAt: now}
+		rejectLists := slices.Clone(v.FQDNRejectLists)
+		for j, id := range rejectLists {
+			if local := a.CustomListIDs[id]; local != "" {
+				rejectLists[j] = local
+			}
+		}
+		a.Outputs[v.Ref] = Output{FQDNRejectLists: domain.StableStrings(rejectLists), ID: id, ProfileID: a.ProfileIDs[v.ProfileRef], TargetID: v.TargetID, DeviceID: a.DeviceIDs[v.DeviceRef], FQDNGroupPrefix: v.FQDNGroupPrefix, KeepAddresses: v.KeepAddresses, FormatKey: target.FormatKey, RendererID: target.RendererID, RendererVersion: renderer.Version(), TargetRevision: domain.TargetRevision(target), CreatedAt: now}
 	}
 	return a, nil
 }

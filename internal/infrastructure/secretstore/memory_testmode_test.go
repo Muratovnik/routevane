@@ -58,3 +58,23 @@ func TestTestModeMemoryStoreRefusesWithoutEchoingTheSecret(t *testing.T) {
 		t.Fatalf("a refused write left something behind: %v", err)
 	}
 }
+
+func TestTestModeMemoryStoreSupportsConcurrentDevices(t *testing.T) {
+	store := NewMemory()
+	for _, key := range []string{"device-a", "device-b", "device-c", "device-d"} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			for range 50 {
+				if err := store.PutSecret(t.Context(), key, "admin", key); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := store.Secret(t.Context(), key); err != nil || got != key {
+					t.Fatalf("concurrent read = %q, %v", got, err)
+				}
+				if err := store.DeleteSecret(t.Context(), key); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}

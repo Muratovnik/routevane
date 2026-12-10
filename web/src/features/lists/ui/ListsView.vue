@@ -540,11 +540,16 @@ const confirmRemoveList = async (): Promise<void> => {
  * there is simply a list no category claims.
  */
 const createList = async (draft: {
+  urls?: string[]
   domains: string[]
   title: string
 }): Promise<void> => {
   listSheetError.value = ''
-  const created = await library.addCustomList(draft.title, draft.domains)
+  const created = await library.addCustomList(
+    draft.title,
+    draft.domains,
+    draft.urls,
+  )
   if (created.status !== 'saved' || created.value === undefined) {
     if (created.status === 'failed')
       listSheetError.value = saveFailed(refusalFailure(created))

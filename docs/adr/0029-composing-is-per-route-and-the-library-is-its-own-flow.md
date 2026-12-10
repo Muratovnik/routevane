@@ -48,7 +48,9 @@ rather than in the code that called it, is why this ADR records it.
   writes nothing — the route's own act is the footer, and the list itself is
   edited where lists are edited. Opened in the library, it edits the list —
   rename, entries, sources, refresh, delete — and has no footer, because no
-  route is in question.
+  route is in question. The card reports what the library contains and the
+  operator's include/exclude choices. Whether a value reaches a particular
+  published format belongs to that profile's diagnostics.
 - **A route cannot yet drop one entry of a list.** The first draft of this
   decision gave the composing card a per-row switch writing the composition's
   `service_domains` override. That was wrong twice over, and the product said

@@ -23,9 +23,14 @@ command validated against the main application frame. Backend shutdown precedes
 file replacement. See [ADR 0038](adr/0038-windows-application-updates.md).
 
 The desktop renderer uses the stable `routevane://app` origin. A main-process
-protocol handler forwards only that authority to a loopback port. Go persists the
-first OS-assigned port under its data lock so subscription URLs survive restarts.
-It adds a per-launch credential received by Go through stdin. Renderer
+protocol handler forwards only that authority to a loopback port. On first
+launch, Go tries up to 32 distinct ports in 20000–29999 and falls back to an
+OS-assigned port if none binds. It saves the selected port under the data lock
+and reuses it on later starts. If the saved port is busy, the operator can quit
+or choose a new one and update previously copied subscription addresses.
+[Port selection](adr/0048-desktop-port-band.md) and
+[recovery](adr/0047-explicit-desktop-port-recovery.md) specify these paths.
+The shell adds a per-launch credential received by Go through stdin. Renderer
 Node integration is disabled, context isolation and sandboxing are enabled,
 and external navigation requires a separate browser action. The existing HTTP
 Host, mutation and CSP guards remain active. A tiny isolated preload exposes
@@ -156,6 +161,15 @@ category/list labels; deployment compacts their union into the native descriptio
 of an owned route and verifies it on read-back without changing BAT artifact bytes
 ([exact ownership](adr/0032-persist-exact-keenetic-static-route-ownership.md),
 [descriptions](adr/0034-keenetic-route-descriptions-from-plan-provenance.md)).
+
+For Keenetic DNS routing, the application loads the groups this output owns
+at this exact router endpoint. The deployer compares the observed groups and
+attachments with the recorded entries and desired file, backs up the device,
+then verifies the applied state before the ledger advances. A matching name
+without creation evidence stops delivery with `fqdn_ownership_conflict`.
+Changing the prefix can retire groups under their old names only while this
+ledger identifies them. See [FQDN ownership](adr/0040-exact-fqdn-output-ownership.md)
+and [group names](adr/0049-readable-fqdn-group-names.md).
 
 Manual credentials arrive through the CLI environment or the local API request.
 They are not persisted by the deployment call. A saved credential is stored only

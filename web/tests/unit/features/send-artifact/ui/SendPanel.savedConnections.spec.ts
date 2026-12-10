@@ -83,6 +83,7 @@ const scenario = (
               address_label: 'Address',
               address_example: 'http://10.255.0.1',
               needs_credential: true,
+              supports_token: true,
               needs_interface: true,
               interface_label: 'Interface',
             },
@@ -735,5 +736,44 @@ it.each(['en', 'ru'] as const)(
     expect(
       fetchMock.mock.calls.some(([input]) => String(input).endsWith('/deploy')),
     ).toBe(false)
+  },
+)
+
+it.each(['en', 'ru'] as const)(
+  'sends an issued token without a password in %s',
+  async (language) => {
+    const { setLocale, t } = useLocale()
+    setLocale(language)
+    const { fetchMock, props } = scenario(false)
+    vi.stubGlobal('fetch', fetchMock)
+    const screen = await render(SendPanel, { props, ...links })
+    const password = screen.getByLabelText(t('deploy.field.password.keenetic'))
+    await password.fill('old-draft')
+    await screen.getByRole('switch', { name: t('auth.token.use') }).click()
+    const field = screen.getByLabelText(t('auth.token.label'))
+    await expect.element(field).toHaveValue('')
+    const token = crypto.randomUUID()
+    await field.fill(token)
+    await screen
+      .getByRole('button', { name: t('send.review'), exact: true })
+      .click()
+    await expect
+      .element(
+        screen.getByRole('button', { name: t('send.apply'), exact: true }),
+      )
+      .toBeVisible()
+    const calls = fetchMock.mock.calls.filter(([input]) =>
+      String(input).endsWith('/deploy'),
+    )
+    expect(calls).toHaveLength(1)
+    const data = JSON.parse(String(calls[0]?.[1]?.body)) as Record<
+      string,
+      unknown
+    >
+    expect(data.token).toBe(token)
+    expect(data).not.toHaveProperty('password')
+    await screen.getByRole('switch', { name: t('auth.token.use') }).click()
+    await expect.element(password).toHaveValue('')
+    expect(JSON.stringify(sessionStorage)).not.toContain(token)
   },
 )

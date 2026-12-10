@@ -84,7 +84,7 @@ const openConnection = async (
     registry,
     detail,
     credential: detail.getByRole('region', {
-      name: copy('devices.credential.title'),
+      name: copy('auth.heading'),
       exact: true,
     }),
     delivery: detail.getByRole('region', {
@@ -111,7 +111,7 @@ test('saving a password, switching delivery on, and removing the password are se
   // it, and the password's own consequence stands beside its action.
   await expect(toggle).toBeDisabled()
   await expect(
-    delivery.getByText(copy('devices.auto.needsCredential')),
+    delivery.getByText(copy('auth.autoNeedsCredential')),
   ).toBeVisible()
   await expect(
     credential.getByText(copy('devices.credential.where')),
@@ -229,9 +229,11 @@ test('changing the address states the consequence beside Save and then clears th
   const form = await name.elementHandle()
   await detail.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(
-    detail.getByText(
-      `${copy('devices.updated')} ${copy('devices.updated.credential')} ${copy('devices.updated.autoDelivery')}`,
-    ),
+    page
+      .getByRole('region', { name: 'Notifications (F8)' })
+      .getByText(
+        `${copy('devices.updated')} ${copy('devices.updated.credential')} ${copy('devices.updated.autoDelivery')}`,
+      ),
   ).toBeVisible()
   expect(await form!.evaluate((element) => element.isConnected)).toBe(true)
   // Pressing Save with the pointer puts focus on Save, as it does for any
@@ -381,7 +383,7 @@ test('a credential-free format shows no password section and its switch states t
   await expect(detail).toBeVisible()
   await expect(
     detail.getByRole('region', {
-      name: copy('devices.credential.title'),
+      name: copy('auth.heading'),
       exact: true,
     }),
   ).toHaveCount(0)

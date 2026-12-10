@@ -59,7 +59,10 @@ func TestParseServeExposesOnlyValidatedPort(t *testing.T) {
 	if options, ok := parseServe(nil); !ok || options.Port != 8765 {
 		t.Fatalf("default serve=%#v ok=%v", options, ok)
 	}
-	for _, args := range [][]string{{"--port", "0"}, {"--port", "65536"}, {"--port", "-1"}, {"--host", "0.0.0.0"}, {"--listen", "192.0.2.1:8765"}} {
+	if options, ok := parseServe([]string{"--port", "0"}); ok != testBuild || options.Port != 0 {
+		t.Fatalf("ephemeral serve port=%d ok=%v test build=%v", options.Port, ok, testBuild)
+	}
+	for _, args := range [][]string{{"--port", "65536"}, {"--port", "-1"}, {"--host", "0.0.0.0"}, {"--listen", "192.0.2.1:8765"}} {
 		if _, ok := parseServe(args); ok {
 			t.Fatalf("unsafe serve args accepted: %v", args)
 		}

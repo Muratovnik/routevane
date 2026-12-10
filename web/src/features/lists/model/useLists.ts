@@ -136,12 +136,13 @@ export const useLists = () => {
   const addCustomList = async (
     title: string,
     domains: string[],
+    urls: string[] = [],
   ): Promise<LibraryWriteResult<ListDetail>> => {
     if (busy.value || stale.value) return { status: 'blocked' }
     mutating.value = true
     refusal.value = null
     try {
-      const detail = asListDetail(await createCustomList(title, domains))
+      const detail = asListDetail(await createCustomList(title, domains, urls))
       const current = catalog.value
       if (current !== null) {
         const details = new Map(

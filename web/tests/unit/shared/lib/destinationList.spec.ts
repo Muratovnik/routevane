@@ -63,6 +63,48 @@ describe('destination list', () => {
     ).toEqual({ skipped: 0, values: ['corp.example'] })
   })
 
+  it('never treats a sentence or a broken JSON file as bare domains', () => {
+    expect(
+      parseDestinationList(
+        'not a list\none.example redirect\nsafe.example # note',
+      ),
+    ).toEqual({ values: ['safe.example'], skipped: 2 })
+    expect(parseDestinationList('[\nwrong.example\n')).toEqual({
+      values: [],
+      skipped: 1,
+    })
+  })
+
+  it('counts canonical addresses and masked networks only once', () => {
+    expect(
+      parseDestinationList(
+        [
+          '8.8.8.8/24',
+          '8.8.8.0/24',
+          '::ffff:8.8.8.8/120',
+          '2001:DB8:0:0::1',
+          '2001:db8::1',
+          '2001:db8:8000::1/33',
+          '2001:db8:8fff::2/33',
+          '::ffff:808:808',
+          '8.8.8.8',
+          '::1',
+          '::ffff:8.8.8.8/90',
+          ':: comment',
+        ].join('\n'),
+      ),
+    ).toEqual({
+      values: [
+        '8.8.8.0/24',
+        '2001:db8::1',
+        '2001:db8:8000::/33',
+        '8.8.8.8',
+        '::1',
+      ],
+      skipped: 1,
+    })
+  })
+
   it('counts every line it cannot read, a non-contiguous mask included', () => {
     expect(
       parseDestinationList(

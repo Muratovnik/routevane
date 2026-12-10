@@ -47,7 +47,7 @@ func validCustomSource(source application.CustomSource) bool {
 		return false
 	}
 	switch source.Format {
-	case domain.FeedFormatText, domain.FeedFormatJSON, domain.FeedFormatDomainList:
+	case domain.FeedFormatText, domain.FeedFormatJSON, domain.FeedFormatDomainList, domain.FeedFormatRules:
 	default:
 		return false
 	}

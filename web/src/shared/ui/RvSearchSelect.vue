@@ -143,7 +143,13 @@ const matches = computed(() => {
     .map((group) => ({
       ...group,
       options: group.options.filter((option) =>
-        [option.label, option.value, option.mono ?? '', group.label]
+        [
+          option.label,
+          option.value,
+          option.mono ?? '',
+          option.note ?? '',
+          group.label,
+        ]
           .join(' ')
           .toLocaleLowerCase()
           .includes(needle),
@@ -426,5 +432,11 @@ const choosePalette = (value: unknown): void => {
 .rv-search-select__palette--field {
   width: var(--reka-popover-trigger-width);
   /* stylelint-enable custom-property-pattern */
+}
+
+.rv-search-select__palette [data-slot='itemDescription'],
+.rv-search-select__palette [data-slot='itemLabel'] {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 </style>

@@ -14,8 +14,11 @@ import { nextTick } from 'vue'
 export const keepFocus = async <T>(
   work: () => Promise<T>,
   fallback: () => HTMLElement | null | undefined,
+  lastField?: HTMLElement | null,
 ): Promise<T> => {
-  const held = document.activeElement
+  const active = document.activeElement
+  const held =
+    active === document.body && lastField?.isConnected ? lastField : active
   const result = await work()
   if (held instanceof HTMLElement && held !== document.body) {
     await nextTick()

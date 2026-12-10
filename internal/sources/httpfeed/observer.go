@@ -162,7 +162,7 @@ func (o *Observer) Observe(ctx context.Context, query Query, observedAt time.Tim
 		return Result{}, err
 	}
 	switch query.Format {
-	case domain.FeedFormatText, domain.FeedFormatJSON, domain.FeedFormatDomainList:
+	case domain.FeedFormatText, domain.FeedFormatJSON, domain.FeedFormatDomainList, domain.FeedFormatRules:
 	default:
 		return Result{}, ErrUnsupportedFormat
 	}

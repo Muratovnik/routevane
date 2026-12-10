@@ -32,6 +32,8 @@ type rawTarget struct {
 	// author who ships one language, is still valid; a key written with
 	// nothing behind it is a mistake in the file and is refused rather than
 	// normalized into the same silence.
+	Consumers                 *string  `yaml:"consumers"`
+	ConsumersEN               *string  `yaml:"consumers_en"`
 	TitleEN                   *string  `yaml:"title_en"`
 	ManualInstallationHintEN  *string  `yaml:"manual_installation_hint_en"`
 	ManualInstallationStepsEN []string `yaml:"manual_installation_steps_en"`
@@ -133,6 +135,14 @@ func normalizeTarget(raw rawTarget) (domain.TargetDefinition, error) {
 	if !ok {
 		return domain.TargetDefinition{}, fmt.Errorf("%w: invalid English target title", ErrInvalidCatalog)
 	}
+	consumers, ok := optionalTargetText(raw.Consumers, 96)
+	if !ok {
+		return domain.TargetDefinition{}, fmt.Errorf("%w: invalid target consumers", ErrInvalidCatalog)
+	}
+	consumersEN, ok := optionalTargetText(raw.ConsumersEN, 96)
+	if !ok || (consumersEN != "" && consumers == "") {
+		return domain.TargetDefinition{}, fmt.Errorf("%w: invalid English target consumers", ErrInvalidCatalog)
+	}
 	var stepsEN []string
 	if raw.ManualInstallationHintEN != nil || raw.ManualInstallationStepsEN != nil {
 		hintEN := ""
@@ -174,7 +184,7 @@ func normalizeTarget(raw rawTarget) (domain.TargetDefinition, error) {
 	if (!constraints.SupportsDomainExact && !constraints.SupportsDomainSuffix && !constraints.SupportsIPv4 && !constraints.SupportsIPv6) || constraints.MaxRules <= 0 || constraints.MaxRules > 100000 || constraints.MaxArtifactSize <= 0 || constraints.MaxArtifactSize > 16<<20 {
 		return domain.TargetDefinition{}, fmt.Errorf("%w: invalid target constraints", ErrInvalidCatalog)
 	}
-	return domain.TargetDefinition{ID: raw.ID, FormatKey: formatKey, Title: title, TitleEN: titleEN, Kind: kind, RendererID: raw.Renderer, Constraints: constraints, RendererOptions: []string{}, ManualInstallationHint: strings.Join(steps, " "), ManualInstallationSteps: steps, ManualInstallationHintEN: strings.Join(stepsEN, " "), ManualInstallationStepsEN: stepsEN}, nil
+	return domain.TargetDefinition{ID: raw.ID, FormatKey: formatKey, Title: title, TitleEN: titleEN, Consumers: consumers, ConsumersEN: consumersEN, Kind: kind, RendererID: raw.Renderer, Constraints: constraints, RendererOptions: []string{}, ManualInstallationHint: strings.Join(steps, " "), ManualInstallationSteps: steps, ManualInstallationHintEN: strings.Join(stepsEN, " "), ManualInstallationStepsEN: stepsEN}, nil
 }
 
 // installationSteps reads one language of a target's manual installation: a

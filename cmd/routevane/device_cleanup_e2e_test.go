@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -23,38 +22,6 @@ import (
 // the router what it delivered there. These run the whole service — saved
 // connections and passwords, the real Keenetic deployers, SQLite ledgers and
 // journals — against the device doubles.
-
-// cleanupSecrets keeps saved passwords in the test, never in the workstation's
-// credential store.
-type cleanupSecrets struct {
-	mu      sync.Mutex
-	secrets map[string]string
-}
-
-func newCleanupSecrets() *cleanupSecrets { return &cleanupSecrets{secrets: map[string]string{}} }
-
-func (*cleanupSecrets) Available() bool { return true }
-func (s *cleanupSecrets) PutSecret(_ context.Context, key, _, secret string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.secrets[key] = secret
-	return nil
-}
-func (s *cleanupSecrets) Secret(_ context.Context, key string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	secret, ok := s.secrets[key]
-	if !ok {
-		return "", application.ErrNotFound
-	}
-	return secret, nil
-}
-func (s *cleanupSecrets) DeleteSecret(_ context.Context, key string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.secrets, key)
-	return nil
-}
 
 // cleanupReply is every field a retirement answers with, success or refusal.
 type cleanupReply struct {
@@ -155,7 +122,7 @@ func TestRemovingAFormatCanTakeItsFQDNGroupsOffTheRouterAndNothingElse(t *testin
 	deviceServer := httptest.NewServer(device.handler())
 	defer deviceServer.Close()
 	data := filepath.Join(t.TempDir(), "data")
-	deps := runtimeDeps{DeviceDialer: redirectDialer{target: deviceServer.Listener.Addr().String()}, Secrets: newCleanupSecrets()}
+	deps := runtimeDeps{DeviceDialer: redirectDialer{target: deviceServer.Listener.Addr().String()}, Secrets: newTestSecrets()}
 	origin, stop, done, stderr := startServeServer(t, catalog, data, deps)
 	serverStopped := false
 	stopServer := func() {
@@ -339,7 +306,7 @@ func TestDeletingAProfileCanTakeItsStaticRoutesOffTheRouterButKeepsSharedOnes(t 
 	defer deviceServer.Close()
 	deps := runtimeDeps{
 		Resolver: resolver, Now: func() time.Time { return now },
-		DeviceDialer: redirectDialer{target: deviceServer.Listener.Addr().String()}, Secrets: newCleanupSecrets(),
+		DeviceDialer: redirectDialer{target: deviceServer.Listener.Addr().String()}, Secrets: newTestSecrets(),
 	}
 	origin, stop, done, stderr := startServeServer(t, catalog, data, deps)
 	serverStopped := false

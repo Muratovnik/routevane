@@ -90,7 +90,8 @@ type ProfileComposition struct {
 // the chain of published artifacts; the lists it publishes come from its
 // profile, so an edited profile is served by the same output rather than a new one.
 type Output struct {
-	FQDNGroupPrefix string `json:"fqdn_group_prefix,omitempty"`
+	FQDNRejectLists []string `json:"fqdn_reject_lists,omitempty"`
+	FQDNGroupPrefix string   `json:"fqdn_group_prefix,omitempty"`
 	// KeepAddresses keeps the addresses a name already covers in this output's
 	// file (ADR 0057). Only a format that takes both names and addresses can
 	// hold it.

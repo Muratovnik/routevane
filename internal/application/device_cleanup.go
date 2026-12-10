@@ -321,7 +321,7 @@ func (s *DeviceCleanupService) clean(ctx context.Context, outputs []Output) ([]D
 				objects.Cleanable, objects.BlockedBy = false, CleanupBlockedLoginMissing
 				return nil, &DeviceCleanupRefusal{Blocked: []DeviceObjects{objects}, Err: ErrDeviceCleanupUnavailable}
 			}
-			connection.Password = secret
+			connection = entry.device.authenticatedConnection(secret)
 		}
 		requests[index] = RemovalRequest{
 			Target: entry.target, Connection: connection, OutputID: entry.objects.OutputID,

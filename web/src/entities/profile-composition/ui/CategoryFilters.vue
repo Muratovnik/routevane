@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RvFilterChip from '@/shared/ui/RvFilterChip.vue'
 import { useElementSize } from '@vueuse/core'
 import { computed, useTemplateRef } from 'vue'
 import type { CategoryDetail, ListDetail } from '../model/types'
@@ -107,29 +108,27 @@ const toggle = (id: string): void => {
       :aria-label="t('listPicker.filter.label')"
       role="group"
     >
-      <button
-        type="button"
-        class="catalog-filters__chip"
-        :aria-pressed="modelValue.length === 0"
+      <RvFilterChip
+        :pressed="modelValue.length === 0"
         :disabled="disabled"
         @click="emit('update:modelValue', [])"
       >
         {{ t('listPicker.filter.all') }}
-      </button>
-      <button
+      </RvFilterChip>
+      <RvFilterChip
         v-for="option in quick"
         :key="option.value"
-        type="button"
-        class="catalog-filters__chip"
-        :aria-pressed="modelValue.includes(option.value)"
+        :pressed="modelValue.includes(option.value)"
         :disabled="disabled"
         @click="toggle(option.value)"
       >
         {{ option.label
-        }}<span class="catalog-filters__count">{{
-          formatNumber(option.count)
-        }}</span>
-      </button>
+        }}<span
+          class="catalog-filters__count"
+          :class="{ 'catalog-filters__count--disabled': disabled }"
+          >{{ formatNumber(option.count) }}</span
+        >
+      </RvFilterChip>
       <!-- The trigger is the choice panel's own button. It takes the chips'
            ink, ground and edge at rest, and their pressed look while it names a
            chosen category. -->
@@ -150,6 +149,7 @@ const toggle = (id: string): void => {
         <template #option="{ option }">
           <CategoryLabel :id="option.value" :label="option.label" /><span
             class="catalog-filters__count"
+            :class="{ 'catalog-filters__count--disabled': disabled }"
             >{{
               formatNumber(
                 choices.find((choice) => choice.value === option.value)
@@ -159,11 +159,9 @@ const toggle = (id: string): void => {
           >
         </template>
       </RvSearchSelect>
-      <button
+      <RvFilterChip
         v-if="selectedCount !== undefined"
-        type="button"
-        class="catalog-filters__chip"
-        :aria-pressed="selectedOnly === true"
+        :pressed="selectedOnly === true"
         :disabled="disabled"
         @click="emit('update:selectedOnly', selectedOnly !== true)"
       >
@@ -172,17 +170,16 @@ const toggle = (id: string): void => {
             count: formatNumber(selectedCount),
           })
         }}
-      </button>
+      </RvFilterChip>
       <RvTooltip v-if="actionLabel" :text="actionLabel">
-        <button
-          class="catalog-filters__chip catalog-filters__action"
-          type="button"
+        <RvFilterChip
+          class="catalog-filters__action"
           :aria-label="actionLabel"
           :disabled="disabled || actionDisabled"
           @click="emit('action')"
         >
           <RvIcon name="plus" />{{ t('listPicker.filter.add') }}
-        </button>
+        </RvFilterChip>
       </RvTooltip>
     </div>
     <RvTextInput
@@ -215,44 +212,6 @@ const toggle = (id: string): void => {
   min-width: 0;
 }
 
-.catalog-filters__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--rv-space-2);
-  min-height: var(--rv-control-compact);
-  padding: var(--rv-space-1) var(--rv-space-3);
-  color: var(--rv-color-ink-muted);
-  font: inherit;
-  font-size: var(--rv-text-dense);
-  max-width: 100%;
-  white-space: normal;
-  background: var(--rv-color-surface);
-  border: var(--rv-border-hair) solid var(--rv-color-rule);
-  border-radius: var(--rv-radius-md);
-  cursor: pointer;
-}
-
-.catalog-filters__chip[aria-pressed='true'] {
-  color: var(--rv-color-accent-ink);
-  background: var(--rv-color-accent-quiet);
-}
-
-/* A chip that cannot be pressed says so, rather than accepting a press that
-   provably changes nothing. It is drawn as every unavailable control is: flat,
-   in the disabled ink, edged with the faint rule and at full opacity. A chip
-   that is pressed keeps the accent at low emphasis, as an unavailable switch
-   that is on does, so the filter in force still reads as the one in force. */
-.catalog-filters__chip:disabled {
-  color: var(--rv-color-ink-disabled);
-  background: transparent;
-  border-color: var(--rv-color-rule);
-  cursor: not-allowed;
-}
-
-.catalog-filters__chip[aria-pressed='true']:disabled {
-  background: var(--rv-color-accent-quiet);
-}
-
 /* How many lists a category holds belongs to that category's name, so it reads
    as one label at the size the name is set in — not as a footnote pushed to the
    far edge of the panel, where the eye has to travel to pair the two. The chip
@@ -266,7 +225,7 @@ const toggle = (id: string): void => {
   border-radius: var(--rv-radius-sm);
 }
 
-.catalog-filters__chip:disabled .catalog-filters__count {
+.catalog-filters__count--disabled {
   color: var(--rv-color-ink-disabled);
 }
 

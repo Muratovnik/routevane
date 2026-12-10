@@ -286,12 +286,16 @@ const onCloseAutoFocus = (event: Event): void => {
 }
 
 .rv-menu__item[data-disabled] {
-  color: var(--rv-color-ink-tertiary);
+  color: var(--rv-color-ink-disabled-raised);
   cursor: not-allowed;
 }
 
 .rv-menu__item .rv-icon {
   color: var(--rv-color-ink-tertiary);
+}
+
+.rv-menu__item[data-disabled] .rv-icon {
+  color: inherit;
 }
 
 .rv-menu__item-label {

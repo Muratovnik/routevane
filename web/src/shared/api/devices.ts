@@ -24,6 +24,7 @@ export type DeviceCard = {
   address: string
   account: string
   interfaceName: string
+  credentialKind?: 'token' | 'password'
   credentialStored: boolean
   autoDeliver: boolean
   deployable: boolean
@@ -58,6 +59,7 @@ export type DeviceWrite = {
   address?: string
   account?: string
   interfaceName?: string
+  credentialKind?: 'token' | 'password'
   credentialStored?: boolean
   autoDeliver?: boolean
   // Present on the answer to saving a password.
@@ -113,8 +115,13 @@ export const forgetDevice = (id: string): Promise<true> =>
 export const saveDeviceCredential = (
   id: string,
   credential: string,
+  kind: 'password' | 'token' = 'password',
 ): Promise<DeviceWrite> =>
-  postJSON(`/v1/devices/${id}/credential`, { credential }, parseDeviceWrite)
+  postJSON(
+    `/v1/devices/${id}/credential`,
+    { credential, ...(kind === 'token' ? { credential_kind: kind } : {}) },
+    parseDeviceWrite,
+  )
 
 // Removing it also turns delivery off when the format needs a password, and the
 // reply carries the state that results.
@@ -180,6 +187,7 @@ const deviceSchema = v.pipe(
     address: text,
     account: optionalText,
     interface: optionalText,
+    credential_kind: v.optional(v.literal('token')),
     credential_stored: optionalFlag,
     auto_deliver: optionalFlag,
     deployable: optionalFlag,
@@ -193,6 +201,9 @@ const deviceSchema = v.pipe(
     address: device.address,
     account: device.account,
     interfaceName: device.interface,
+    ...(device.credential_kind === 'token'
+      ? { credentialKind: device.credential_kind }
+      : {}),
     credentialStored: device.credential_stored,
     autoDeliver: device.auto_deliver,
     deployable: device.deployable,
@@ -227,6 +238,7 @@ const parseDeviceWrite: Decoder<DeviceWrite> = decode(
         address: v.optional(optionalText),
         account: v.optional(optionalText),
         interface: v.optional(optionalText),
+        credential_kind: v.optional(v.literal('token')),
         credential_stored: v.optional(optionalFlag),
         auto_deliver: v.optional(optionalFlag),
       }),
@@ -239,6 +251,9 @@ const parseDeviceWrite: Decoder<DeviceWrite> = decode(
       address: device.address,
       account: device.account,
       interfaceName: device.interface,
+      ...(device.credential_kind === 'token'
+        ? { credentialKind: device.credential_kind }
+        : {}),
       credentialStored: device.credential_stored,
       autoDeliver: device.auto_deliver,
       ...(verification === undefined ? {} : { verification }),

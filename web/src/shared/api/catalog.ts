@@ -1,4 +1,5 @@
 import * as v from 'valibot'
+import { normalizeDomain } from '@/shared/lib/destinationList'
 import { listChanges } from '@/shared/lib/listChanges'
 
 import {
@@ -127,6 +128,8 @@ export type TargetOption = {
   id: string
   title: string
   titleEn: string
+  consumers?: string
+  consumersEn?: string
   kind: 'router' | 'app'
   formatKey: string
   rendererID: string
@@ -153,6 +156,11 @@ export const localizedTargetTitle = (
   if (locale === 'en' && target.titleEn !== '') return target.titleEn
   return target.title === '' ? fallback : target.title
 }
+
+export const localizedConsumers = (
+  target: TargetOption | null | undefined,
+  locale: string,
+): string => (locale === 'en' && target?.consumersEn) || target?.consumers || ''
 
 // The steps the operator reads: the English rendition when English is read and
 // the catalog has one, the catalog's own steps otherwise.
@@ -228,7 +236,18 @@ export const invalidateCatalogCache = (): void => {
   cachedCatalog = null
 }
 
+const importPreviewSchema = fields({
+  values: texts,
+  skipped: count,
+  duplicates: count,
+  refused: v.record(v.string(), count),
+})
+export type ImportPreview = v.InferOutput<typeof importPreviewSchema>
+export const inspectListSource = (url: string): Promise<ImportPreview> =>
+  postJSON('/v1/lists/inspect', { url }, decode(importPreviewSchema))
+
 export type CustomListRecord = {
+  sourceCount?: number
   id: string
   title: string
   domains: string[]
@@ -240,22 +259,41 @@ export const asListDetail = (record: CustomListRecord): ListDetail => ({
   id: record.id,
   title: record.title,
   categories: [],
-  domains: record.domains.map((value) => ({
-    value,
-    includeSubdomains: true,
-  })),
+  domains: record.domains
+    .filter((value) => normalizeDomain(value) !== null)
+    .map((value) => ({
+      value,
+      includeSubdomains: true,
+    })),
   sources: [],
-  sourceCount: 0,
+  sourceCount: record.sourceCount ?? 0,
   custom: true,
 })
 
 export const createCustomList = async (
   title: string,
   domains: string[],
+  urls: string[] = [],
 ): Promise<CustomListRecord> => {
   const record = await postJSON(
     '/v1/lists',
-    { title, domains },
+    { title, domains, ...(urls.length > 0 ? { urls } : {}) },
+    parseCustomListEnvelope,
+  )
+  invalidateCatalogCache()
+  return record
+}
+
+export const importRouterGroup = async (
+  outputID: string,
+  requestID: string,
+  title: string,
+  entries: string[],
+  reject: boolean,
+): Promise<CustomListRecord> => {
+  const record = await postJSON(
+    '/v1/outputs/' + outputID + '/import-fqdn-group',
+    { request_id: requestID, title, entries, reject },
     parseCustomListEnvelope,
   )
   invalidateCatalogCache()
@@ -265,7 +303,7 @@ export const createCustomList = async (
 export const updateCustomList = async (
   listID: string,
   title: string,
-  domains: string[],
+  domains?: string[],
 ): Promise<CustomListRecord> => {
   const record = await postJSON(
     `/v1/lists/${encodeURIComponent(listID)}/update`,
@@ -569,8 +607,16 @@ const listContentsSchema = v.pipe(
 )
 
 const customListSchema = v.pipe(
-  fields({ list: fields({ id: text, title: text, domains: texts }) }),
-  v.transform((envelope): CustomListRecord => envelope.list),
+  fields({
+    list: fields({ id: text, title: text, domains: texts }),
+    source_count: v.optional(count),
+  }),
+  v.transform((envelope): CustomListRecord => ({
+    ...envelope.list,
+    ...(envelope.source_count === undefined
+      ? {}
+      : { sourceCount: envelope.source_count }),
+  })),
 )
 
 const sourcePreviewSchema = v.pipe(
@@ -744,6 +790,8 @@ const targetSchema = v.pipe(
     // Absent is the normal case, not a fault: an entry with no English
     // rendition reads in the catalog's own words in both locales.
     title_en: optionalText,
+    consumers: optionalText,
+    consumers_en: optionalText,
     kind: v.picklist(['router', 'app']),
     format_key: text,
     renderer_id: text,
@@ -757,6 +805,8 @@ const targetSchema = v.pipe(
     id: target.id,
     title: target.title,
     titleEn: target.title_en,
+    ...(target.consumers ? { consumers: target.consumers } : {}),
+    ...(target.consumers_en ? { consumersEn: target.consumers_en } : {}),
     kind: target.kind,
     formatKey: target.format_key,
     rendererID: target.renderer_id,

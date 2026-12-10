@@ -22,6 +22,9 @@ describe('failure messages', () => {
     expect(
       messageKey(new RoutevaneAPIError('fqdn_ownership_conflict', 409)),
     ).toBe('error.fqdn_ownership_conflict')
+    expect(
+      messageKey(new RoutevaneAPIError('route_ownership_conflict', 409)),
+    ).toBe('error.route_ownership_conflict')
   })
 
   it('maps transport and status answers', () => {

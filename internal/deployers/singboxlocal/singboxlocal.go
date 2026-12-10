@@ -56,6 +56,7 @@ const (
 
 var (
 	ErrConnectionUnsupported = errors.New("connection is not a local sing-box configuration")
+	ErrAbsoluteRuleSetPath   = errors.New("set the local source rule-set path to the absolute file path used by sing-box")
 	ErrConfigUnusable        = errors.New("sing-box configuration is not usable")
 	ErrRuleSetMissing        = errors.New("sing-box configuration declares no writable local rule set")
 	ErrArtifactMismatch      = errors.New("artifact is not a sing-box source rule set")
@@ -98,7 +99,7 @@ func (*Deployer) ValidateStoredConnection(connection application.Connection) err
 	if _, err := configPath(connection.URL); err != nil {
 		return fmt.Errorf("%w: %w", application.ErrAddressRejected, err)
 	}
-	if connection.Username != "" || connection.Password != "" {
+	if connection.Username != "" || connection.Password != "" || connection.Token != "" {
 		return fmt.Errorf("%w: a local deployment takes no credential", ErrConnectionUnsupported)
 	}
 	if connection.Interface != "" {
@@ -185,7 +186,7 @@ func (*Deployer) Probe(ctx context.Context, connection application.Connection) (
 		if !filepath.IsAbs(resolved) {
 			// sing-box resolves this against its runtime working directory (or
 			// file manager), which a configuration path cannot establish.
-			return application.DeviceInfo{}, fmt.Errorf("%w: set the local source rule-set path to the absolute file path used by sing-box", ErrConfigUnusable)
+			return application.DeviceInfo{}, fmt.Errorf("%w: %w", ErrConfigUnusable, ErrAbsoluteRuleSetPath)
 		}
 		if strings.Contains(resolved, "{tag}") {
 			// Newer sing-box versions substitute the rule-set tag here; older

@@ -23,6 +23,7 @@ type Wire = {
   address: string
   account: string
   interface: string
+  credential_kind?: 'token'
   credential_stored: boolean
   auto_deliver: boolean
   deployable: boolean
@@ -88,6 +89,7 @@ const REQUIREMENTS_PAYLOAD = {
         address_label: 'Device address',
         address_example: 'http://10.255.0.1',
         needs_credential: true,
+        supports_token: true,
         needs_interface: true,
         interface_label: 'Device interface',
       },
@@ -153,9 +155,13 @@ const installRegistry = (seed: Wire[], secretStore = true): Registry => {
         return json(refusal.body, refusal.status)
       const device = state.devices.find((candidate) => candidate.id === id)!
       const needsPassword = device.target_id === 'keenetic'
-      if (action === 'credential') device.credential_stored = true
-      else if (action === 'credential/remove') {
+      if (action === 'credential') {
+        device.credential_stored = true
+        if (body.credential_kind === 'token') device.credential_kind = 'token'
+        else delete device.credential_kind
+      } else if (action === 'credential/remove') {
         device.credential_stored = false
+        delete device.credential_kind
         if (needsPassword) device.auto_deliver = false
       } else if (action === 'auto-delivery')
         device.auto_deliver = body.enabled === true
@@ -189,7 +195,7 @@ describe('a connection password', () => {
     // Nothing is saved yet, so the switch cannot be turned on and says why.
     await expect.element(toggle).toBeDisabled()
     await expect
-      .element(screen.getByText('Save the password first'))
+      .element(screen.getByText('Save a password or access token first'))
       .toBeVisible()
     await expect
       .element(screen.getByText('Kept in the system password store.'))
@@ -276,9 +282,7 @@ describe('a connection password', () => {
     const screen = await render(DevicesView)
     await expect
       .element(
-        screen.getByText(
-          'This system has no credential store, so a password cannot be saved.',
-        ),
+        screen.getByText('Enter a credential when sending on this system.'),
       )
       .toBeVisible()
     await expect
@@ -330,7 +334,9 @@ describe('changing a saved connection', () => {
 
     await name.fill('Study router')
     await screen.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect.element(screen.getByText('Parameters saved.')).toBeVisible()
+    await expect
+      .poll(() => useNotify().notices.value.at(-1)?.title)
+      .toBe('Parameters saved.')
     expect(registry.writes.map((write) => write.path)).toEqual([
       'device-1/update',
     ])
@@ -378,6 +384,45 @@ describe('changing a saved connection', () => {
   // Saving signs in with the password first (ADR 0059): a password the router
   // refuses is not kept and is named at its field, and one it accepts is kept
   // and said to work.
+  it('switches to an issued token, names a rejected token and retries without retaining the old secret', async () => {
+    const registry = installRegistry([router()])
+    registry.refusal = {
+      action: 'credential',
+      status: 422,
+      body: { error: 'device_auth_rejected', field: 'credential' },
+    }
+    const screen = await render(DevicesView)
+    await screen.getByRole('switch', { name: 'Use an access token' }).click()
+    const field = screen.getByLabelText('Access token')
+    await field.fill('revoked')
+    await screen.getByRole('button', { name: 'Save token' }).click()
+    await expect.element(field).toHaveValue('')
+    await expect.element(field).toHaveFocus()
+    await expect
+      .element(
+        screen.getByText(
+          'The router rejected the token. Check its expiration and permissions.',
+        ),
+      )
+      .toBeVisible()
+    registry.refusal = null
+    await field.fill(TYPED)
+    await screen.getByRole('button', { name: 'Save token' }).click()
+    await expect
+      .element(screen.getByText('Token saved', { exact: true }).first())
+      .toBeVisible()
+    expect(registry.writes).toEqual([
+      {
+        path: 'device-1/credential',
+        body: { credential: 'revoked', credential_kind: 'token' },
+      },
+      {
+        path: 'device-1/credential',
+        body: { credential: TYPED, credential_kind: 'token' },
+      },
+    ])
+  })
+
   it('names a password the router refused at the field and keeps none', async () => {
     const registry = installRegistry([router()])
     registry.refusal = {
@@ -405,11 +450,7 @@ describe('changing a saved connection', () => {
   })
 
   it.each([
-    [
-      { result: 'verified' },
-      'Password saved',
-      'The router accepted a sign-in with it.',
-    ],
+    [{ result: 'verified' }, 'The router accepted the credentials.', undefined],
     [
       { result: 'unverified', code: 'device_unreachable' },
       'Password saved without a check',
@@ -435,7 +476,8 @@ describe('changing a saved connection', () => {
 
       await expect.element(screen.getByText('Password saved')).toBeVisible()
       await vi.waitFor(() => {
-        expect(useNotify().notices.value.at(-1)).toMatchObject({ title, body })
+        expect(useNotify().notices.value.at(-1)?.title).toBe(title)
+        expect(useNotify().notices.value.at(-1)?.body).toBe(body)
       })
     },
   )
@@ -552,7 +594,7 @@ describe('changing a saved connection', () => {
 
     // The parameters have a Cancel of their own; this one is the password's.
     await screen
-      .getByRole('region', { name: 'Password', exact: true })
+      .getByRole('region', { name: 'Sign-in method', exact: true })
       .getByRole('button', { name: 'Cancel' })
       .click()
     await screen.getByRole('button', { name: 'Replace' }).click()

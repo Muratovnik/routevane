@@ -9,13 +9,12 @@ import { test } from './support/content-policy'
 import {
   assertPortBindable,
   createOwnedProductData,
-  delay,
-  reserveLoopbackPort,
-  spawnProduct,
+  spawnTestServer,
   stopOwnedProduct,
   stopOwnedProductData,
-  type SpawnedProduct,
+  type TestServer,
 } from './support/product'
+import { identifyTestServer } from './support/served-product'
 import { requireTestBuild, testBuildBinary } from './support/test-build'
 
 const testDirectory = dirname(fileURLToPath(import.meta.url))
@@ -33,8 +32,8 @@ let sourceOrigin = ''
 let destinationOrigin = ''
 let sourcePort = 0
 let destinationPort = 0
-let sourceProduct: SpawnedProduct | undefined
-let destinationProduct: SpawnedProduct | undefined
+let sourceProduct: TestServer | undefined
+let destinationProduct: TestServer | undefined
 
 test.use({ locale: 'en-US' })
 
@@ -59,18 +58,16 @@ test.beforeAll(async () => {
   nestedDuplicatePath = join(downloadRoot, 'duplicate-nested.json')
   await mkdir(downloadRoot, { recursive: true })
 
-  sourcePort = await reserveLoopbackPort()
-  do {
-    destinationPort = await reserveLoopbackPort()
-  } while (destinationPort === sourcePort)
-  sourceOrigin = `http://127.0.0.1:${sourcePort}`
-  destinationOrigin = `http://127.0.0.1:${destinationPort}`
-  sourceProduct = startProduct(sourcePort, sourceDataRoot)
-  destinationProduct = startProduct(destinationPort, destinationDataRoot)
-  await Promise.all([
-    waitForHealth(sourceOrigin, sourceProduct),
-    waitForHealth(destinationOrigin, destinationProduct),
+  sourceProduct = startProduct(0, sourceDataRoot)
+  destinationProduct = startProduct(0, destinationDataRoot)
+  const [source, destination] = await Promise.all([
+    identifyTestServer(sourceProduct),
+    identifyTestServer(destinationProduct),
   ])
+  sourceOrigin = source.origin
+  sourcePort = source.port
+  destinationOrigin = destination.origin
+  destinationPort = destination.port
 })
 
 test.afterAll(async () => {
@@ -368,45 +365,15 @@ const restartDestination = async (): Promise<void> => {
   destinationProduct = undefined
   await assertPortBindable(destinationPort)
   destinationProduct = startProduct(destinationPort, destinationDataRoot)
-  await waitForHealth(destinationOrigin, destinationProduct)
+  const restarted = await identifyTestServer(destinationProduct)
+  expect(restarted.origin).toBe(destinationOrigin)
 }
 
-const startProduct = (port: number, dataRoot: string): SpawnedProduct =>
-  spawnProduct(
+const startProduct = (port: number, dataRoot: string): TestServer =>
+  spawnTestServer(
     binary,
-    [
-      'serve',
-      '--port',
-      String(port),
-      '--catalog-dir',
-      'testdata/expiry/browser-catalog',
-      '--data-dir',
-      dataRoot,
-    ],
-    { cwd: repositoryRoot, stdio: 'pipe', windowsHide: true },
+    repositoryRoot,
+    'testdata/expiry/browser-catalog',
+    dataRoot,
+    port,
   )
-
-const waitForHealth = async (
-  origin: string,
-  product: SpawnedProduct,
-): Promise<void> => {
-  const deadline = Date.now() + 15_000
-  while (Date.now() < deadline) {
-    product.assertAlive()
-    try {
-      const response = await fetch(`${origin}/health`, {
-        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
-      })
-      try {
-        if (response.ok) return
-      } finally {
-        await response.body?.cancel().catch(() => {})
-      }
-    } catch {
-      // The listener is not ready yet.
-    }
-    const remaining = deadline - Date.now()
-    if (remaining > 0) await delay(Math.min(50, remaining))
-  }
-  throw new Error(`Routevane did not become ready: ${product.output()}`)
-}

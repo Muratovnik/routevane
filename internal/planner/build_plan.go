@@ -74,14 +74,14 @@ const (
 	ReasonNotRequiredForDomainCapableTarget = "not_required_for_domain_capable_target"
 	ReasonWideNetworkExpansion              = "wide_network_expansion"
 	ReasonSharedCDNorCloud                  = "shared_cdn_or_cloud"
-	ReasonCriticalDirectConflict            = "critical_direct_conflict"
-	ReasonRuleLimitExceeded                 = "rule_limit_exceeded"
-	ReasonOptionalComponentRemoved          = "optional_component_removed"
-	ReasonLosslessCollapsed                 = "lossless_collapsed"
-	ReasonSourceDegraded                    = "source_degraded"
-	ReasonSpecialUseDestination             = "special_use_destination"
-	ReasonPrefixTooWide                     = "prefix_too_wide"
-	ReasonOperatorExcluded                  = "operator_excluded"
+
+	ReasonRuleLimitExceeded = "rule_limit_exceeded"
+
+	ReasonLosslessCollapsed     = "lossless_collapsed"
+	ReasonSourceDegraded        = "source_degraded"
+	ReasonSpecialUseDestination = "special_use_destination"
+	ReasonPrefixTooWide         = "prefix_too_wide"
+	ReasonOperatorExcluded      = "operator_excluded"
 )
 
 // A routing rule is a destination the device will send traffic to. These bounds
@@ -344,7 +344,8 @@ func buildPlan(input ListInput, target domain.TargetDefinition, cutoff time.Time
 		// Only a value the format could carry is redundant beside its names; one
 		// it cannot carry is refused for that below, so the reason names the
 		// cause and points to the setting only where the setting exists.
-		if !options.KeepAddressesBesideNames && domainSufficient[candidate.ComponentID] && redundantUnderDomains && supportsRule(candidate.Kind, target.Constraints) {
+		explicitAddress := sighting.SourceClass == domain.SourceManual || (def.KeepFeedAddresses && sighting.SourceClass == domain.SourceCommunity)
+		if !explicitAddress && !options.KeepAddressesBesideNames && domainSufficient[candidate.ComponentID] && redundantUnderDomains && supportsRule(candidate.Kind, target.Constraints) {
 			excluded = append(excluded, domain.Excluded{Candidate: candidate, Outcome: "rejected", ReasonCodes: []string{ReasonNotRequiredForDomainCapableTarget}, ProvenanceRefs: provenance(sighting.SourceID)})
 			continue
 		}
@@ -450,7 +451,7 @@ func admissibleUnderGrace(sighting domain.Sighting, grace map[string]DegradedSou
 // declaration the reason the material could not be used.
 func declaredNetwork(sighting domain.Sighting) bool {
 	switch sighting.SourceClass {
-	case domain.SourceOfficial, domain.SourceCommunity:
+	case domain.SourceOfficial, domain.SourceCommunity, domain.SourceManual:
 		return sighting.SharedNetworkEvidence != domain.SharedNetworkEvidenceTrusted
 	default:
 		return false
@@ -858,4 +859,18 @@ func buildCoverage(rules []domain.RouteRule, components map[string]domain.Compon
 		out = append(out, domain.Coverage{ListID: listID, ComponentID: id, Complete: counts[id] > 0 || !components[id].Required, RuleCount: counts[id]})
 	}
 	return out
+}
+
+// FeedRefusal checks source-wide restrictions before an output is selected.
+// Target support, overlap and the device budget still belong to the build.
+func FeedRefusal(resource domain.Resource) string {
+	if !resource.IsValid() {
+		return ReasonInvalidResource
+	}
+	_, kind, err := domain.NormalizeRuleValue(resource.CanonicalValue())
+	if err != nil {
+		return ReasonInvalidResource
+	}
+	reason, _ := admissibleValue(domain.RouteRule{Kind: kind, Addr: resource.Addr, Prefix: resource.Prefix, SourceClass: domain.SourceCommunity})
+	return reason
 }

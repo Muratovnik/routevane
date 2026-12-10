@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import AddFormat from '@/features/view-profile/ui/AddFormat.vue'
 import { useNow } from '@vueuse/core'
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 
 import FormatSettingsDialog from '@/features/view-profile/ui/FormatSettingsDialog.vue'
 import type { AutomaticDeliveryCapability } from '@/features/view-profile/model/useProfileView'
@@ -11,13 +12,12 @@ import type { TargetOption } from '@/shared/api/catalog'
 import type { DeviceCard } from '@/shared/api/devices'
 import type { OutputCard } from '@/shared/api/outputs'
 import type { RefreshInterval, Schedule } from '@/shared/api/profiles'
-import type { ChoiceGroup, ChoiceOption, MenuItem } from '@/shared/ui/types'
+import type { ChoiceOption, MenuItem } from '@/shared/ui/types'
 import RvButton from '@/shared/ui/RvButton.vue'
 import RvField from '@/shared/ui/RvField.vue'
 import RvIcon from '@/shared/ui/RvIcon.vue'
 import RvInfoTip from '@/shared/ui/RvInfoTip.vue'
 import RvMenu from '@/shared/ui/RvMenu.vue'
-import RvSearchSelect from '@/shared/ui/RvSearchSelect.vue'
 import RvSelect from '@/shared/ui/RvSelect.vue'
 import RvStateNotice from '@/shared/ui/RvStateNotice.vue'
 import RvStatus from '@/shared/ui/RvStatus.vue'
@@ -39,6 +39,7 @@ const props = defineProps<{
   devices: DeviceCard[]
   /** Formats left out of the picker by the operator's choice in Settings. */
   hiddenTargetCount?: number
+  lists?: { id: string; title: string }[]
   profileId: string
   outputs: OutputCard[]
   schedule: Schedule | null
@@ -201,32 +202,8 @@ const deliveries = computed(
 const delivery = (output: OutputCard): DeliveryState =>
   deliveries.value.get(output.id) ?? deliveryState(output)
 
-// Formats stay grouped by the kind of thing they feed: a reader looks for a
-// router or an application before looking for a name.
-const targetChoices = computed<ChoiceGroup[]>(() =>
-  props.targetGroups.map((group) => ({
-    key: group.kind,
-    label: t('kind.' + group.kind),
-    options: group.targets.map((target) => ({
-      label: props.targetTitle(target.id, target.title),
-      mono: '.' + target.fileExtension,
-      value: target.id,
-      icon: targetIcon(target.id),
-    })),
-  })),
-)
-// With every format added, or the rest hidden in Settings, «Add format» has
-// nothing to open. The control stays where it is, disabled, and the note beside
-// it is its accessible description: the reason is read with the control.
-const nothingToAdd = computed(() => props.targetGroups.length === 0)
-const addTrigger = useTemplateRef<HTMLElement>('addTrigger')
-
-/** Brings the operator to «Add format», as the profile menu promises. */
-const focusAdd = async (): Promise<void> => {
-  await nextTick()
-  addTrigger.value?.querySelector('button')?.focus()
-}
-defineExpose({ focusAdd })
+const addFormat = useTemplateRef<InstanceType<typeof AddFormat>>('addFormat')
+defineExpose({ focusAdd: () => addFormat.value?.focusAdd() })
 
 // The dialog reads the card as the page holds it now, so a setting saved a
 // moment ago is what reopening it shows.
@@ -319,38 +296,29 @@ const onRowMenu = (output: OutputCard, key: string): void => {
             />
           </template>
         </RvField>
-        <RvStatus
-          v-if="props.schedule.lastRefreshFailed"
-          :label="t('profile.schedule.failedNote')"
-          tone="warning"
-        />
       </div>
-      <div ref="addTrigger" class="outputs__add">
-        <span id="outputs-add-label" class="rv-visually-hidden">
-          {{ t('outputs.add') }}
-        </span>
-        <span v-if="nothingToAdd" id="outputs-add-reason" class="outputs__note">
-          {{
-            (props.hiddenTargetCount ?? 0) > 0
-              ? t('outputs.add.hidden')
-              : t('outputs.add.none')
-          }}
-        </span>
-        <RvSearchSelect
-          :described-by="nothingToAdd ? 'outputs-add-reason' : undefined"
-          :disabled="props.busy || nothingToAdd"
-          :groups="targetChoices"
-          labelled-by="outputs-add-label"
-          :loading="props.busy"
-          model-value=""
-          :placeholder="t('outputs.add')"
-          size="compact"
-          :trigger-label="t('outputs.add')"
-          @update:model-value="emit('bind', $event)"
-        />
-      </div>
+      <AddFormat
+        ref="addFormat"
+        :busy="props.busy"
+        :hidden-target-count="hiddenTargetCount"
+        :target-groups="targetGroups"
+        :target-title="targetTitle"
+        @bind="emit('bind', $event)"
+      />
     </div>
 
+    <RvStatus
+      v-if="!props.archived && props.schedule?.lastRefreshFailed"
+      :label="t('profile.schedule.failedNote')"
+      tone="warning"
+    />
+    <p v-if="props.schedule?.nextRefreshAt" class="outputs__note">
+      {{
+        t('profile.schedule.next', {
+          when: formatMoment(props.schedule.nextRefreshAt),
+        })
+      }}
+    </p>
     <RvStateNotice
       v-if="props.outputs.length === 0"
       :body="t('outputs.empty.body')"
@@ -424,7 +392,8 @@ const onRowMenu = (output: OutputCard, key: string): void => {
                 @update:model-value="chooseDevice(output, $event)"
               />
             </template>
-            <RvButton v-else size="compact" to="/connections" variant="quiet">
+            <RvButton v-else size="compact" to="/connections"
+              ><RvIcon name="plus" />
               {{ t('outputs.device.add') }}
             </RvButton>
           </td>
@@ -435,6 +404,10 @@ const onRowMenu = (output: OutputCard, key: string): void => {
               tone="failed"
             />
             <span
+              v-if="
+                output.latest !== null ||
+                output.lastAttempt?.status !== 'failed'
+              "
               class="outputs__date"
               :class="{ 'outputs__date--none': output.latest === null }"
               :title="
@@ -541,6 +514,8 @@ const onRowMenu = (output: OutputCard, key: string): void => {
       :busy="props.busy"
       :keep-addresses="settingsFor.keepAddresses"
       :keep-addresses-available="settingsFor.keepAddressesAvailable"
+      :lists="lists"
+      :reject="settingsFor.fqdnRejectLists"
       :output-id="settingsFor.id"
       :prefix="settingsFor.fqdnGroupPrefix ?? ''"
       :prefix-available="hasPrefix(settingsFor)"
@@ -573,13 +548,6 @@ const onRowMenu = (output: OutputCard, key: string): void => {
   display: grid;
   gap: var(--rv-space-2);
   width: min(100%, var(--rv-measure-field));
-}
-
-.outputs__add {
-  display: flex;
-  gap: var(--rv-space-3);
-  align-items: center;
-  margin-inline-start: auto;
 }
 
 .outputs__note,

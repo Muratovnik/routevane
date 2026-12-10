@@ -101,7 +101,7 @@ test('graphite settings and inline connection choices preserve readable alignmen
   ).toBeVisible()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByLabel('Формат', { exact: true }).click()
-  const option = formatOption(page, 'Keenetic')
+  const option = formatOption(page, 'Статические IPv4-маршруты (BAT)')
   // The panel grows in as it opens; its rows are measured once it settles.
   await expect(option).toBeVisible()
   await settleAnimations(page)
@@ -109,7 +109,10 @@ test('graphite settings and inline connection choices preserve readable alignmen
     // The option's name, not the note beside it that says how it is delivered.
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
     let node = walker.nextNode()
-    while (node && !node.textContent?.trim().startsWith('Keenetic'))
+    while (
+      node &&
+      !node.textContent?.trim().startsWith('Статические IPv4-маршруты (BAT)')
+    )
       node = walker.nextNode()
     if (!node) throw new Error('The option must contain its visible name')
     const range = document.createRange()

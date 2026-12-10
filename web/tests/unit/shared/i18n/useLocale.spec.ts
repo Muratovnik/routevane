@@ -65,7 +65,7 @@ describe('dictionaries', () => {
     expect(t('shell.nav.profiles')).toBe('Profiles')
     setLocale('ru')
     expect(t('profile.diagnostics.reason.unsupported_by_target')).toBe(
-      'формат это не поддерживает',
+      'формат не принимает правила этого типа',
     )
   })
 

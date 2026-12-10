@@ -9,6 +9,7 @@ import {
   useListDetail,
   type ListDetailProps,
 } from '@/entities/profile-composition/model/useListDetail'
+import { libraryPageHash } from '@/shared/lib/listsHash'
 import { useLocale } from '@/shared/i18n/useLocale'
 import RvButton from '@/shared/ui/RvButton.vue'
 import RvDialog from '@/shared/ui/RvDialog.vue'
@@ -39,7 +40,6 @@ const emit = defineEmits<{
   close: []
   /** compose: the list's membership in the route this card was opened from. */
   include: [add: boolean]
-  created: [detail: ListDetail]
   updated: [detail: ListDetail]
   /**
    * library: the operator asked for this list to stop existing. The flow that
@@ -65,8 +65,6 @@ const {
   contentsState,
   curating,
   dismissalBlocked,
-  domainsDraft,
-  domainsError,
   effectiveSources,
   enabledCount,
   entryMutations,
@@ -83,7 +81,6 @@ const {
   onAddFeed,
   onAddValues,
   onAddValuesOpen,
-  onCreate,
   onImportFile,
   onOpenChange,
   onRefreshSources,
@@ -99,7 +96,6 @@ const {
   refreshError,
   refreshing,
   refreshSkipped,
-  requestClose,
   rows,
   saving,
   sourceCount,
@@ -115,7 +111,6 @@ const {
   visibleRows,
 } = useListDetail(props, {
   close: () => emit('close'),
-  created: (detail) => emit('created', detail),
   observed: (listID, freshness) => emit('observed', listID, freshness),
   remove: (detail) => emit('remove', detail),
   updated: (detail) => emit('updated', detail),
@@ -145,9 +140,9 @@ watch(contentsState, async (state) => {
     adaptive
     :close-label="t('action.close')"
     :dismissible="!dismissalBlocked"
-    :fill="list !== null && creating !== true"
+    fill
     :open="active"
-    :title="list === null ? t('listCard.new') : list.title"
+    :title="list?.title ?? ''"
     @update:open="onOpenChange"
   >
     <template v-if="composing && list !== null" #actions>
@@ -162,60 +157,9 @@ watch(contentsState, async (state) => {
         /></a>
       </RvTooltip>
     </template>
-    <!-- Creation: a name and the first domains. -->
-    <form v-if="creating" class="list-card__section" @submit.prevent="onCreate">
-      <RvField
-        :error="titleError"
-        input-id="list-title"
-        :label="t('listCard.title.field')"
-      >
-        <template #default="{ describedBy, invalid }">
-          <RvTextInput
-            v-model="titleDraft"
-            :described-by="describedBy"
-            :disabled="saving"
-            input-id="list-title"
-            :invalid="invalid"
-            maxlength="120"
-          />
-        </template>
-      </RvField>
-      <RvField
-        :error="domainsError"
-        :info="t('listCard.new.domains.hint')"
-        input-id="list-domains"
-        :label="t('listCard.new.domains.field')"
-      >
-        <template #default="{ describedBy, invalid }">
-          <RvTextarea
-            v-model="domainsDraft"
-            :described-by="describedBy"
-            :disabled="saving"
-            input-id="list-domains"
-            :invalid="invalid"
-            mono
-            :placeholder="t('listCard.new.domains.placeholder')"
-          />
-        </template>
-      </RvField>
-      <div class="list-card__actions">
-        <RvButton :disabled="saving" variant="quiet" @click="requestClose">
-          {{ t('action.cancel') }}
-        </RvButton>
-        <RvButton
-          :disabled="saving"
-          :loading="saving"
-          type="submit"
-          variant="primary"
-        >
-          {{ saving ? t('listCard.saving') : t('listCard.create') }}
-        </RvButton>
-      </div>
-    </form>
-
     <!-- One element owns the sheet's height, so the table below fills it and
          the card ends where the panel ends. -->
-    <div v-else-if="list !== null" class="list-card__body">
+    <div v-if="list !== null" class="list-card__body">
       <!-- Whether this route carries this list is a standing state, not an act
            with a result to report, so it is a switch and it sits where the card
            starts: the first thing the composer wants to know about a list it
@@ -544,6 +488,15 @@ watch(contentsState, async (state) => {
         </p>
       </section>
     </div>
+    <template v-if="curating && list" #footer>
+      <RvButton
+        :to="'/profiles/new' + libraryPageHash({ list: list.id })"
+        :disabled="
+          dismissalBlocked || (list.custom && titleDraft.trim() !== list.title)
+        "
+        >{{ t('listCard.createProfile') }}</RvButton
+      >
+    </template>
   </RvDialog>
 
   <!-- Adding is one bounded act taken over the table, not a form growing out of

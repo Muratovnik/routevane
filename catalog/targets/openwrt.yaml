@@ -1,7 +1,9 @@
 id: openwrt
 format_key: openwrt-nftset-conf-v1
-title: OpenWrt
-title_en: OpenWrt
+title: Наборы nftables через dnsmasq
+title_en: nftables sets via dnsmasq
+consumers: OpenWrt
+consumers_en: OpenWrt
 kind: router
 renderer: openwrt-nftset-conf
 constraints:

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localizedConsumers, localizedTargetTitle } from '@/shared/api/catalog'
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 
 import {
@@ -10,8 +11,8 @@ import { useDevices } from '@/features/devices/model/useDevices'
 import ConnectionDetail from '@/features/devices/ui/ConnectionDetail.vue'
 import ConnectionFields from '@/features/devices/ui/ConnectionFields.vue'
 import ConnectionList from '@/features/devices/ui/ConnectionList.vue'
-import { localizedTargetTitle } from '@/shared/api/catalog'
 import type { DeviceCard } from '@/shared/api/devices'
+import { useNotify } from '@/shared/model/useNotify'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { targetIcon } from '@/shared/lib/targetIcon'
 import RvButton from '@/shared/ui/RvButton.vue'
@@ -29,7 +30,7 @@ const props = defineProps<{ initialConnection?: string }>()
 // The connection the operator opened, so the page can keep it in the address.
 const emit = defineEmits<{ select: [id: string] }>()
 
-const { locale, t } = useLocale()
+const { formatConsumers, locale, t } = useLocale()
 const devices = useDevices()
 
 // A registered device carries the title it was registered under; the catalog
@@ -41,7 +42,15 @@ const targetTitle = (targetID: string, fallback: string): string =>
     fallback,
   )
 const titleOf = (connection: DeviceCard): string =>
-  targetTitle(connection.targetID, connection.targetTitle)
+  [
+    localizedConsumers(
+      devices.targets.value.find((target) => target.id === connection.targetID),
+      locale.value,
+    ),
+    targetTitle(connection.targetID, connection.targetTitle),
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
 const targetID = ref('')
 // Whether a format can be delivered to automatically is the note of its
@@ -62,7 +71,12 @@ const targetChoices = computed<ChoiceOption[]>(() =>
     label: targetTitle(target.id, target.title),
     value: target.id,
     icon: targetIcon(target.id),
-    note: deliveryNote(target.id),
+    note: [
+      formatConsumers(localizedConsumers(target, locale.value)),
+      deliveryNote(target.id),
+    ]
+      .filter(Boolean)
+      .join(' · '),
   })),
 )
 
@@ -71,7 +85,7 @@ const reveal = ref(false)
 // The service refused this draft's address and named the field; the words stay
 // at the field until the address or the format changes.
 const refusedAddress = ref(false)
-const confirmation = ref('')
+const { notify } = useNotify()
 const selectedID = ref('')
 // The connection the form replaced, so that leaving the form by its own action
 // returns there rather than to an arbitrary row.
@@ -164,12 +178,10 @@ watch(
 const workBodyKey = computed(() => failureBodyKey(devices.failure.value))
 
 watch(selectedID, () => {
-  confirmation.value = ''
   if (!devices.busy.value) devices.work.value = 'idle'
 })
 watch(creating, (open) => {
   if (!open) return
-  confirmation.value = ''
   if (!devices.busy.value) devices.work.value = 'idle'
 })
 
@@ -283,14 +295,22 @@ const submit = async (): Promise<void> => {
   else if (requirements.needsCredential)
     messageKey = 'devices.registered.credential'
   await openConnection(devices.registeredID.value)
-  confirmation.value = t(messageKey)
+  notify({ title: t(messageKey) })
   clearDraft()
 }
 </script>
 
 <template>
   <section aria-labelledby="devices-title" class="devices">
-    <RvPageHeader title-id="devices-title" :title="t('connections.title')" />
+    <RvPageHeader title-id="devices-title" :title="t('connections.title')">
+      <RvButton
+        :disabled="addDisabled"
+        size="touch"
+        variant="primary"
+        @click="startComposing"
+        ><RvIcon name="plus" />{{ t('devices.add') }}</RvButton
+      >
+    </RvPageHeader>
 
     <RvStateNotice
       v-if="devices.state.value === 'loading'"
@@ -313,11 +333,6 @@ const submit = async (): Promise<void> => {
     </RvStateNotice>
 
     <template v-else>
-      <RvStateNotice
-        v-if="confirmation !== '' && selectedDevice === null"
-        :title="confirmation"
-        tone="ready"
-      />
       <RvStateNotice
         v-if="!devices.catalogAvailable.value"
         :body="t('devices.catalog.failed.body')"
@@ -352,15 +367,6 @@ const submit = async (): Promise<void> => {
         :title="t('devices.empty')"
       >
         <p class="devices__lead">{{ t('devices.empty.body') }}</p>
-        <div>
-          <RvButton
-            :disabled="addDisabled"
-            variant="primary"
-            @click="startComposing"
-          >
-            <RvIcon name="plus" />{{ t('devices.add') }}
-          </RvButton>
-        </div>
       </RvSection>
 
       <div
@@ -372,12 +378,10 @@ const submit = async (): Promise<void> => {
       >
         <ConnectionList
           v-if="devices.devices.value.length > 0"
-          :add-disabled="addDisabled"
           :busy="devices.busy.value"
           :connections="devices.devices.value"
           :selected-id="selectedID"
           :title-of="titleOf"
-          @add="startComposing"
           @select="openConnection"
         />
 
@@ -385,7 +389,6 @@ const submit = async (): Promise<void> => {
           v-if="selectedDevice"
           :key="selectedDevice.id"
           ref="detail"
-          v-model:confirmation="confirmation"
           :connection="selectedDevice"
           :devices="devices"
           :target-title="titleOf(selectedDevice)"

@@ -144,13 +144,21 @@ describe('creating categories and lists', () => {
     // The format is the example in the field; what it means is behind an
     // informer beside the label, not a sentence under it.
     await expect
-      .element(sheet.getByRole('textbox', { name: 'Domains' }))
-      .toHaveAttribute('placeholder', 'example.com\nvideo.example.net')
+      .element(
+        sheet.getByRole('textbox', {
+          name: 'Domains, IP addresses and networks',
+        }),
+      )
+      .toHaveAttribute('placeholder', 'example.com\n192.0.2.7\n198.51.100.0/24')
     await expect
       .element(sheet.getByRole('button', { name: 'More information' }))
       .toBeVisible()
     await fillField(screen, CATEGORY_NAME_FIELD, created.title)
-    await fillField(screen, 'Domains', created.domains.join('\n'))
+    await fillField(
+      screen,
+      'Domains, IP addresses and networks',
+      created.domains.join('\n'),
+    )
     await sheet.getByRole('button', { name: 'Create' }).click()
 
     // The sheet gives way to the new list's own card, where its entries and
@@ -195,7 +203,11 @@ describe('creating categories and lists', () => {
 
       const sheet = screen.getByRole('dialog', { name: NEW_LIST })
       await fillField(sheet, CATEGORY_NAME_FIELD, 'Home hosts')
-      await fillField(sheet, 'Domains', 'local.example')
+      await fillField(
+        sheet,
+        'Domains, IP addresses and networks',
+        'local.example',
+      )
       await sheet.getByRole('button', { name: 'Create' }).click()
 
       await expect
@@ -252,7 +264,11 @@ describe('creating categories and lists', () => {
 
     const sheet = screen.getByRole('dialog', { name: NEW_LIST })
     await fillField(sheet, CATEGORY_NAME_FIELD, created.title)
-    await fillField(sheet, 'Domains', 'local.example')
+    await fillField(
+      sheet,
+      'Domains, IP addresses and networks',
+      'local.example',
+    )
     await sheet.getByRole('button', { name: 'Create' }).click()
 
     // The list exists now, so the sheet stops offering to create it again and

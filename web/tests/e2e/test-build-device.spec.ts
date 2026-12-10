@@ -7,9 +7,8 @@
  * what makes the walk possible without anyone's network: it accepts the RFC
  * 5737 documentation address used here as a device, keeps the saved password in
  * its own memory rather than in the workstation's credential store, and refuses
- * every device connection before a packet leaves. A preview of the route format
- * needs no device, so it completes; the apply reaches the device step and is
- * refused there. None of this is release-binary evidence: the release build
+ * every device connection before a packet leaves. The preview and a separate
+ * confirmed API attempt both stop at the read-only device probe. None of this is release-binary evidence: the release build
  * refuses the address itself, which the Go suite proves.
  *
  * The connection is registered through the service, because the connection
@@ -109,7 +108,7 @@ test('a documentation-range router keeps a saved password in the test build and 
   await page.goto(`${origin}/connections`)
   const detail = page.getByRole('region', { name: NAME, exact: true })
   const credential = detail.getByRole('region', {
-    name: copy('devices.credential.title'),
+    name: copy('auth.heading'),
     exact: true,
   })
   await deviceField(credential, 'deploy.field.password.keenetic').fill(PASSWORD)
@@ -135,7 +134,7 @@ test('a documentation-range router keeps a saved password in the test build and 
   ).toBeVisible()
 
   // A send now takes the saved password without asking, and the preview the
-  // server answers is built with it: the route format needs no device for that.
+  // server tries the read-only device probe with that stored credential.
   await page.goto(sendPage)
   await expect(
     page.getByText(copy('devices.credential.saved'), { exact: true }),
@@ -146,7 +145,11 @@ test('a documentation-range router keeps a saved password in the test build and 
     .getByRole('button', { name: copy('send.review'), exact: true })
     .click()
   const preview = await previewed
-  expect(preview.status()).toBe(200)
+  expect(preview.status()).toBe(409)
+  expect(await preview.json()).toMatchObject({
+    error: 'device_unreachable',
+    step: 'probe',
+  })
   expect(preview.request().postDataJSON()).toMatchObject({
     device_id: device.id,
     expected_connection: {
@@ -161,13 +164,17 @@ test('a documentation-range router keeps a saved password in the test build and 
     name: copy('send.apply'),
     exact: true,
   })
-  await expect(apply).toBeVisible()
+  await expect(apply).toHaveCount(0)
 
-  // Applying reaches the device step, where the test build refuses the
-  // connection: no packet leaves for the documentation address.
-  const applied = page.waitForResponse(isDeploy(true))
-  await apply.click()
-  const attempt = await applied
+  // A separate explicit API confirmation also stops at the device probe.
+  const attempt = await page.request.post(preview.url(), {
+    headers: { Origin: origin, 'X-Routevane-Request': '1' },
+    data: {
+      ...preview.request().postDataJSON(),
+      confirm: true,
+      attempt_id: crypto.randomUUID().replaceAll('-', ''),
+    },
+  })
   const outcome = await attempt.text()
   expect(outcome).not.toContain(PASSWORD)
   expect(attempt.ok()).toBe(false)

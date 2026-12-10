@@ -17,12 +17,15 @@ For a headless run, set ROUTEVANE_NO_BROWSER=1 before launching.
 
 FIRST USE
 Open Lists to inspect the supplied library without changing anything.
-Open Profiles and choose Build a profile to select lists and a connection format.
+Choose New list to combine text, files and public HTTPS sources. Check sources
+before saving. A one-time copy stores the checked entries without the links.
+On a list card, choose Create a profile with this list. Review the composition
+and format before publishing. Use Connections to check the target device.
 Copy a subscription link when first shown: its secret cannot be recovered.
 The server is local-only; a router cannot fetch this computer's loopback URL.
 Device delivery changes a device only after your explicit setup/consent.
-Automatic delivery to a router that needs a password is currently Windows-only.
-On Linux/macOS, enter the password for each manual send; it is not saved.
+Only Windows can store a device password or an issued access token.
+On Linux/macOS, enter the credential for each manual send.
 Local sing-box automatic delivery needs no password and works on all three CLI
 platforms.
 
@@ -41,15 +44,15 @@ Stop Routevane before copying data. Back up data/ and any catalog changes.
 Verify and extract the new archive into a different writable folder.
 Copy data/ to the new folder, and review/merge catalog changes.
 Keep the old folder and stopped-state backup until the new version works.
-Device passwords live in Windows Credential Manager, outside data/. Updating
-under the same Windows installation/account can reuse existing stored passwords.
+Device passwords and tokens live in Windows Credential Manager. Updating
+under the same Windows installation and account can reuse saved credentials.
 After moving data/ to another computer, fresh Windows installation or account,
-open Connections for each device that needs a password: turn automatic delivery
-off, enter the password again, review consent and enable it again. Check that a
+open Connections for each device that needs a credential. Turn automatic delivery
+off, save the password or token, review consent and enable it again. Check that a
 subsequent delivery succeeds. On Linux/macOS, turn router automatic delivery off
-and enter its password for each manual send.
-Settings / Configuration transfer creates a portable file without passwords,
-published files or subscription tokens; imported connections have automatic
+and enter its credential for each manual send.
+Configuration transfer in Settings omits credentials, custom source URLs,
+published files and subscription tokens. Imported connections have automatic
 delivery off. Rebuild imported profiles to publish new files and links.
 Rollback uses the old binary AND its pre-update backup, not a migrated database.
 
