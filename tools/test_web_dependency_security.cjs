@@ -65,3 +65,34 @@ test('installed forge consumer resolves the upstream release the manifest pins',
   assert.equal(forge.md.sha256.create().update('hello world').digest().toHex(),
     'b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9');
 });
+
+test('Nitro file tracing keeps the binding resolved by its Mapbox dependency', async () => {
+  const nft = webRequire('@vercel/nft');
+  const tracerRequire = createRequire(webRequire.resolve('@vercel/nft'));
+  const root = path.resolve(__dirname, '..');
+  const scratch = path.join(root, 'tmp', 'dependency-tests');
+  await fs.promises.mkdir(scratch, { recursive: true });
+  const dir = await fs.promises.mkdtemp(path.join(scratch, 'native-trace-'));
+  try {
+    const binding = path.join(dir, 'compiled', 'fixture.node');
+    await fs.promises.mkdir(path.dirname(binding));
+    await fs.promises.writeFile(binding, 'fixture');
+    await fs.promises.writeFile(path.join(dir, 'package.json'), JSON.stringify({
+      name: 'routevane-trace-fixture', version: '1.0.0', main: 'index.js',
+      binary: { module_name: 'fixture', module_path: './compiled', host: 'https://example.invalid' },
+    }));
+    const entry = path.join(dir, 'index.js');
+    await fs.promises.writeFile(entry, [
+      "const binary = require('@mapbox/node-pre-gyp');",
+      "const path = require('node:path');",
+      "module.exports = require(binary.find(path.resolve(path.join(__dirname, 'package.json'))));",
+    ].join('\n'));
+    const trace = await nft.nodeFileTrace([entry], {
+      base: root,
+      paths: { '@mapbox/node-pre-gyp': tracerRequire.resolve('@mapbox/node-pre-gyp') },
+    });
+    assert.ok(trace.fileList.has(path.relative(root, binding).split(path.sep).join('/')));
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  }
+});
