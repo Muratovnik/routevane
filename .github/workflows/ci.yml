@@ -57,7 +57,9 @@ jobs:
         run: ./tools/dev.ps1 check-go
       - name: Race detector
         if: runner.os == 'Linux'
-        run: go test -race -shuffle=on ./...
+        run: |
+          go test -race -shuffle=on ./...
+          go test -race -shuffle=on -tags routevane_testmode -run '^TestTestMode' ./cmd/routevane ./internal/netpolicy ./internal/infrastructure/secretstore
 
   web:
     runs-on: ubuntu-latest
@@ -134,6 +136,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: 1.27.4
@@ -157,3 +162,14 @@ jobs:
           ./tools/dev.ps1 check-desktop
           ./tools/dev.ps1 test-desktop
           ./tools/dev.ps1 test-update
+      - name: Verify abrupt Windows dev supervisor shutdown
+        working-directory: web
+        run: npm run test:dev -- --grep "abrupt Windows supervisor termination"
+      - name: Keep silent installer diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: desktop-install-diagnostics
+          path: tmp/test-artifacts/update/**/installer-*
+          retention-days: 7
+          if-no-files-found: ignore

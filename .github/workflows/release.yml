@@ -85,6 +85,8 @@ jobs:
           ./tools/dev.ps1 check
           go test -race -shuffle=on ./...
           if ($LASTEXITCODE -ne 0) { throw 'race detector failed' }
+          go test -race -shuffle=on -tags routevane_testmode -run '^TestTestMode' ./cmd/routevane ./internal/netpolicy ./internal/infrastructure/secretstore
+          if ($LASTEXITCODE -ne 0) { throw 'test-build race detector failed' }
           ./tools/dev.ps1 test-browser
       - name: Build and structurally verify every release archive
         shell: pwsh
@@ -178,6 +180,14 @@ jobs:
           path: .cache/desktop-release
           if-no-files-found: error
           retention-days: 1
+      - name: Keep silent installer diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: desktop-install-diagnostics
+          path: tmp/test-artifacts/update/**/installer-*
+          retention-days: 7
+          if-no-files-found: ignore
 
   candidate:
     needs: [native-smoke, desktop]
