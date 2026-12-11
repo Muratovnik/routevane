@@ -1,7 +1,15 @@
 <script setup lang="ts" generic="T extends string | string[]">
 import type { CommandPaletteGroup } from '@nuxt/ui'
 import { portalTargetInjectionKey } from '@nuxt/ui/composables/usePortal'
-import { computed, h, inject, ref, watch, type FunctionalComponent } from 'vue'
+import {
+  computed,
+  h,
+  inject,
+  ref,
+  useId,
+  watch,
+  type FunctionalComponent,
+} from 'vue'
 
 import type { ChoiceGroup, ChoiceOption, IconName } from '@/shared/ui/types'
 import { useLocale } from '@/shared/i18n/useLocale'
@@ -187,7 +195,7 @@ const paletteGroups = computed<CommandPaletteGroup[]>(() =>
     id: group.key === '' ? 'choices' : group.key,
     ignoreFilter: true,
     items: group.options.map(item),
-    label: group.label === '' ? undefined : group.label,
+    label: group.label || heading.value,
   })),
 )
 
@@ -204,12 +212,6 @@ const choose = (value: unknown): void => {
   if (valid(value)) emit('update:modelValue', value as T)
 }
 
-// The panel's own attributes. It is named for what it chooses, in words: the
-// library also points the panel at the id it gives its trigger, and a field's
-// trigger carries the caller's id instead, which the field's label needs, so
-// that reference finds nothing and the name given here is the panel's. The mark
-// tells the accessibility audit which list is the palette's own
-// (docs/adr/0043-accept-two-command-palette-findings.md).
 const panelContent = computed(() => ({
   align: 'start' as const,
   'aria-label': heading.value,
@@ -222,7 +224,20 @@ const panelContent = computed(() => ({
 const triggerId = computed(() =>
   props.inputId === undefined ? {} : { id: props.inputId },
 )
+// The nested input inherits the field's ID unless it gets one of its own.
+const searchId = useId()
+// Reka references its generated trigger ID even when the field replaces it.
+// Use the panel's own label. The palette can already own keyboard focus by
+// the time the popover mounts, so its autofocus event is not guaranteed.
+const nameFieldPanel = (): void => {
+  if (!props.inputId) return
+  document
+    .getElementById(searchId)
+    ?.closest('[data-rv-choice-panel="palette"]')
+    ?.removeAttribute('aria-labelledby')
+}
 const paletteInput = computed(() => ({
+  id: searchId,
   'aria-label': search.value,
   autocomplete: 'off',
 }))
@@ -332,11 +347,14 @@ const choosePalette = (value: unknown): void => {
         :groups="paletteGroups"
         :icon="searchGlyph"
         :input="paletteInput"
+        :ui="groups ? undefined : { label: 'rv-visually-hidden' }"
         :model-value="paletteChosen"
         :multiple="multiple"
         :placeholder="search"
         :selected-icon="checkGlyph"
         :selection-behavior="multiple ? 'toggle' : 'replace'"
+        @vue:mounted="nameFieldPanel"
+        @vue:updated="nameFieldPanel"
         @update:model-value="choosePalette"
       >
         <template #item-leading="{ item: entry }">
@@ -438,5 +456,16 @@ const choosePalette = (value: unknown): void => {
 .rv-search-select__palette [data-slot='itemLabel'] {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* The highlighted row has a raised background. Muted text falls below
+   4.5:1 on it, including the custom labels supplied through the option slot. */
+.rv-search-select__palette
+  [data-slot='item']:not([data-disabled])
+  [data-slot='itemLabel'],
+.rv-search-select__palette
+  [data-highlighted]:not([data-disabled])
+  [data-slot='itemDescription'] {
+  color: var(--rv-color-ink);
 }
 </style>

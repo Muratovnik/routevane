@@ -37,6 +37,7 @@ export const useConfigTransfer = () => {
   const canApply = computed(
     () =>
       preview.value !== null &&
+      applied.value === null &&
       state.value === 'ready' &&
       applyState.value !== 'applying',
   )
@@ -127,6 +128,7 @@ export const useConfigTransfer = () => {
     const transfer = document.value
     if (
       currentPreview === null ||
+      applied.value !== null ||
       transfer === null ||
       state.value !== 'ready' ||
       applyState.value === 'applying'
@@ -140,18 +142,14 @@ export const useConfigTransfer = () => {
       // A new file selection invalidates the preview while this request is in
       // flight. Do not let a late response claim that the replacement was
       // applied, or navigate away from the newly selected file.
-      if (currentGeneration !== generation || document.value !== transfer) {
-        applyState.value = 'idle'
+      if (currentGeneration !== generation || document.value !== transfer)
         return false
-      }
       applied.value = result
       applyState.value = 'idle'
       return true
     } catch {
-      if (currentGeneration !== generation || document.value !== transfer) {
-        applyState.value = 'idle'
+      if (currentGeneration !== generation || document.value !== transfer)
         return false
-      }
       applyState.value = 'failed'
       return false
     }

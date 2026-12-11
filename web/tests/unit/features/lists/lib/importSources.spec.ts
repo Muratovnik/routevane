@@ -5,9 +5,41 @@ import {
   mergePreview,
   folderExamples,
 } from '@/features/lists/lib/importSources'
+import { useImportSources } from '@/features/lists/model/useImportSources'
+import { nextTick } from 'vue'
 import { sourceURL } from '@/shared/lib/sourceURL'
 
 describe('source assembly', () => {
+  it('keeps a malformed draft intact and allows a file retry after correction', async () => {
+    const sources = useImportSources()
+    sources.entries.value = 'local.example\ninvalid row'
+    const file = new File(['from-file.example'], 'sample.txt')
+    await sources.readFile(file)
+    expect(sources.entries.value).toBe('local.example\ninvalid row')
+    expect(sources.fileNote.value).toContain('2')
+    expect(sources.fileName.value).toBe('')
+    sources.entries.value = 'local.example'
+    expect(sources.fileNote.value).toBe('')
+    await sources.readFile(file)
+    expect(sources.manual.value.values).toEqual([
+      'from-file.example',
+      'local.example',
+    ])
+    expect(sources.fileName.value).toBe('sample.txt')
+    expect(sources.fileNote.value).not.toBe('')
+  })
+
+  it('forgets the snapshot switch when the last linked source is removed', async () => {
+    const sources = useImportSources()
+    const url = 'https://example.org/list.txt'
+    sources.add(url)
+    await nextTick()
+    sources.snapshot.value = true
+    sources.remove(url)
+    await nextTick()
+    expect(sources.snapshot.value).toBe(false)
+  })
+
   it('joins a file link with its raw equivalent, never a repository, credentials or a folder', () => {
     const raw =
       'https://raw.githubusercontent.com/itdoginfo/allow-domains/main/Services/google_ai.lst'

@@ -89,6 +89,7 @@ export const useDeployment = (
   // refusal of the connection can be told apart from a refusal of what was
   // typed for this send.
   const sentWithSavedPassword = ref(false)
+  const sentWithToken = ref(false)
   const checkingOutcome = ref(false)
   const currentAttemptID = ref(readRememberedAttempt(artifactID()))
   const attemptRecipient = ref<DeploymentRecipient | null>(
@@ -115,11 +116,18 @@ export const useDeployment = (
   const username = ref(readRemembered('username'))
   const password = ref('')
   const tokenMode = ref(false)
+  const clearReviewFailure = (): void => {
+    if (state.value !== 'failed' || outcome.value !== null) return
+    state.value = 'idle'
+    errorKey.value = null
+    sentWithSavedPassword.value = false
+  }
   watch(
     tokenMode,
     () => {
       password.value = ''
-      errorKey.value = null
+      clearReviewFailure()
+      passwordSaveFailure.value = ''
     },
     { flush: 'sync' },
   )
@@ -138,13 +146,26 @@ export const useDeployment = (
   watch(interfaceName, (value) => remember('interface', value))
 
   watch(
+    [device, username],
+    () => {
+      if (!connections.manual.value) return
+      password.value = ''
+      clearReviewFailure()
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
     [
       connections.selectedID,
+      connections.selected,
       () => connections.selected.value?.address,
       () => connections.selected.value?.account,
       () => connections.selected.value?.interfaceName,
     ],
     () => {
+      clearReviewFailure()
+      sentWithSavedPassword.value = false
       password.value = ''
       tokenMode.value = connections.selected.value?.credentialKind === 'token'
       addressRefused.value = false
@@ -161,6 +182,7 @@ export const useDeployment = (
       username,
       password,
       tokenMode,
+      overridePassword,
       interfaceName,
       connections.selectedID,
       connections.selected,
@@ -257,6 +279,17 @@ export const useDeployment = (
   })
   const canSubmit = computed(() => available.value && complete.value)
 
+  const useStoredCredential = (): void => {
+    if (!connections.storedCredential.value) return
+    overridePassword.value = false
+    savePassword.value = false
+    password.value = ''
+    tokenMode.value = connections.selected.value?.credentialKind === 'token'
+    passwordSaveFailure.value = ''
+    attempted.value = false
+    clearReviewFailure()
+  }
+
   const initialize = async (): Promise<void> => {
     const request = ++initializationRequest
     targetsState.value = 'loading'
@@ -311,6 +344,12 @@ export const useDeployment = (
     }
   }
 
+  const currentRecipient = computed(() =>
+    !connections.manual.value && !connections.selected.value
+      ? null
+      : recipientSnapshot(connection()),
+  )
+
   // The service refused the address typed for this send and named the field.
   // A saved connection has no typed address, so its refusal is a failure of the
   // connection and reads as one.
@@ -325,13 +364,12 @@ export const useDeployment = (
     submitted.password === '' &&
     connections.storedCredential.value
 
-  // The connection was refused while it relied on its saved password: the
-  // password is what to replace, not the connection's other details.
+  // A stale address, account or interface also returns connection_invalid
+  // before the device is contacted (ADR 0042).
   const savedPasswordRefused = computed(
     () =>
       sentWithSavedPassword.value &&
-      (errorKey.value === 'error.connection_invalid' ||
-        errorKey.value === 'error.device_auth_rejected'),
+      errorKey.value === 'error.device_auth_rejected',
   )
 
   // A password the operator asked to keep goes to the connection once an apply
@@ -362,11 +400,15 @@ export const useDeployment = (
       )
       if (connections.selectedID.value === submitted.deviceID) {
         savePassword.value = false
+        overridePassword.value = false
         passwordSaveFailure.value = ''
       }
     } catch (error) {
       if (connections.selectedID.value === submitted.deviceID)
-        passwordSaveFailure.value = passwordSaveFailureKey(error)
+        passwordSaveFailure.value = passwordSaveFailureKey(
+          error,
+          Boolean(submitted.token),
+        )
     }
   }
 
@@ -392,6 +434,7 @@ export const useDeployment = (
     const submittedArtifactID = artifactID()
     const submittedConnection = connection()
     sentWithSavedPassword.value = usesSavedPassword(submittedConnection)
+    sentWithToken.value = tokenMode.value
     try {
       const result = await planDeployment(
         submittedArtifactID,
@@ -417,8 +460,27 @@ export const useDeployment = (
       }
       state.value = 'failed'
       errorKey.value = messageKey(error)
+      if (
+        passwordNeeded.value &&
+        errorKey.value === 'error.device_auth_rejected'
+      ) {
+        password.value = ''
+        return 'password'
+      }
     }
     return null
+  }
+
+  // Recovery knows only the attempt ID. Its answer cannot perform the
+  // requested follow-up save, even when it confirms a successful send.
+  const releaseUnconfirmedCredential = (): void => {
+    password.value = ''
+    if (!savePassword.value) return
+    savePassword.value = false
+    passwordSaveFailure.value = passwordSaveFailureKey(
+      null,
+      sentWithToken.value,
+    )
   }
 
   const apply = async (): Promise<void> => {
@@ -431,6 +493,7 @@ export const useDeployment = (
       return
     state.value = 'applying'
     errorKey.value = null
+    passwordSaveFailure.value = ''
     const submittedArtifactID = artifactID()
     const submittedConnection = connection()
     sentWithSavedPassword.value = usesSavedPassword(submittedConnection)
@@ -445,9 +508,34 @@ export const useDeployment = (
         submittedConnection,
         attemptID,
       )
-      // Only an attempt this screen accepted as succeeded proves the password.
-      if (consumeOutcome(result, attemptID))
+      // The form stays locked through the requested save. Another review must
+      // not start before this attempt releases its credential.
+      if (
+        currentAttemptID.value !== attemptID ||
+        artifactID() !== submittedArtifactID
+      )
+        return
+      password.value = ''
+      if (matchesAttempt(result, attemptID) && result.status === 'succeeded') {
         await persistPassword(submittedConnection)
+        if (
+          overridePassword.value &&
+          !passwordSaveFailed.value &&
+          currentAttemptID.value === attemptID
+        )
+          useStoredCredential()
+      }
+      if (
+        artifactID() === submittedArtifactID &&
+        currentAttemptID.value === attemptID
+      ) {
+        if (
+          !matchesAttempt(result, attemptID) ||
+          result.status === 'outcome_unknown'
+        )
+          releaseUnconfirmedCredential()
+        consumeOutcome(result, attemptID)
+      }
     } catch (error) {
       if (
         artifactID() !== submittedArtifactID ||
@@ -468,39 +556,36 @@ export const useDeployment = (
           errorKey.value = messageKey(error)
         }
       } else {
+        releaseUnconfirmedCredential()
         state.value = 'outcome_unknown'
         await checkOutcome()
       }
-    } finally {
-      // The attempt is over, so the password has no reason to still exist.
-      if (
-        artifactID() === submittedArtifactID &&
-        currentAttemptID.value === attemptID
-      )
-        password.value = ''
     }
   }
 
-  // Answers whether this screen accepted the result as a succeeded attempt.
+  const matchesAttempt = (
+    result: DeployOutcome,
+    expectedAttemptID: string,
+  ): boolean =>
+    result.attemptID === expectedAttemptID && result.artifactID === artifactID()
+
   const consumeOutcome = (
     result: DeployOutcome,
     expectedAttemptID: string,
-  ): boolean => {
-    if (currentAttemptID.value !== expectedAttemptID) return false
+  ): void => {
+    if (currentAttemptID.value !== expectedAttemptID) return
     if (
-      result.attemptID !== expectedAttemptID ||
-      result.artifactID !== artifactID() ||
+      !matchesAttempt(result, expectedAttemptID) ||
       result.status === 'outcome_unknown'
     ) {
       state.value = 'outcome_unknown'
       outcome.value = null
       errorKey.value = null
-      return false
+      return
     }
     outcome.value = result
     state.value = result.status === 'succeeded' ? 'applied' : 'failed'
     errorKey.value = result.status === 'succeeded' ? null : outcomeKey(result)
-    return result.status === 'succeeded'
   }
 
   const checkOutcome = async (): Promise<void> => {
@@ -555,6 +640,7 @@ export const useDeployment = (
     outcome.value = null
     errorKey.value = null
     sentWithSavedPassword.value = false
+    sentWithToken.value = false
     checkingOutcome.value = false
     attempted.value = false
     addressRefused.value = false
@@ -586,6 +672,7 @@ export const useDeployment = (
     checkOutcome,
     checkingOutcome,
     connections,
+    currentRecipient,
     device,
     errorKey,
     fieldErrors,
@@ -599,6 +686,7 @@ export const useDeployment = (
     passwordSaveFailed,
     passwordSaveFailure,
     savedPasswordRefused,
+    sentWithToken,
     plan,
     requirements,
     recoverOutcome,
@@ -609,6 +697,7 @@ export const useDeployment = (
     target,
     targetsFailure,
     targetsState,
+    useStoredCredential,
     username,
   }
 }
@@ -616,16 +705,16 @@ export const useDeployment = (
 // A password asked to be kept is refused by the registry's own codes (ADR 0050);
 // each reads as what the operator can act on, and anything else as the plain
 // statement that it was not kept.
-const passwordSaveFailureKey = (error: unknown): string => {
+const passwordSaveFailureKey = (error: unknown, token: boolean): string => {
   switch (refusalCode(error)) {
     case 'secret_store_unavailable':
-      return 'devices.credential.unavailable'
+      return token ? 'auth.token.saveFailed' : 'devices.credential.unavailable'
     case 'credential_invalid':
-      return 'devices.credential.invalid'
+      return token ? 'auth.token.invalid' : 'devices.credential.invalid'
     case 'device_auth_rejected':
-      return 'devices.credential.rejected'
+      return token ? 'auth.token.rejected' : 'devices.credential.rejected'
     default:
-      return 'send.password.save.failed'
+      return token ? 'auth.token.saveFailed' : 'send.password.save.failed'
   }
 }
 

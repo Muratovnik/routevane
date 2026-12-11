@@ -216,6 +216,12 @@ describe('profile automatic delivery capability', () => {
     await view.initialize()
 
     expect(view.automaticDelivery(deviceCard())).toBe('unknown')
+    expect(view.requirementsUnavailable.value).toBe(true)
+    expect(view.deployable(view.outputs.value[0]!)).toBe(false)
+    scenario.requirementsStatus = 200
+    await view.initialize()
+    expect(view.requirementsUnavailable.value).toBe(false)
+    expect(view.deployable(view.outputs.value[0]!)).toBe(true)
   })
 
   it('does not reuse a previous credential-store claim after a registry failure', async () => {

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import SendConnectionDialog from '@/features/devices/ui/SendConnectionDialog.vue'
 import SendPanel from '@/features/send-artifact/ui/SendPanel.vue'
 import { useProfileView } from '@/features/view-profile/model/useProfileView'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { legacyImportedOrdinal } from '@/shared/lib/legacyProfile'
+import { usePageGuard } from '@/shared/model/usePageGuard'
 import AppShell from '@/widgets/app-shell/ui/AppShell.vue'
 import RvButton from '@/shared/ui/RvButton.vue'
 import RvPageHeader from '@/shared/ui/RvPageHeader.vue'
@@ -78,7 +79,9 @@ const reload = async (): Promise<void> => {
     view.selectOutput(outputId.value)
 }
 
-onMounted(reload)
+const sending = ref(false)
+usePageGuard(() => sending.value)
+watch([profileId, outputId], reload, { immediate: true })
 </script>
 
 <template>
@@ -159,8 +162,9 @@ onMounted(reload)
       :preferred-device-id="output.deviceID"
       :target="target"
       :target-id="output.targetID"
+      @busy="sending = $event"
       @imported="reload"
-      @bound="reload"
+      @bound="view.deviceBound(outputId, $event)"
     >
       <template #connection="{ requirements, storeAvailable, closed, bound }">
         <SendConnectionDialog
@@ -168,6 +172,7 @@ onMounted(reload)
           :target-id="output.targetID"
           :requirements="requirements"
           :store-available="storeAvailable"
+          @busy="sending = $event"
           @close="closed"
           @bound="bound"
         />

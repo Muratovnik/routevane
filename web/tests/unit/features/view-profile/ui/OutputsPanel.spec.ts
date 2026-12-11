@@ -79,6 +79,7 @@ const renderPanel = (overrides: Record<string, unknown> = {}) =>
       busy: false,
       deployable: () => true,
       devices: [],
+      registryUnavailable: false,
       profileId: 'profile-1',
       outputs: [OUTPUT],
       schedule: SCHEDULE,
@@ -178,6 +179,32 @@ describe('OutputsPanel connection cell', () => {
       .not.toHaveTextContent('·')
   })
 
+  it.each([
+    { registryUnavailable: true, requirementsUnavailable: false },
+    { registryUnavailable: false, requirementsUnavailable: true },
+  ])(
+    'never infers a missing connection or a manual format from a failed read (%o)',
+    async (failure) => {
+      const { t } = useLocale()
+      const screen = await renderPanel({
+        ...failure,
+        deployable: () => !failure.requirementsUnavailable,
+        outputs: [{ ...PUBLISHED, deviceID: '' }],
+      })
+      await expect
+        .element(
+          screen.getByText(t('outputs.device.unconfirmed'), { exact: true }),
+        )
+        .toBeVisible()
+      await expect
+        .element(screen.getByText(t('outputs.device.add')))
+        .not.toBeInTheDocument()
+      await expect
+        .element(screen.getByText(t('outputs.device.manual')))
+        .not.toBeInTheDocument()
+    },
+  )
+
   it('offers None as the first choice and unbinds through it', async () => {
     const screen = await renderPanel({
       devices: [{ ...CONNECTED_DEVICE, autoDeliver: false }],
@@ -206,6 +233,39 @@ describe('OutputsPanel connection cell', () => {
       .element(screen.getByLabelText('Connection for Keenetic'))
       .not.toBeInTheDocument()
   })
+
+  it.each([
+    { archived: false, deployable: true, deviceName: 'Office router' },
+    { archived: true, deployable: true, deviceName: 'Office router' },
+    { archived: true, deployable: false, deviceName: 'Office router' },
+    { archived: false, deployable: true, deviceName: '' },
+  ])(
+    'keeps the profile binding when its connection is absent from the registry ($archived, $deployable, $deviceName)',
+    async ({ archived, deployable, deviceName }) => {
+      const { t } = useLocale()
+      const screen = await renderPanel({
+        archived,
+        deployable: () => deployable,
+        // A stale registry can still contain the previously bound router.
+        devices: deviceName ? [] : [CONNECTED_DEVICE],
+        outputs: [{ ...PUBLISHED, deviceID: 'device-2', deviceName }],
+      })
+      await expect
+        .element(
+          screen.getByRole('cell', {
+            name: deviceName || t('outputs.device.boundUnknown'),
+            exact: true,
+          }),
+        )
+        .toBeVisible()
+      await expect
+        .element(screen.getByLabelText('Connection for Keenetic'))
+        .not.toBeInTheDocument()
+      await expect
+        .element(screen.getByText(t('outputs.device.add')))
+        .not.toBeInTheDocument()
+    },
+  )
 
   it('states the bound connection of an archived profile instead of offering a choice', async () => {
     const screen = await renderPanel({
@@ -421,11 +481,21 @@ describe('OutputsPanel row actions', () => {
     })
     await keep.click()
     await screen.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect.poll(() => screen.emitted('settingsSaved')).toEqual([[]])
+    await expect
+      .poll(() => screen.emitted('settingsSaved'))
+      .toEqual([[{ id: card.id, keepAddresses: true }]])
     await screen.rerender({ outputs: [{ ...card, keepAddresses: true }] })
     await screen.getByRole('button', { name: 'Actions for MikroTik' }).click()
     await screen.getByRole('menuitem', { name: 'Format settings…' }).click()
     await expect.element(keep).toBeChecked()
+  })
+
+  it('withholds sending a published file while the profile is changing', async () => {
+    const screen = await renderPanel({ busy: true, outputs: [PUBLISHED] })
+    const send = screen.getByRole('button', { name: 'Send Keenetic' })
+    await expect.element(send).toBeDisabled()
+    await screen.rerender({ busy: false })
+    await expect.element(send).toBeEnabled()
   })
 
   it('offers Download and Send as icon buttons named for the format, each explained by a tooltip', async () => {
@@ -505,6 +575,15 @@ describe('OutputsPanel row actions', () => {
   })
 
   describe('archived profile', () => {
+    it('does not offer an unavailable first format on an empty archive', async () => {
+      const screen = await renderPanel({ archived: true, outputs: [] })
+      const { t } = useLocale()
+      await expect.element(screen.getByText(t('outputs.empty'))).toBeVisible()
+      await expect
+        .element(screen.getByText(t('outputs.empty.body')))
+        .not.toBeInTheDocument()
+    })
+
     it('keeps Download, withdraws Send and offers only the way to the bound connection', async () => {
       const screen = await renderPanel({
         archived: true,
@@ -605,6 +684,14 @@ describe('OutputsPanel last sent column', () => {
         { ...PUBLISHED, deviceID: '', latestDelivery: delivery('device-9') },
       ],
     })
+    await screen.rerender({ registryUnavailable: true })
+    await expect
+      .element(screen.getByText('Connection name unavailable'))
+      .toBeVisible()
+    await expect
+      .element(screen.getByText('to “a removed connection”', { exact: true }))
+      .not.toBeInTheDocument()
+    await screen.rerender({ registryUnavailable: false })
     await expect
       .element(screen.getByText('to “a removed connection”', { exact: true }))
       .toBeVisible()

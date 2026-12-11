@@ -116,6 +116,7 @@ test('an unknown address explains the error and returns to the shelf under the c
   await expect(
     page.getByRole('heading', { name: 'Page not found' }),
   ).toBeVisible()
+  await expect(page).toHaveTitle('Routevane · Page not found')
   await page.getByRole('link', { name: 'Back to home' }).click()
   await expect(
     page.getByRole('heading', { name: 'Profiles', level: 1 }),

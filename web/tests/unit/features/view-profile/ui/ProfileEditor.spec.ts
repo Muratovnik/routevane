@@ -263,6 +263,35 @@ describe('ProfileEditor', () => {
     )
   })
 
+  it('focuses the way back to the catalog when a missing selection is filtered out', async () => {
+    stubPreview()
+    const screen = await renderEditor({
+      selected: ['youtube'],
+      selectedCategories: [],
+    })
+    await settle()
+    await screen
+      .getByRole('checkbox', { name: 'Remove YouTube from the profile' })
+      .click()
+    const search = screen.getByRole('searchbox', { name: 'Find a list' })
+    await search.fill('not found')
+    const save = screen.getByRole('button', { name: SAVE })
+    await save.click()
+
+    expect(document.activeElement).not.toBe(save.element())
+    await expect
+      .element(screen.getByRole('button', { name: 'Show all lists' }))
+      .toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    await expect.element(search).toHaveValue('')
+    await expect
+      .element(
+        screen.getByRole('checkbox', { name: 'Add Discord to the profile' }),
+      )
+      .toHaveFocus()
+    expect(screen.emitted('save')).toBeUndefined()
+  })
+
   it('does not recalculate when output objects refresh without changing the formats', async () => {
     const fetchMock = stubPreview()
     const screen = await renderEditor()
@@ -400,7 +429,9 @@ describe('ProfileEditor', () => {
 
   it('takes a list back out of the draft and saves what is left', async () => {
     stubPreview()
-    const screen = await renderEditor()
+    const screen = await renderEditor({
+      listDomains: { discord: ['custom.example'], youtube: ['video.example'] },
+    })
     await settle()
 
     await screen
@@ -418,10 +449,52 @@ describe('ProfileEditor', () => {
         // a standing exception rather than by freezing the members.
         exclusions: ['discord'],
         priority: ['telegram', 'youtube'],
-        listDomains: {},
+        listDomains: { youtube: ['video.example'] },
       },
     ])
+
+    // The saved exclusion ends the draft. Selecting the list in a new draft
+    // must not restore domains the stored profile no longer carries.
+    await screen.rerender({
+      exclusions: ['discord'],
+      priority: ['telegram', 'youtube'],
+      listDomains: { youtube: ['video.example'] },
+    })
+    await screen
+      .getByRole('checkbox', { name: 'Add Discord to the profile' })
+      .click()
+    await screen.getByRole('button', { name: SAVE }).click()
+    expect(screen.emitted('save')?.at(-1)?.[1]).toEqual({
+      lists: ['youtube'],
+      categories: ['communication'],
+      exclusions: [],
+      priority: ['telegram', 'youtube', 'discord'],
+      listDomains: { youtube: ['video.example'] },
+    })
   })
+
+  it.each([{ domains: ['custom.example'] }, { domains: [] }])(
+    'restores a temporarily removed list with its explicit domains $domains',
+    async ({ domains }) => {
+      stubPreview()
+      const screen = await renderEditor({ listDomains: { discord: domains } })
+      await settle()
+      await screen
+        .getByRole('checkbox', { name: 'Remove Discord from the profile' })
+        .click()
+      await screen
+        .getByRole('checkbox', { name: 'Add Discord to the profile' })
+        .click()
+      await expect
+        .element(screen.getByRole('button', { name: SAVE }))
+        .toBeDisabled()
+      await screen.getByLabelText('Name').fill('Renamed')
+      await screen.getByRole('button', { name: SAVE }).click()
+      expect(screen.emitted('save')?.at(-1)?.[1]).toMatchObject({
+        listDomains: { discord: domains },
+      })
+    },
+  )
 
   it('returns to a clean draft when the same list is removed and restored', async () => {
     stubPreview()
@@ -571,6 +644,38 @@ describe('ProfileEditor', () => {
       .not.toBeInTheDocument()
   })
 
+  it('restores row positions as well as priority when discarding a reorder', async () => {
+    stubPreview()
+    const screen = await renderEditor({
+      priority: ['telegram', 'discord', 'youtube'],
+    })
+    await settle()
+    await screen.getByRole('button', { name: /^Communication/ }).click()
+    const rows = () =>
+      screen
+        .getByRole('button', { name: COMPOSED })
+        .elements()
+        .map((button) => button.getAttribute('aria-label'))
+    const saved = rows()
+    expect(saved).toEqual([
+      'Change priority of list Telegram, position 1',
+      'Change priority of list Discord, position 2',
+    ])
+    screen.getByRole('button', { name: COMPOSED }).first().element().focus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(rows()).toEqual([
+      'Change priority of list Discord, position 1',
+      'Change priority of list Telegram, position 2',
+    ])
+    await screen
+      .getByRole('checkbox', { name: 'Remove Discord from the profile' })
+      .click()
+    await screen.getByRole('button', { name: CANCEL }).click()
+
+    expect(rows()).toEqual(saved)
+    expect(screen.emitted('save')).toBeUndefined()
+  })
+
   it('stops following a category when its row is removed', async () => {
     stubPreview()
     const screen = await renderEditor()
@@ -578,9 +683,15 @@ describe('ProfileEditor', () => {
 
     // Filter down to the category, stop following it, then clear the filter.
     await screen.getByRole('button', { name: /^Communication/ }).click()
-    await screen.getByRole('button', { name: 'Follow “Communication”' }).click()
     await screen
-      .getByRole('menuitem', { name: 'Select new lists manually' })
+      .getByRole('button', {
+        name: /^New lists: (?:automatic|manual) · Follow “Communication”$/,
+      })
+      .click()
+    await screen
+      .getByRole('menuitem', {
+        name: 'Clear this category and select lists manually',
+      })
       .click()
     await screen.getByRole('button', { name: 'All categories' }).click()
 
@@ -593,6 +704,30 @@ describe('ProfileEditor', () => {
       priority: ['youtube'],
       listDomains: {},
     })
+  })
+
+  it('keeps focus on the moved row across consecutive keyboard commands', async () => {
+    stubPreview()
+    const screen = await renderEditor()
+    await settle()
+
+    const handle = screen.getByRole('button', {
+      name: /^Change priority of list Telegram/,
+    })
+    handle.element().focus()
+    await userEvent.keyboard('{ArrowUp}')
+    expect(composition(screen)).toEqual(['Telegram', 'Discord', 'YouTube'])
+    await expect.element(handle).toHaveFocus()
+    await userEvent.keyboard('{End}')
+    expect(composition(screen)).toEqual(['Discord', 'YouTube', 'Telegram'])
+    await expect.element(handle).toHaveFocus()
+    await userEvent.keyboard('{Home}')
+    expect(composition(screen)).toEqual(['Telegram', 'Discord', 'YouTube'])
+    await expect.element(handle).toHaveFocus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(composition(screen)).toEqual(['Discord', 'Telegram', 'YouTube'])
+    await expect.element(handle).toHaveFocus()
+    await expect.element(screen.getByRole('menu')).not.toBeInTheDocument()
   })
 
   it('saves the priority changed with the keyboard drag handle', async () => {

@@ -98,13 +98,13 @@ export const useProfileMenu = (library: ReturnType<typeof useProfiles>) => {
 
   const archivedItems = (): MenuItem[] => [
     {
-      disabled: library.shelving.value !== '',
+      disabled: library.shelving.value !== '' || library.deleting.value !== '',
       icon: 'archive',
       key: 'restore',
       label: t('profiles.restore'),
     },
     {
-      disabled: library.deleting.value !== '',
+      disabled: library.deleting.value !== '' || library.shelving.value !== '',
       icon: 'trash',
       key: 'delete',
       label: t('profiles.delete'),
@@ -116,7 +116,7 @@ export const useProfileMenu = (library: ReturnType<typeof useProfiles>) => {
     library.rebuildable(card)
       ? [
           {
-            disabled: library.rebuilding.value !== '',
+            disabled: library.changingShelf.value,
             icon: 'refresh',
             key: 'rebuild',
             label: t('profiles.rebuild'),
@@ -137,7 +137,7 @@ export const useProfileMenu = (library: ReturnType<typeof useProfiles>) => {
     // One shelf change at a time: the archive answer rearranges the shelf, so a
     // second request is withheld until the first one has been answered.
     {
-      disabled: library.shelving.value !== '',
+      disabled: library.changingShelf.value,
       icon: 'archive',
       key: 'archive',
       label: t('profiles.archive'),

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import RvTable from '@/shared/ui/RvTable.vue'
 import RvPageHeader from '@/shared/ui/RvPageHeader.vue'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { profileHref } from '@/features/profiles/lib/profileHref'
 import { useProfileMenu } from '@/features/profiles/model/useProfileMenu'
@@ -12,6 +12,7 @@ import {
   useDeviceCleanup,
 } from '@/entities/device-cleanup/model/useDeviceCleanup'
 import DeviceCleanupChoice from '@/entities/device-cleanup/ui/DeviceCleanupChoice.vue'
+import { usePageGuard } from '@/shared/model/usePageGuard'
 import { useNotify } from '@/shared/model/useNotify'
 import { useLocale } from '@/shared/i18n/useLocale'
 import type { ProfileCard } from '@/shared/api/profiles'
@@ -29,12 +30,14 @@ import RvStatus from '@/shared/ui/RvStatus.vue'
 
 const { formatMoment, formatAgo, t, tc } = useLocale()
 const library = useProfiles()
+usePageGuard(() => library.changingShelf.value)
 const { menuItems } = useProfileMenu(library)
 const route = useRoute()
 const router = useRouter()
 
 const openRoute = (event: MouseEvent, card: ProfileCard): void => {
   if (
+    library.changingShelf.value ||
     event.defaultPrevented ||
     event.button !== 0 ||
     event.ctrlKey ||
@@ -87,16 +90,18 @@ const outcome = computed((): { text: string; tone?: StatusTone } | null => {
     return { text: t('profiles.copyFailed'), tone: 'failed' }
   if (library.exportFailedID.value !== '')
     return { text: t('profiles.export.failed'), tone: 'failed' }
-  if (library.rebuildFailedID.value !== '')
+  const failed = library.rebuildFailure.value
+  if (failed !== null)
     return {
       text: t('profiles.rebuild.failed', {
-        name: nameOf(library.rebuildFailedID.value),
+        formats: failed.outputs.map(library.outputTitle).join(', '),
+        name: nameOf(failed.id),
       }),
       tone: 'failed',
     }
   const refused = library.shelveFailed.value
   if (refused !== null) {
-    const name = nameOf(refused.id)
+    const name = displayName(refused.card)
     return {
       text: refused.archive
         ? t('profiles.archive.failed', { name })
@@ -145,16 +150,13 @@ onMounted(() => {
 })
 
 const updatedAt = (card: ProfileCard): string => {
-  const output = library
-    .publishedOutputs(card)
-    .sort((left, right) =>
-      (right.latest?.contentCreatedAt ?? '').localeCompare(
-        left.latest?.contentCreatedAt ?? '',
-      ),
-    )[0]
-  if (output?.latest === null || output === undefined)
-    return t('profiles.noArtifact')
-  return formatMoment(output.latest.builtAt || output.latest.contentCreatedAt)
+  let latest = ''
+  for (const output of card.outputs) {
+    if (output.latest === null) continue
+    const time = output.latest.builtAt || output.latest.contentCreatedAt
+    if (latest === '' || Date.parse(time) > Date.parse(latest)) latest = time
+  }
+  return latest === '' ? t('profiles.noArtifact') : formatMoment(latest)
 }
 
 const archivedSince = (card: ProfileCard): string =>
@@ -177,6 +179,11 @@ const {
 // The deletion stopped at a router after asking to clean them: what is left
 // there is read again and the question says the profile stayed.
 const cleanupStopped = ref(false)
+const deleteBlocked = computed(
+  () =>
+    cleanupState.value === 'loading' ||
+    library.deleteFailure.value === 'notArchived',
+)
 
 const askDelete = (card: ProfileCard): void => {
   library.deleteFailure.value = ''
@@ -187,7 +194,7 @@ const askDelete = (card: ProfileCard): void => {
 
 const confirmDelete = async (): Promise<void> => {
   const card = pendingDelete.value
-  if (card === null) return
+  if (card === null || deleteBlocked.value) return
   cleanupStopped.value = false
   const cleaning = cleanupRequested.value
   const done = await library.removeForever(card, cleaning)
@@ -226,6 +233,9 @@ const deleteFailureText = computed(() => {
 
 const { notify, dismiss } = useNotify()
 let archiveNotice: number | undefined
+onBeforeUnmount(() => {
+  if (archiveNotice !== undefined) dismiss(archiveNotice)
+})
 watch(library.justArchived, (card) => {
   if (archiveNotice !== undefined) dismiss(archiveNotice)
   archiveNotice = card
@@ -276,7 +286,12 @@ const onMenu = (card: ProfileCard, key: string): void => {
         />
         <template v-else>{{ outcome?.text }}</template>
       </p>
-      <RvButton size="touch" to="/profiles/new" variant="primary">
+      <RvButton
+        :disabled="library.changingShelf.value"
+        size="touch"
+        to="/profiles/new"
+        variant="primary"
+      >
         <RvIcon name="plus" />
         {{ t('profiles.new') }}
       </RvButton>
@@ -298,6 +313,7 @@ const onMenu = (card: ProfileCard, key: string): void => {
         <RvFilterChip
           v-for="option in shelfOptions"
           :key="option.value"
+          :disabled="library.changingShelf.value"
           :pressed="library.shelf.value === option.value"
           @click="onShelf(option.value)"
           >{{ option.label }}</RvFilterChip
@@ -362,11 +378,19 @@ const onMenu = (card: ProfileCard, key: string): void => {
         <tr
           v-for="card in library.rows.value"
           :key="card.id"
-          class="profiles__row"
+          :class="{ profiles__row: !library.changingShelf.value }"
           @click="openRoute($event, card)"
         >
           <td class="profiles__cell-name">
-            <NuxtLink class="profiles__link" :to="profileHref(card)">
+            <span
+              v-if="library.changingShelf.value"
+              class="profiles__link"
+              role="link"
+              aria-disabled="true"
+            >
+              {{ displayName(card) }}
+            </span>
+            <NuxtLink v-else class="profiles__link" :to="profileHref(card)">
               {{ displayName(card) }}
             </NuxtLink>
             <span
@@ -450,6 +474,7 @@ const onMenu = (card: ProfileCard, key: string): void => {
           >
             <div class="profiles__actions">
               <RvMenu
+                :disabled="library.rebuilding.value !== ''"
                 :items="menuItems(card)"
                 :label="t('profiles.menu', { name: displayName(card) })"
                 @select="(key) => onMenu(card, key)"
@@ -460,7 +485,7 @@ const onMenu = (card: ProfileCard, key: string): void => {
       </tbody>
     </RvTable>
     <RvStateNotice
-      v-else
+      v-else-if="library.nextCursor.value === ''"
       :body="t('profiles.allArchived.body')"
       :title="t('profiles.allArchived')"
       tone="waiting"
@@ -474,6 +499,7 @@ const onMenu = (card: ProfileCard, key: string): void => {
         {{ t('profiles.loadMore.failed') }}
       </p>
       <RvButton
+        :disabled="library.changingShelf.value"
         :loading="library.loadingMore.value"
         :loading-label="t('profiles.loading')"
         @click="library.loadMore"
@@ -485,7 +511,7 @@ const onMenu = (card: ProfileCard, key: string): void => {
     </div>
 
     <ProfileDeleteDialog
-      :blocked="library.deleteFailure.value === 'notArchived'"
+      :blocked="deleteBlocked"
       :busy="library.deleting.value !== ''"
       :failure="deleteFailureText"
       :name="pendingDelete === null ? null : displayName(pendingDelete)"
@@ -498,6 +524,7 @@ const onMenu = (card: ProfileCard, key: string): void => {
       </template>
       <DeviceCleanupChoice
         v-model="removeFromDevices"
+        profile
         :disabled="library.deleting.value !== ''"
         :objects="cleanupObjects"
         :state="cleanupState"
@@ -571,7 +598,7 @@ const onMenu = (card: ProfileCard, key: string): void => {
   text-decoration: none;
 }
 
-.profiles__link:hover {
+.profiles__link:hover:not([aria-disabled='true']) {
   color: var(--rv-color-accent-ink);
   text-decoration: underline;
 }

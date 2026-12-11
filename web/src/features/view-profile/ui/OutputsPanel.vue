@@ -4,6 +4,7 @@ import { useNow } from '@vueuse/core'
 import { computed, ref, useTemplateRef } from 'vue'
 
 import FormatSettingsDialog from '@/features/view-profile/ui/FormatSettingsDialog.vue'
+import type { SavedFormatSettings } from '@/features/view-profile/model/useFormatSettings'
 import type { AutomaticDeliveryCapability } from '@/features/view-profile/model/useProfileView'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { connectionPageHash } from '@/shared/lib/connectionHash'
@@ -37,6 +38,8 @@ const props = defineProps<{
   busy: boolean
   deployable: (output: OutputCard) => boolean
   devices: DeviceCard[]
+  registryUnavailable?: boolean
+  requirementsUnavailable?: boolean
   /** Formats left out of the picker by the operator's choice in Settings. */
   hiddenTargetCount?: number
   lists?: { id: string; title: string }[]
@@ -59,7 +62,7 @@ const emit = defineEmits<{
   /** The operator asked to send this format's file to its connection. */
   send: [outputID: string]
   // A format's settings were written; the page reads its formats again.
-  settingsSaved: []
+  settingsSaved: [settings: SavedFormatSettings]
   setSchedule: [interval: RefreshInterval]
 }>()
 
@@ -95,6 +98,20 @@ const boundDevice = (output: OutputCard): DeviceCard | null =>
       candidate.id === output.deviceID &&
       candidate.targetID === output.targetID,
   ) ?? null
+
+// The profile can confirm a binding before the registry catches up. A picker
+// without that option would present the saved destination as «None».
+const showBoundName = (output: OutputCard): boolean =>
+  output.deviceID !== '' &&
+  (props.archived ||
+    props.registryUnavailable === true ||
+    !props.deployable(output) ||
+    boundDevice(output) === null)
+
+const boundName = (output: OutputCard): string =>
+  boundDevice(output)?.name ||
+  output.deviceName ||
+  t('outputs.device.boundUnknown')
 
 const compatibleDevices = (output: OutputCard): DeviceCard[] =>
   props.devices.filter(
@@ -156,17 +173,19 @@ type DeliveryState = {
   kind: 'none' | 'failed' | 'sent'
   at: string
   // The connection, named only where the row does not already say it.
-  device: string
+  device: string | null
   reason: string
   older: boolean
 }
 
-const connectionName = (output: OutputCard, deviceID: string): string => {
-  if (deviceID === output.deviceID && output.deviceName !== '')
-    return output.deviceName
+const connectionName = (
+  output: OutputCard,
+  deviceID: string,
+): string | null => {
+  if (deviceID !== '' && deviceID === output.deviceID) return boundName(output)
   return (
     props.devices.find((device) => device.id === deviceID)?.name ??
-    t('outputs.sent.forgotten')
+    (props.registryUnavailable ? null : t('outputs.sent.forgotten'))
   )
 }
 
@@ -321,7 +340,7 @@ const onRowMenu = (output: OutputCard, key: string): void => {
     </p>
     <RvStateNotice
       v-if="props.outputs.length === 0"
-      :body="t('outputs.empty.body')"
+      :body="props.archived ? undefined : t('outputs.empty.body')"
       :title="t('outputs.empty')"
       tone="waiting"
     />
@@ -361,11 +380,27 @@ const onRowMenu = (output: OutputCard, key: string): void => {
             </span>
           </td>
           <td class="outputs__cell-device">
-            <span v-if="!props.deployable(output)" class="outputs__muted">
+            <span
+              v-if="showBoundName(output)"
+              class="outputs__bound"
+              :title="boundName(output)"
+            >
+              {{ boundName(output) }}
+            </span>
+            <span
+              v-else-if="
+                props.requirementsUnavailable ||
+                (props.registryUnavailable && props.deployable(output))
+              "
+              class="outputs__muted"
+            >
+              {{ t('outputs.device.unconfirmed') }}
+            </span>
+            <span v-else-if="!props.deployable(output)" class="outputs__muted">
               {{ t('outputs.device.manual') }}
             </span>
             <span v-else-if="props.archived" class="outputs__bound">
-              {{ boundDevice(output)?.name ?? t('outputs.device.none') }}
+              {{ t('outputs.device.none') }}
             </span>
             <template v-else-if="compatibleDevices(output).length > 0">
               <label
@@ -432,11 +467,16 @@ const onRowMenu = (output: OutputCard, key: string): void => {
               <RvInfoTip
                 :label="t('outputs.sent.why', { target: outputTitle(output) })"
                 :text="
-                  t('outputs.sent.failedAt', {
-                    at: formatMoment(delivery(output).at),
-                    device: delivery(output).device,
-                    reason: delivery(output).reason,
-                  })
+                  t(
+                    delivery(output).device === null
+                      ? 'outputs.sent.failedUnknown'
+                      : 'outputs.sent.failedAt',
+                    {
+                      at: formatMoment(delivery(output).at),
+                      device: delivery(output).device ?? '',
+                      reason: delivery(output).reason,
+                    },
+                  )
                 "
               />
             </span>
@@ -451,7 +491,13 @@ const onRowMenu = (output: OutputCard, key: string): void => {
                 v-if="delivery(output).device !== ''"
                 class="outputs__date outputs__where"
               >
-                {{ t('outputs.sent.to', { device: delivery(output).device }) }}
+                {{
+                  delivery(output).device === null
+                    ? t('outputs.sent.unknown')
+                    : t('outputs.sent.to', {
+                        device: delivery(output).device ?? '',
+                      })
+                }}
               </span>
               <span v-if="delivery(output).older" class="outputs__older">
                 {{ t('outputs.sent.older') }}
@@ -485,7 +531,7 @@ const onRowMenu = (output: OutputCard, key: string): void => {
                 side="top"
               >
                 <RvButton
-                  :disabled="output.latest === null"
+                  :disabled="props.busy || output.latest === null"
                   icon-only
                   :label="
                     t('outputs.send.aria', { target: outputTitle(output) })
@@ -521,7 +567,7 @@ const onRowMenu = (output: OutputCard, key: string): void => {
       :prefix-available="hasPrefix(settingsFor)"
       :title="outputTitle(settingsFor)"
       @rebuild="emit('rebuild', $event)"
-      @saved="emit('settingsSaved')"
+      @saved="emit('settingsSaved', $event)"
     />
   </div>
 </template>

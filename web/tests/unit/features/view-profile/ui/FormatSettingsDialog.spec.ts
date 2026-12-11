@@ -59,9 +59,10 @@ describe('FormatSettingsDialog', () => {
           fqdn_reject_lists: ids,
         },
       })
+    const firstWrite = Promise.withResolvers<Response>()
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(ok(['one']))
+      .mockReturnValueOnce(firstWrite.promise)
       .mockResolvedValueOnce(json({ error: 'conflict' }, 409))
       .mockResolvedValueOnce(ok(['one', 'two']))
     vi.stubGlobal('fetch', fetchMock)
@@ -75,11 +76,23 @@ describe('FormatSettingsDialog', () => {
       await screen.getByRole('switch', { name }).click()
     const save = screen.getByRole('button', { name: 'Save', exact: true })
     await save.click()
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const leaving = () =>
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(leaving()).toBe(false)
+    firstWrite.resolve(ok(['one']))
     await expect
       .element(screen.getByText(/Could not save the blocking setting/))
       .toBeVisible()
+    expect(leaving()).toBe(true)
+    expect(screen.emitted('saved')).toEqual([
+      [{ id: 'out', fqdnRejectLists: ['one'] }],
+    ])
     await save.click()
     await expect.poll(() => screen.emitted('update:open')).toEqual([[false]])
+    expect(screen.emitted('saved')?.at(-1)).toEqual([
+      { id: 'out', fqdnRejectLists: ['one', 'two'] },
+    ])
     expect(sentBodies(fetchMock)).toEqual(
       ['one', 'two', 'two'].map((list_id) => [
         '/v1/outputs/out/fqdn-reject',
@@ -194,7 +207,9 @@ describe('FormatSettingsDialog', () => {
       expect(fetchMock).not.toHaveBeenCalled()
       await screen.getByRole('button', { name: 'Save', exact: true }).click()
       await expect.poll(() => screen.emitted('update:open')).toEqual([[false]])
-      expect(screen.emitted('saved')).toEqual([[]])
+      expect(screen.emitted('saved')).toEqual([
+        [{ id: 'out', keepAddresses: true }],
+      ])
       expect(screen.emitted('rebuild')).toBeUndefined()
       expect(sentBodies(fetchMock)).toEqual([
         ['/v1/outputs/out/keep-addresses', 'PUT', { keep_addresses: true }],
@@ -282,10 +297,15 @@ describe('FormatSettingsDialog', () => {
         .element(screen.getByText('The setting could not be saved'))
         .toBeVisible()
       // The prefix is stored, so the page reads it again; the dialog stays.
-      expect(screen.emitted('saved')).toEqual([[]])
+      expect(screen.emitted('saved')).toEqual([
+        [{ id: 'out', fqdnGroupPrefix: 'home' }],
+      ])
       expect(screen.emitted('update:open')).toBeUndefined()
       await save.click()
       await expect.poll(() => screen.emitted('update:open')).toEqual([[false]])
+      expect(screen.emitted('saved')?.at(-1)).toEqual([
+        { id: 'out', keepAddresses: true },
+      ])
       expect(sentBodies(fetchMock)).toEqual([
         ['/v1/outputs/out/fqdn-prefix', 'PUT', { fqdn_group_prefix: 'home' }],
         ['/v1/outputs/out/keep-addresses', 'PUT', { keep_addresses: true }],
@@ -301,7 +321,9 @@ describe('FormatSettingsDialog', () => {
       await screen.getByRole('switch', { name: SWITCH }).click()
       await userEvent.click(screen.getByRole('button', { name: 'Rebuild now' }))
       await expect.poll(() => screen.emitted('rebuild')).toEqual([['out']])
-      expect(screen.emitted('saved')).toEqual([[]])
+      expect(screen.emitted('saved')).toEqual([
+        [{ id: 'out', keepAddresses: true }],
+      ])
       expect(sentBodies(fetchMock)).toEqual([
         ['/v1/outputs/out/keep-addresses', 'PUT', { keep_addresses: true }],
       ])

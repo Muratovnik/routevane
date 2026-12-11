@@ -97,6 +97,15 @@ const onCloseAutoFocus = (event: Event): void => {
 <template>
   <DropdownMenuRoot>
     <DropdownMenuTrigger
+      v-if="$slots.trigger"
+      as-child
+      :aria-label="label"
+      :disabled="disabled === true"
+    >
+      <slot name="trigger" />
+    </DropdownMenuTrigger>
+    <DropdownMenuTrigger
+      v-else
       :aria-label="label"
       class="rv-menu__trigger"
       :class="{ 'rv-menu__trigger--text': triggerText !== undefined }"

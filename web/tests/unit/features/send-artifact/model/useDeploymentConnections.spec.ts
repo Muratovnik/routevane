@@ -133,6 +133,22 @@ it.each(['', 'deleted', 'other-target', 'unsupported'])(
   },
 )
 
+it('never substitutes the one remaining connection for a missing binding', async () => {
+  const data = registry()
+  data.devices = data.devices.slice(0, 1)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json(data)),
+  )
+  const missing = selection('deleted')
+  await missing.initialize()
+  expect(missing.manual.value).toBe(true)
+  expect(missing.preferredUnavailable.value).toBe(true)
+  const unbound = selection()
+  await unbound.initialize()
+  expect(unbound.selectedID.value).toBe('first')
+})
+
 it('retains manual entry after a registry failure and does not infer an available credential', async () => {
   const fetchMock = vi.fn(async (): Promise<Response> => {
     throw new TypeError('registry unavailable')

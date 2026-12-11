@@ -2,7 +2,7 @@
 import RvTable from '@/shared/ui/RvTable.vue'
 import { useWorkspaceInspection } from '@/shared/model/useWorkspacePane'
 import { useSortable } from '@vueuse/integrations/useSortable'
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 
 import {
   overlapListIDs,
@@ -24,6 +24,8 @@ import { useTableDragGeometry } from '@/shared/model/useTableDragGeometry'
 import RvButton from '@/shared/ui/RvButton.vue'
 import RvIcon from '@/shared/ui/RvIcon.vue'
 import RvMenu from '@/shared/ui/RvMenu.vue'
+import RvStateNotice from '@/shared/ui/RvStateNotice.vue'
+import RvPriorityHandle from '@/shared/ui/RvPriorityHandle.vue'
 import RvInfoTip from '@/shared/ui/RvInfoTip.vue'
 import CategoryFilters from './CategoryFilters.vue'
 import { matchesCategories } from '../model/categoryFilter'
@@ -73,6 +75,23 @@ const resolvedSet = computed(() => new Set(resolved.value))
 const categoryByID = computed(
   () => new Map(props.categories.map((category) => [category.id, category])),
 )
+const missingCategory = computed(() =>
+  props.modelValue.categories.find((id) => !categoryByID.value.has(id)),
+)
+const dropMissingCategory = (): void => {
+  const id = missingCategory.value
+  if (!id || props.disabled) return
+  categoryFilter.value = categoryFilter.value.filter((value) => value !== id)
+  emit(
+    'update:modelValue',
+    setCompositionCategoryReference(
+      props.modelValue,
+      props.categories,
+      id,
+      false,
+    ),
+  )
+}
 const selectedCategory = computed(() =>
   categoryFilter.value.length === 1
     ? (categoryByID.value.get(categoryFilter.value[0]!) ?? null)
@@ -129,28 +148,34 @@ watch(
   { immediate: true },
 )
 
-// Membership never sorts the catalog. Only an explicit move changes row positions.
+// Membership never sorts the catalog. Discarding a draft restores the saved
+// priority and all its rows together, including ones hidden by the filter.
 const rowOrder = ref<string[]>([])
+const orderRevision = ref(0)
+const resetOrder = (): void => {
+  orderRevision.value += 1
+}
 watch(
-  allRows,
-  (rows) => {
+  [allRows, orderRevision],
+  ([rows, revision], [, previousRevision]) => {
     const catalogOrder = [
       ...new Set(props.categories.flatMap((category) => category.lists)),
     ]
     const rank = new Map(catalogOrder.map((id, index) => [id, index]))
-    let ids = rows
+    const ids = rows
       .map((row) => row.id)
       .sort(
         (a, b) =>
           (rank.get(a) ?? catalogOrder.length) -
           (rank.get(b) ?? catalogOrder.length),
       )
-    if (rowOrder.value.length === 0) {
+    if (revision !== previousRevision || rowOrder.value.length === 0) {
       const initial = props.initialPriority ?? props.modelValue.priority ?? []
       const ranked = initial.filter((id) => ids.includes(id))
       const known = new Set(ranked)
       let index = 0
-      ids = ids.map((id) => (known.has(id) ? ranked[index++]! : id))
+      rowOrder.value = ids.map((id) => (known.has(id) ? ranked[index++]! : id))
+      return
     }
     rowOrder.value = [
       ...rowOrder.value.filter((id) => ids.includes(id)),
@@ -160,31 +185,34 @@ watch(
   { immediate: true },
 )
 const tableBody = useTemplateRef<HTMLElement>('tableBody')
+// The filter can hide a row between two visible neighbours. Inserting the
+// moved list beside the same neighbour in both orders keeps the hidden row
+// on the correct side when the filter is cleared.
+const placeBeside = (id: string, target: string, after: boolean): void => {
+  const place = (ids: string[]): string[] => {
+    const remaining = ids.filter((row) => row !== id)
+    remaining.splice(remaining.indexOf(target) + (after ? 1 : 0), 0, id)
+    return remaining
+  }
+  rowOrder.value = place(rowOrder.value)
+  emit('reorder', place(resolved.value))
+}
+
 let draggedID = ''
 const visibleOrder = computed({
-  get: () =>
-    rowOrder.value.filter((id) =>
-      visibleRows.value.some((row) => row.id === id),
-    ),
+  get: () => {
+    const visible = new Set(visibleRows.value.map((row) => row.id))
+    return rowOrder.value.filter((id) => visible.has(id))
+  },
   set: (ids: string[]) => {
     if (props.disabled || !resolvedSet.value.has(draggedID)) return
-    const visible = new Set(ids)
-    let index = 0
-    rowOrder.value = rowOrder.value.map((id) =>
-      visible.has(id) ? ids[index++]! : id,
-    )
     const selected = ids.filter((id) => resolvedSet.value.has(id))
     const movedIndex = selected.indexOf(draggedID)
     if (movedIndex < 0) return
     const next = selected[movedIndex + 1]
     const previous = selected[movedIndex - 1]
-    const priority = resolved.value.filter((id) => id !== draggedID)
-    if (next !== undefined)
-      priority.splice(priority.indexOf(next), 0, draggedID)
-    else if (previous !== undefined)
-      priority.splice(priority.indexOf(previous) + 1, 0, draggedID)
-    else return
-    emit('reorder', priority)
+    if (next !== undefined) placeBeside(draggedID, next, false)
+    else if (previous !== undefined) placeBeside(draggedID, previous, true)
   },
 })
 const orderedRows = computed(() => {
@@ -214,17 +242,10 @@ watch(
 
 const movePriority = (id: string, offset: number): void => {
   if (props.disabled) return
-  const priority = [...resolved.value]
-  const from = priority.indexOf(id)
-  const to = from + offset
-  if (from < 0 || to < 0 || to >= priority.length) return
-  const target = priority[to]!
-  priority.splice(from, 1)
-  priority.splice(to, 0, id)
-  const rows = rowOrder.value.filter((row) => row !== id)
-  rows.splice(rows.indexOf(target) + (offset > 0 ? 1 : 0), 0, id)
-  rowOrder.value = rows
-  emit('reorder', priority)
+  const from = resolved.value.indexOf(id)
+  const target = resolved.value[from + offset]
+  if (from < 0 || target === undefined || offset === 0) return
+  placeBeside(id, target, offset > 0)
 }
 
 // What a table with no row says depends on what hides the rows: a query names
@@ -233,10 +254,23 @@ const movePriority = (id: string, offset: number): void => {
 const emptyMessage = computed(() => {
   const typed = query.value.trim()
   if (typed !== '') return t('create.noMatches', { query: typed })
-  if (selectedOnly.value) return t('listPicker.empty.selected')
+  if (selectedOnly.value)
+    return t(
+      resolved.value.length === 0
+        ? 'listPicker.empty.selected'
+        : 'listPicker.empty.hidden',
+    )
   if (categoryFilter.value.length > 0) return t('listPicker.empty.category')
   return t('listPicker.empty.none')
 })
+
+const futureLabel = computed(() =>
+  t(
+    followsSelectedCategory.value
+      ? 'listPicker.future.auto'
+      : 'listPicker.future.manual',
+  ),
+)
 
 // The menu states the live reference's two answers. A mark stands on the one in
 // force, and the names of both start on one line because the panel keeps the
@@ -245,17 +279,30 @@ const futureItems = computed<MenuItem[]>(() => [
   {
     icon: followsSelectedCategory.value ? 'check' : undefined,
     key: 'auto',
-    label: t('listPicker.future.enable'),
+    label: t(
+      followsSelectedCategory.value
+        ? 'listPicker.future.auto'
+        : 'listPicker.future.enable',
+    ),
   },
   {
     icon: followsSelectedCategory.value ? undefined : 'check',
     key: 'manual',
-    label: t('listPicker.future.disable'),
+    label: t(
+      followsSelectedCategory.value
+        ? 'listPicker.future.disable'
+        : 'listPicker.future.manual',
+    ),
   },
 ])
 
 const overlapMessage = computed(() => {
-  if (resolved.value.length < 2) return ''
+  if (resolved.value.length === 0) return ''
+  if (resolved.value.length === 1) {
+    if (props.overlapUnavailable) return ''
+    if (props.forecastPending) return t('listPicker.rules.pending')
+    return props.forecastFailure ?? ''
+  }
   if (props.overlapUnavailable)
     return props.overlapUnavailableLabel ?? t('listPicker.overlap.unavailable')
   if (props.forecastPending) return t('listPicker.overlap.pending')
@@ -288,8 +335,7 @@ const categoryNames = (list: ListDetail): string => {
     : categories.map(categoryLabel).join(', ')
 }
 
-const included = (listID: string): boolean =>
-  listIncluded(props.modelValue, props.categories, listID)
+const included = (listID: string): boolean => resolvedSet.value.has(listID)
 
 const visibleSelected = computed(
   () => orderedRows.value.filter((row) => included(row.id)).length,
@@ -319,7 +365,12 @@ const toggleList = (listID: string): void => {
 
 const toggleCategoryReference = (follow: boolean): void => {
   const category = selectedCategory.value
-  if (category === null) return
+  if (
+    props.disabled ||
+    category === null ||
+    followsSelectedCategory.value === follow
+  )
+    return
   emit(
     'update:modelValue',
     setCompositionCategoryReference(
@@ -378,15 +429,23 @@ const overlapTitles = (listID: string): string[] | null => {
 const listLabel = (listID: string): string =>
   listLabels.value.get(listID) ?? listID
 
-// The first row's membership control, for a host that has to put the keyboard
-// in the table: a draft with no list in it is missing exactly what that row
-// offers.
+// Validation can land here with every row hidden by the current filters.
+const showAllID = useId()
 const focus = (): void => {
-  tableBody.value
-    ?.querySelector<HTMLInputElement>('input[type="checkbox"]')
-    ?.focus()
+  const first = tableBody.value?.querySelector<HTMLInputElement>(
+    'input[type="checkbox"]',
+  )
+  const target = first ?? document.getElementById(showAllID)
+  target?.focus()
 }
-defineExpose({ focus })
+const showAll = async (): Promise<void> => {
+  query.value = ''
+  categoryFilter.value = []
+  selectedOnly.value = false
+  await nextTick()
+  focus()
+}
+defineExpose({ focus, resetOrder })
 </script>
 
 <template>
@@ -395,6 +454,26 @@ defineExpose({ focus })
     :class="{ 'picker--disabled': disabled, 'picker--fill': fill }"
   >
     <div class="picker__controls">
+      <RvStateNotice
+        v-if="missingCategory"
+        live
+        tone="warning"
+        :title="
+          t('listPicker.categoryMissing', {
+            category: tor(`category.${missingCategory}`, missingCategory),
+          })
+        "
+      >
+        <template #action>
+          <RvButton
+            size="compact"
+            :disabled="disabled"
+            @click="dropMissingCategory"
+          >
+            {{ t('listPicker.dropMissingCategory') }}
+          </RvButton>
+        </template>
+      </RvStateNotice>
       <CategoryFilters
         v-model="categoryFilter"
         v-model:query="query"
@@ -428,15 +507,10 @@ defineExpose({ focus })
           :label="
             t('listPicker.follow', {
               category: categoryLabel(selectedCategory),
+              mode: futureLabel,
             })
           "
-          :trigger-text="
-            t(
-              followsSelectedCategory
-                ? 'listPicker.future.auto'
-                : 'listPicker.future.manual',
-            )
-          "
+          :trigger-text="futureLabel"
           :items="futureItems"
           @select="toggleCategoryReference($event === 'auto')"
         />
@@ -541,11 +615,12 @@ defineExpose({ focus })
           }"
         >
           <td class="picker__priority-column">
-            <button
+            <RvPriorityHandle
               class="picker__handle"
-              type="button"
               :disabled="disabled || !included(list.id)"
-              :aria-label="
+              :index="resolved.indexOf(list.id)"
+              :count="resolved.length"
+              :label="
                 t(
                   included(list.id)
                     ? 'profile.priority.move.aria'
@@ -557,20 +632,8 @@ defineExpose({ focus })
                   },
                 )
               "
-              @keydown.up.prevent="movePriority(list.id, -1)"
-              @keydown.down.prevent="movePriority(list.id, 1)"
-              @keydown.home.prevent="
-                movePriority(list.id, -resolved.indexOf(list.id))
-              "
-              @keydown.end.prevent="
-                movePriority(
-                  list.id,
-                  resolved.length - resolved.indexOf(list.id) - 1,
-                )
-              "
-            >
-              <RvIcon name="drag" />
-            </button>
+              @move="movePriority(list.id, $event)"
+            />
           </td>
           <td>
             <input
@@ -699,11 +762,20 @@ defineExpose({ focus })
         </tr>
       </tbody>
 
-      <template #after
-        ><p v-if="orderedRows.length === 0" class="picker__empty">
-          {{ emptyMessage }}
-        </p></template
-      >
+      <template #after>
+        <div v-if="orderedRows.length === 0" class="picker__empty">
+          <span>{{ emptyMessage }}</span>
+          <RvButton
+            v-if="allRows.length > 0"
+            :id="showAllID"
+            size="compact"
+            :disabled="disabled"
+            @click="showAll"
+          >
+            {{ t('listPicker.showAll') }}
+          </RvButton>
+        </div>
+      </template>
     </RvTable>
 
     <ListDetailDialog
@@ -761,6 +833,7 @@ defineExpose({ focus })
 .picker__row th[scope='row'] {
   min-width: var(--rv-picker-name-width);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 /* The row whose card is open takes the shared hover ground and a heavier name:
@@ -871,9 +944,13 @@ defineExpose({ focus })
 }
 
 .picker__empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--rv-space-3);
   padding: var(--rv-space-8) var(--rv-space-4);
   color: var(--rv-color-ink-muted);
   text-align: center;
+  overflow-wrap: anywhere;
 }
 
 @container (width <= 42rem) {
@@ -935,7 +1012,6 @@ defineExpose({ focus })
 
   .picker__row th[scope='row'] {
     min-width: 0;
-    overflow-wrap: anywhere;
   }
 }
 
@@ -962,39 +1038,6 @@ defineExpose({ focus })
 .picker__table-frame .picker__priority-column {
   width: var(--rv-picker-priority-width);
   padding-inline: var(--rv-space-1);
-}
-
-.picker__handle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--rv-space-1);
-  width: 100%;
-  height: var(--rv-control-compact);
-  padding: 0;
-  color: var(--rv-color-accent-ink);
-  font: inherit;
-  font-size: var(--rv-text-meta);
-  font-variant-numeric: tabular-nums;
-  background: transparent;
-  border: 0;
-  border-radius: var(--rv-radius-sm);
-  cursor: grab;
-  touch-action: none;
-}
-
-.picker__handle:active {
-  cursor: grabbing;
-}
-
-.picker__handle:disabled {
-  cursor: not-allowed;
-  color: var(--rv-color-ink-disabled);
-}
-
-.picker__handle:focus-visible {
-  outline: var(--rv-border-mark) solid var(--rv-color-focus);
-  outline-offset: calc(-1 * var(--rv-border-mark));
 }
 
 .picker__row.sortable-ghost {

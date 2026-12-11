@@ -1,6 +1,24 @@
 import { ref } from 'vue'
 
-import type { BuildResult } from '@/shared/api/outputs'
+import type { BuildResult, OutputCard } from '@/shared/api/outputs'
+
+// The build response already identifies the file that was published. Apply it
+// before the row refresh so a failed read cannot send or copy its predecessor.
+export const applyBuildResult = (
+  output: OutputCard,
+  built: BuildResult,
+): void => {
+  const previous = output.latest?.id === built.artifactID ? output.latest : null
+  output.latest = {
+    id: built.artifactID,
+    snapshotID: built.snapshotID,
+    contentCreatedAt: built.contentCreatedAt,
+    contentType: built.contentType,
+    builtAt: previous?.builtAt ?? '',
+    sizeBytes: previous?.sizeBytes ?? null,
+  }
+  output.lastAttempt = null
+}
 
 /**
  * The builds this browser session has finished, keyed by output.

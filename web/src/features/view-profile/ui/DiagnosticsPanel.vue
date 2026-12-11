@@ -132,7 +132,6 @@ const columns = computed(() => (hasExclusions.value ? 4 : 3))
       aria-labelledby="profile-diagnostics-rules"
       class="diagnostics__rules"
     >
-      <slot name="scope" />
       <div class="diagnostics__heading">
         <h2 id="profile-diagnostics-rules" class="diagnostics__title">
           {{ t('profile.diagnostics.rules') }}
@@ -177,7 +176,14 @@ const columns = computed(() => (hasExclusions.value ? 4 : 3))
           type="search"
         />
       </div>
-      <RvTable class="diagnostics__table" dense sticky-header>
+      <RvTable
+        aria-labelledby="profile-diagnostics-rules"
+        class="diagnostics__table"
+        dense
+        role="group"
+        sticky-header
+        tabindex="0"
+      >
         <thead>
           <tr>
             <th v-if="hasExclusions" scope="col">

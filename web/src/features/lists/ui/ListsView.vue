@@ -2,9 +2,16 @@
 import RvTable from '@/shared/ui/RvTable.vue'
 import RvPageHeader from '@/shared/ui/RvPageHeader.vue'
 import { useWorkspaceInspection } from '@/shared/model/useWorkspacePane'
-import { useNow } from '@vueuse/core'
+import { useNow, useMounted } from '@vueuse/core'
 import { useSortable } from '@vueuse/integrations/useSortable'
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useTemplateRef,
+  watch,
+} from 'vue'
 
 import CategoryFilters from '@/entities/profile-composition/ui/CategoryFilters.vue'
 import { matchesCategories } from '@/entities/profile-composition/model/categoryFilter'
@@ -23,6 +30,8 @@ import type { FailureKind } from '@/shared/api/http'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { libraryPageHash, parseLibraryPageHash } from '@/shared/lib/listsHash'
 import type { ChoiceOption, MenuItem, SegmentOption } from '@/shared/ui/types'
+import { usePageGuard } from '@/shared/model/usePageGuard'
+import RvPriorityHandle from '@/shared/ui/RvPriorityHandle.vue'
 import { useNotify } from '@/shared/model/useNotify'
 import { useTableDragGeometry } from '@/shared/model/useTableDragGeometry'
 import RvButton from '@/shared/ui/RvButton.vue'
@@ -46,7 +55,8 @@ import RvTextInput from '@/shared/ui/RvTextInput.vue'
  */
 const inspectWorkspace = useWorkspaceInspection()
 const { t, tc, tor } = useLocale()
-const { notify } = useNotify()
+const { dismiss, notices, notify } = useNotify()
+const mounted = useMounted()
 const library = useLists()
 const route = useRoute()
 const router = useRouter()
@@ -233,6 +243,11 @@ const priorityDirty = computed(
     priorityDraft.value.join('\0') !== library.defaultPriority.value.join('\0'),
 )
 
+usePageGuard(
+  () => library.mutating.value,
+  () => (priorityDirty.value ? t('lists.priority.unsaved') : ''),
+)
+
 const dispositions = computed<SegmentOption[]>(() => [
   { label: t('lists.category.remove.detach'), value: 'detach' },
   { label: t('lists.category.remove.delete'), value: 'delete' },
@@ -301,6 +316,7 @@ const closeList = (): void => {
 // The address states where the operator is, so a refresh, a bookmark and the
 // composing card's link all land on the same category and the same open list.
 const writeLocation = (): void => {
+  if (!mounted.value) return
   void router.replace(
     `/lists${libraryPageHash({
       category: activeCategoryIDs.value,
@@ -308,6 +324,28 @@ const writeLocation = (): void => {
     })}`,
   )
 }
+
+// A bookmark can outlive a category or list. Only an authoritative read
+// may clear the missing part, never a loading placeholder or a stale copy.
+watch(
+  [rows, library.state, library.stale, removingCategory, removingList],
+  () => {
+    if (
+      library.state.value !== 'ready' ||
+      library.stale.value ||
+      confirming.value
+    )
+      return
+    const valid = activeCategoryIDs.value.filter((id) =>
+      rows.value.some((row) => row.id === id),
+    )
+    const missing = activeListID.value !== '' && !activeList.value
+    if (!missing && valid.length === activeCategoryIDs.value.length) return
+    activeCategoryIDs.value = valid
+    if (missing) activeListID.value = ''
+    writeLocation()
+  },
+)
 
 const startCreateCategory = (): void => {
   categoriesOpen.value = false
@@ -443,12 +481,30 @@ const detach = async (
   list: ListDetail,
 ): Promise<void> => {
   const result = await library.detachList(category, list.id)
-  if (!committed(result.status)) return
-  notify({
+  if (!committed(result.status) || !mounted.value) return
+  const restore = async (): Promise<void> => {
+    // The endpoint replaces the whole membership. Even a second detach
+    // during the lifetime of this toast invalidates the original snapshot.
+    if (!mounted.value || !(await library.refresh()) || !mounted.value) return
+    const current = library.categories.value.find(
+      (row) => row.id === category.id,
+    )
+    if (
+      !current ||
+      !listsByID.value.has(list.id) ||
+      current.lists.includes(list.id)
+    )
+      return
+    await library.addList(current, list.id)
+  }
+  const id = notify({
     action: {
       label: t('action.undo'),
+      get disabled() {
+        return library.busy.value
+      },
       run: () => {
-        void library.addList(result.value ?? category, list.id)
+        void restore()
       },
     },
     title: t('lists.detached', {
@@ -456,7 +512,17 @@ const detach = async (
       list: list.title,
     }),
   })
+  undoNotices = [
+    ...undoNotices.filter((previous) =>
+      notices.value.some((entry) => entry.id === previous),
+    ),
+    id,
+  ]
 }
+
+// A global toast must not issue a write through a page that has gone away.
+let undoNotices: number[] = []
+onBeforeUnmount(() => undoNotices.forEach(dismiss))
 
 const startRemoveList = (list: ListDetail): void => {
   if (library.busy.value) return
@@ -520,6 +586,12 @@ const confirmRemoveCategory = async (): Promise<void> => {
     // Only the category that was on screen needs a safe replacement. Removing
     // another row from its overflow menu must not move the operator.
     if (activeCategoryID.value === category.id) select(UNCATEGORIZED_ID)
+    else if (activeCategoryIDs.value.includes(category.id)) {
+      activeCategoryIDs.value = activeCategoryIDs.value.filter(
+        (id) => id !== category.id,
+      )
+      writeLocation()
+    }
   }
 }
 
@@ -573,7 +645,13 @@ const createList = async (draft: {
 
 const retryCreatedListAttachment = async (): Promise<void> => {
   if (pendingCreatedListID.value === '') return
-  await submitPickedLists(pendingCreatedListID.value)
+  const createdID = pendingCreatedListID.value
+  await submitPickedLists(createdID)
+  if (listSheetOpen.value) return
+  const list = listsByID.value.get(createdID)
+  if (!list) return
+  notify({ title: t('lists.list.created', { list: list.title }) })
+  openList(createdID)
 }
 
 const onListUpdated = (detail: ListDetail): void => {
@@ -685,6 +763,7 @@ const sortable = useSortable(tableBody, visibleOrder, {
   animation: 200,
   forceFallback: true,
   fallbackOnBody: true,
+  fallbackTolerance: 3,
   watchElement: true,
   disabled: tableDisabled.value,
 })
@@ -862,36 +941,24 @@ const submitPriority = async (): Promise<void> => {
             @click="openRow($event, list.id)"
           >
             <td class="lists__priority-column">
-              <button
-                type="button"
+              <RvPriorityHandle
                 class="lists__handle"
-                :disabled="tableDisabled"
-                :aria-label="
+                :label="
                   t('profile.priority.move.aria', {
                     list: list.title,
                     position: priorityDraft.indexOf(list.id) + 1,
                     total: priorityDraft.length,
                   })
                 "
-                @keydown.up.prevent="movePriority(list.id, -1)"
-                @keydown.down.prevent="movePriority(list.id, 1)"
-                @keydown.home.prevent="
-                  movePriority(list.id, -visibleOrder.indexOf(list.id))
-                "
-                @keydown.end.prevent="
-                  movePriority(
-                    list.id,
-                    visibleOrder.length - visibleOrder.indexOf(list.id) - 1,
-                  )
-                "
+                :disabled="tableDisabled"
+                :index="visibleOrder.indexOf(list.id)"
+                :count="visibleOrder.length"
+                @move="movePriority(list.id, $event)"
               >
-                <RvIcon name="drag" />
-                <!-- The position is printed for a reader who looks; the handle
-                     already states it in its name. -->
                 <span aria-hidden="true" class="lists__position">{{
                   priorityDraft.indexOf(list.id) + 1
                 }}</span>
-              </button>
+              </RvPriorityHandle>
             </td>
             <th scope="row">
               <button
@@ -1247,27 +1314,6 @@ const submitPriority = async (): Promise<void> => {
   flex: none;
   transform: rotate(-90deg);
   color: var(--rv-color-ink-muted);
-}
-
-.lists__handle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--rv-space-1);
-  width: 100%;
-  min-height: var(--rv-control-compact);
-  padding: 0;
-  color: var(--rv-color-ink-muted);
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  background: transparent;
-  border: 0;
-  cursor: grab;
-  touch-action: none;
-}
-
-.lists__handle:disabled {
-  cursor: not-allowed;
-  color: var(--rv-color-ink-disabled);
 }
 
 .lists__position {

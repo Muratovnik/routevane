@@ -9,6 +9,7 @@ import { listIdentityLabels } from '@/entities/profile-composition/model/composi
 import ListPicker from '@/entities/profile-composition/ui/ListPicker.vue'
 import { useCreateProfile } from '@/features/create-profile/model/useCreateProfile'
 import { useLocale } from '@/shared/i18n/useLocale'
+import { usePageGuard } from '@/shared/model/usePageGuard'
 import type { ChoiceGroup } from '@/shared/ui/types'
 import RvButton from '@/shared/ui/RvButton.vue'
 import RvCombobox from '@/shared/ui/RvCombobox.vue'
@@ -25,6 +26,10 @@ const emit = defineEmits<{
 
 const { formatConsumers, formatNumber, t, tc, locale } = useLocale()
 const setup = useCreateProfile(props.initialList)
+usePageGuard(
+  () => setup.flowState.value === 'creating',
+  () => (setup.dirty.value ? t('create.unsaved') : ''),
+)
 
 // The one quiet status line this screen already has. A forecast that first has
 // to read a list's sources takes a few seconds, and saying so is better than
@@ -141,6 +146,7 @@ const focusFirstProblem = async (): Promise<void> => {
 }
 
 const submit = async (): Promise<void> => {
+  if (!setup.startable.value) return
   const created = await setup.create()
   if (created !== null) emit('created', created.profileID, created.targetID)
   else await focusFirstProblem()
@@ -264,6 +270,7 @@ const submit = async (): Promise<void> => {
           <!-- The same field as the name beside it, so the two captions and
                the two controls stand on the same lines. -->
           <RvField
+            v-if="setup.targets.value.length > 0"
             v-slot="{ describedBy, invalid }"
             class="create__target"
             :error="
@@ -274,29 +281,34 @@ const submit = async (): Promise<void> => {
             input-id="create-target"
             :label="t('create.target')"
           >
-            <template v-if="setup.targets.value.length > 0">
-              <RvCombobox
-                v-model="chosenTarget"
-                :described-by="describedBy"
-                :disabled="setup.busy.value"
-                :empty-label="t('create.target.noMatches')"
-                :groups="targetChoices"
-                input-id="create-target"
-                :invalid="invalid"
-                :placeholder="t('create.target.placeholder')"
-                :toggle-label="t('create.target.toggle')"
-              />
-              <p v-if="chosenForecast !== ''" class="create__forecast">
-                {{ chosenForecast }}
-              </p>
-            </template>
-            <RvStateNotice
-              v-else
-              :body="t('create.target.empty.body')"
-              :title="t('create.target.empty')"
-              tone="warning"
+            <RvCombobox
+              v-model="chosenTarget"
+              :described-by="describedBy"
+              :disabled="setup.busy.value"
+              :empty-label="t('create.target.noMatches')"
+              :groups="targetChoices"
+              input-id="create-target"
+              :invalid="invalid"
+              :placeholder="t('create.target.placeholder')"
+              :toggle-label="t('create.target.toggle')"
             />
+            <p v-if="chosenForecast !== ''" class="create__forecast">
+              {{ chosenForecast }}
+            </p>
           </RvField>
+          <RvStateNotice
+            v-else
+            class="create__target"
+            :body="t('create.target.empty.body')"
+            :title="t('create.target.empty')"
+            tone="warning"
+          >
+            <template #action>
+              <RvButton to="/settings" size="compact">{{
+                t('shell.nav.settings')
+              }}</RvButton>
+            </template>
+          </RvStateNotice>
 
           <!-- Above the act, and only while there is something to say: what
                the chosen format cannot take, what its file will wait for, and

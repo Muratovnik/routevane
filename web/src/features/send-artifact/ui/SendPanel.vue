@@ -56,6 +56,7 @@ const emit = defineEmits<{
   bound: [id: string]
   /** The device accepted the file. */
   applied: []
+  deliveryFailed: []
   imported: []
   /** A file is being applied; the panel must stay open until it answers. */
   busy: [busy: boolean]
@@ -72,10 +73,13 @@ const creatingConnection = ref(false)
 const finishConnection = async (id: string, bound: boolean): Promise<void> => {
   creatingConnection.value = false
   if (!id) return
-  await connections.initialize()
-  if (connections.compatible.value.some((device) => device.id === id))
-    connections.selectedID.value = id
+  // Registration already succeeded. Invalidate the previous destination and
+  // plan before the registry read, even if it fails or the user later chooses
+  // manual entry. A retry resolves this ID without overriding that choice.
+  connections.selectedID.value = id
+  // The sheet can close before the registry reload finishes.
   if (bound) emit('bound', id)
+  await connections.initialize()
 }
 
 // A saved connection names itself; what it reaches is the note under its name,
@@ -208,22 +212,7 @@ const attemptVisible = computed(
 )
 
 // Where the current form would send, in the shape an attempt remembers.
-const currentRecipient = computed(() => {
-  if (connections.manual.value)
-    return {
-      device: deployment.device.value.trim(),
-      username: deployment.username.value.trim(),
-      interfaceName: deployment.interfaceName.value.trim(),
-    }
-  const selected = connections.selected.value
-  return selected === null
-    ? null
-    : {
-        device: selected.address,
-        username: selected.account,
-        interfaceName: selected.interfaceName,
-      }
-})
+const currentRecipient = deployment.currentRecipient
 // The attempt's destination is stated only when it is not the one chosen now;
 // otherwise it repeats what the choice above already says.
 const recipientDiffers = computed(() => {
@@ -330,7 +319,7 @@ const failureTitle = computed(() => {
       ? 'auth.token.rejected'
       : 'send.password.rejected'
   if (
-    deployment.tokenMode.value &&
+    deployment.sentWithToken.value &&
     deployment.errorKey.value === 'error.device_auth_rejected'
   )
     return 'auth.token.rejected'
@@ -374,10 +363,28 @@ const review = async (compare = false): Promise<void> => {
   document.getElementById(fieldID(invalid))?.focus()
 }
 
+const apply = async (): Promise<void> => {
+  await deployment.apply()
+  await nextTick()
+  if (deployment.addressRefused.value)
+    document.getElementById(fieldID('address'))?.focus()
+  else if (
+    deployment.passwordNeeded.value &&
+    deployment.errorKey.value === 'error.device_auth_rejected'
+  )
+    document.getElementById(fieldID('password'))?.focus()
+}
+
 const enterAnotherPassword = async (): Promise<void> => {
   deployment.overridePassword.value = true
   await nextTick()
   document.getElementById(fieldID('password'))?.focus()
+}
+
+const returnToSaved = async (): Promise<void> => {
+  deployment.useStoredCredential()
+  await nextTick()
+  document.getElementById('send-override')?.focus()
 }
 
 watch(
@@ -388,6 +395,12 @@ watch(
       emit('busy', state === 'applying')
   },
 )
+
+// Only a confirmed attempt affects the delivery column. A refused preview
+// or an unresolved request is not a failed delivery.
+watch(deployment.outcome, (result) => {
+  if (result?.status === 'failed') emit('deliveryFailed')
+})
 
 // A new artifact invalidates a plan made for the previous one.
 watch(
@@ -468,7 +481,10 @@ onMounted(() => {
           tone="failed"
         >
           <template #action>
-            <RvButton @click="connections.initialize">
+            <RvButton
+              :disabled="deployment.busy.value || importing"
+              @click="connections.initialize"
+            >
               {{ t('action.retry') }}
             </RvButton>
           </template>
@@ -479,6 +495,7 @@ onMounted(() => {
           }}</span>
           <RvButton
             v-if="$slots.connection || embedded"
+            :disabled="deployment.busy.value || importing"
             size="compact"
             @click="
               $slots.connection
@@ -516,14 +533,16 @@ onMounted(() => {
             connections.state.value === 'ready'
           "
           size="compact"
-          :disabled="deployment.state.value === 'applying'"
+          :disabled="deployment.busy.value || importing"
           @click="creatingConnection = true"
           ><RvIcon name="plus" />{{ t('send.connection.add') }}</RvButton
         >
         <p
           v-if="
             connections.preferredUnavailable.value ||
-            (!connections.manual.value && connections.selected.value === null)
+            (connections.state.value === 'ready' &&
+              !connections.manual.value &&
+              connections.selected.value === null)
           "
           class="send__note"
         >
@@ -540,6 +559,7 @@ onMounted(() => {
           <template #default="{ describedBy, invalid }">
             <RvTextInput
               v-model="deployment.device.value"
+              aria-required="true"
               :described-by="describedBy"
               :disabled="deployment.busy.value || importing"
               :input-id="fieldID('address')"
@@ -560,6 +580,7 @@ onMounted(() => {
             <template #default="{ describedBy, invalid }">
               <RvTextInput
                 v-model="deployment.username.value"
+                aria-required="true"
                 autocomplete="username"
                 :described-by="describedBy"
                 :disabled="deployment.busy.value || importing"
@@ -586,6 +607,7 @@ onMounted(() => {
             />
             <RvButton
               v-if="savedPasswordInUse && !offerAnotherPassword"
+              id="send-override"
               :disabled="deployment.busy.value || importing"
               size="compact"
               variant="quiet"
@@ -596,6 +618,21 @@ onMounted(() => {
                   connections.selected.value?.credentialKind === 'token'
                     ? 'auth.token.override'
                     : 'send.password.override',
+                )
+              }}
+            </RvButton>
+            <RvButton
+              v-else-if="deployment.overridePassword.value"
+              :disabled="deployment.busy.value || importing"
+              size="compact"
+              variant="quiet"
+              @click="returnToSaved"
+            >
+              {{
+                t(
+                  connections.selected.value?.credentialKind === 'token'
+                    ? 'auth.token.useSaved'
+                    : 'send.password.useSaved',
                 )
               }}
             </RvButton>
@@ -619,6 +656,7 @@ onMounted(() => {
             <template #default="{ describedBy, invalid }">
               <RvTextInput
                 v-model="deployment.password.value"
+                aria-required="true"
                 :autocomplete="
                   deployment.tokenMode.value ? 'off' : 'current-password'
                 "
@@ -664,6 +702,7 @@ onMounted(() => {
           <template #default="{ describedBy, invalid }">
             <RvTextInput
               v-model="deployment.interfaceName.value"
+              aria-required="true"
               :described-by="describedBy"
               :disabled="deployment.busy.value || importing"
               :input-id="fieldID('interface')"
@@ -701,8 +740,16 @@ onMounted(() => {
         :title="t(failureTitle)"
         tone="failed"
       >
-        <template v-if="offerAnotherPassword" #action>
-          <RvButton @click="enterAnotherPassword">
+        <template
+          v-if="
+            offerAnotherPassword ||
+            (deployment.errorKey.value === 'error.connection_invalid' &&
+              !connections.manual.value &&
+              connections.state.value === 'ready')
+          "
+          #action
+        >
+          <RvButton v-if="offerAnotherPassword" @click="enterAnotherPassword">
             {{
               t(
                 connections.selected.value?.credentialKind === 'token'
@@ -710,6 +757,9 @@ onMounted(() => {
                   : 'send.password.override',
               )
             }}
+          </RvButton>
+          <RvButton v-else @click="connections.initialize">
+            {{ t('send.connection.refresh') }}
           </RvButton>
         </template>
       </RvStateNotice>
@@ -778,7 +828,7 @@ onMounted(() => {
             :loading="deployment.state.value === 'applying'"
             :loading-label="t('send.apply.busy')"
             variant="primary"
-            @click="deployment.apply"
+            @click="apply"
           >
             {{ t('send.apply') }}
           </RvButton>
@@ -927,8 +977,11 @@ onMounted(() => {
 <style scoped>
 .send {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--rv-space-8);
   width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Inside the profile's side sheet the panel stands at the inset of the
@@ -950,6 +1003,7 @@ onMounted(() => {
 
 .send__form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--rv-space-5);
   max-width: 32rem;
 }
@@ -987,6 +1041,7 @@ onMounted(() => {
 
 .send__plan {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--rv-space-4);
   justify-items: start;
 
@@ -1013,6 +1068,7 @@ onMounted(() => {
 .send__attempt,
 .send__audit {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--rv-space-3);
   max-width: 32rem;
 }
@@ -1037,6 +1093,7 @@ onMounted(() => {
 
 .send__manual {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--rv-space-3);
   padding-top: var(--rv-space-4);
   border-top: var(--rv-border-hair) solid var(--rv-color-rule);

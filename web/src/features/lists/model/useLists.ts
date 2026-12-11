@@ -383,6 +383,7 @@ export const useLists = () => {
     detachList,
     failure,
     initialize,
+    mutating,
     refresh,
     refusal,
     renameCategory,

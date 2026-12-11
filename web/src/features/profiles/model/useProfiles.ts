@@ -1,7 +1,10 @@
 import { computed, ref } from 'vue'
 
 import { insertNewestFirst } from '@/features/profiles/lib/profileOrder'
-import { usePublishedProfile } from '@/entities/profile-build/model/publishedProfile'
+import {
+  applyBuildResult,
+  usePublishedProfile,
+} from '@/entities/profile-build/model/publishedProfile'
 import { loadArtifactContent } from '@/shared/api/artifacts'
 import {
   loadCatalogCached,
@@ -69,7 +72,7 @@ export const useProfiles = () => {
   const shelving = ref('')
   // A refused archive or restore, named by the profile and the direction it
   // was asked to go.
-  const shelveFailed = ref<{ id: string; archive: boolean } | null>(null)
+  const shelveFailed = ref<{ card: ProfileCard; archive: boolean } | null>(null)
   // The profile the operator just archived, kept so the shelf can offer to put
   // it back. It is withdrawn by the next action like every other outcome.
   const justArchived = ref<ProfileCard | null>(null)
@@ -82,17 +85,26 @@ export const useProfiles = () => {
   const deleteRefusal = ref('')
   const rebuilding = ref('')
   const rebuiltID = ref('')
-  const rebuildFailedID = ref('')
+  const rebuildFailure = ref<{ id: string; outputs: OutputCard[] } | null>(null)
   const exportFormats = ref<ExportFormat[]>([])
   const exporting = ref('')
   const exportFailedID = ref('')
   const nextCursor = ref('')
   const loadingMore = ref(false)
+  // A refresh is only the first step of a rebuild. Keep the row and its
+  // outcome on this shelf until every format and the final read have settled.
+  const changingShelf = computed(
+    () =>
+      shelving.value !== '' || deleting.value !== '' || rebuilding.value !== '',
+  )
   const moreFailed = ref(false)
   // Each initial read, shelf change or archival change supersedes a pending
   // continuation. A response that no longer describes this shelf must not
   // append itself.
   let readGeneration = 0
+  // Catalog, devices and available exports belong to both shelves. Switching
+  // shelves invalidates the page request, but not these shared reads.
+  let metadataGeneration = 0
 
   // The rows of the shelf being read. Archived rows are in this one table too:
   // the filter decides which half of the library it holds.
@@ -100,7 +112,11 @@ export const useProfiles = () => {
 
   const settle = (): void => {
     state.value =
-      cards.value.length === 0 && archivedCount.value === 0 ? 'empty' : 'ready'
+      cards.value.length === 0 &&
+      archivedCount.value === 0 &&
+      nextCursor.value === ''
+        ? 'empty'
+        : 'ready'
   }
 
   // The shelf's first page. A shelf that ended up empty while the archive is
@@ -125,6 +141,7 @@ export const useProfiles = () => {
   }
 
   const initialize = async (): Promise<void> => {
+    const metadata = ++metadataGeneration
     const generation = ++readGeneration
     state.value = 'loading'
     nextCursor.value = ''
@@ -138,7 +155,7 @@ export const useProfiles = () => {
         loadExportFormats(),
         loadDevices(),
       ])
-    if (generation !== readGeneration) return
+    if (metadata !== metadataGeneration) return
     if (loadedCatalog.status === 'fulfilled') {
       catalog.value = loadedCatalog.value
     }
@@ -158,7 +175,9 @@ export const useProfiles = () => {
   // The shelf states the outcome of the last action taken on it, so each
   // action starts by withdrawing whatever the previous one reported: an earlier
   // success never stands in for a later failure.
-  const clearOutcomes = (): void => {
+  let actionRevision = 0
+  let copyRevision = 0
+  const clearOutcomes = (): number => {
     copiedID.value = ''
     copyFailedID.value = ''
     exportFailedID.value = ''
@@ -167,7 +186,8 @@ export const useProfiles = () => {
     justRestored.value = null
     justDeleted.value = null
     rebuiltID.value = ''
-    rebuildFailedID.value = ''
+    rebuildFailure.value = null
+    return ++actionRevision
   }
 
   /**
@@ -179,6 +199,7 @@ export const useProfiles = () => {
     next: ProfileShelf,
     keepOutcome = false,
   ): Promise<void> => {
+    if (!keepOutcome && changingShelf.value) return
     if (next === shelf.value && state.value !== 'failed') return
     const generation = ++readGeneration
     shelf.value = next
@@ -198,7 +219,8 @@ export const useProfiles = () => {
   // retry asks for exactly the page that did not arrive instead of sending the
   // operator back to the start of a long library.
   const loadMore = async (): Promise<boolean> => {
-    if (nextCursor.value === '' || loadingMore.value) return false
+    if (nextCursor.value === '' || loadingMore.value || changingShelf.value)
+      return false
     const generation = readGeneration
     const cursor = nextCursor.value
     loadingMore.value = true
@@ -210,6 +232,7 @@ export const useProfiles = () => {
       cards.value = [...cards.value, ...page.profiles]
       nextCursor.value = page.nextCursor
       archivedCount.value = page.archivedCount
+      settle()
       return true
     } catch {
       if (generation === readGeneration) moreFailed.value = true
@@ -247,9 +270,7 @@ export const useProfiles = () => {
   const publishedOutputs = (card: ProfileCard): OutputCard[] =>
     card.outputs.filter((output) => output.latest !== null)
 
-  // The first published output anchors the row timestamp. Copy and download
-  // choices are enumerated by the view, so several formats never collapse into
-  // an arbitrary default.
+  // The row only needs to know if a download exists. The menu names each file.
   const downloadable = (card: ProfileCard): OutputCard | null =>
     publishedOutputs(card)[0] ?? null
 
@@ -288,7 +309,7 @@ export const useProfiles = () => {
     card: ProfileCard,
     next: boolean,
   ): Promise<boolean> => {
-    if (shelving.value !== '') return false
+    if (changingShelf.value) return false
     shelving.value = card.id
     clearOutcomes()
     // The archive response changes the page split, so a continuation begun
@@ -314,12 +335,12 @@ export const useProfiles = () => {
         justRestored.value = moved
         if (shelf.value === 'archived') withdraw(card)
         else cards.value = insertNewestFirst(cards.value, moved)
-        await leaveEmptyArchive()
       }
       settle()
+      if (!next) await leaveEmptyArchive()
       return true
     } catch {
-      shelveFailed.value = { archive: next, id: card.id }
+      shelveFailed.value = { archive: next, card }
       return false
     } finally {
       shelving.value = ''
@@ -336,7 +357,7 @@ export const useProfiles = () => {
     card: ProfileCard,
     removeFromDevices = false,
   ): Promise<boolean> => {
-    if (deleting.value !== '') return false
+    if (changingShelf.value) return false
     deleting.value = card.id
     deleteFailure.value = ''
     clearOutcomes()
@@ -344,41 +365,31 @@ export const useProfiles = () => {
     loadingMore.value = false
     moreFailed.value = false
     try {
-      await deleteProfile(card.id, removeFromDevices)
-    } catch (error) {
-      deleteRefusal.value =
-        error instanceof RoutevaneAPIError ? (error.code ?? '') : ''
-      if (error instanceof RoutevaneAPIError && error.status === 404) {
+      try {
+        await deleteProfile(card.id, removeFromDevices)
+      } catch (error) {
+        deleteRefusal.value =
+          error instanceof RoutevaneAPIError ? (error.code ?? '') : ''
+        if (!(error instanceof RoutevaneAPIError && error.status === 404)) {
+          deleteFailure.value =
+            deleteRefusal.value === 'profile_not_archived'
+              ? 'notArchived'
+              : 'failed'
+          return false
+        }
         deleteFailure.value = 'gone'
-      } else if (
-        error instanceof RoutevaneAPIError &&
-        error.code === 'profile_not_archived'
-      ) {
-        deleteFailure.value = 'notArchived'
-      } else {
-        deleteFailure.value = 'failed'
-        deleting.value = ''
-        return false
       }
+      // A missing row and a confirmed deletion both return to the active
+      // shelf. Hold the dialog until that read settles, including on 404.
+      withdraw(card)
+      archivedCount.value = Math.max(0, archivedCount.value - 1)
+      justDeleted.value = card
+      settle()
+      await leaveEmptyArchive()
+      return deleteFailure.value !== 'gone'
+    } finally {
       deleting.value = ''
-      if (deleteFailure.value === 'gone') {
-        // The profile is deleted, whoever did it: the row leaves and the shelf
-        // says so rather than letting it vanish.
-        justDeleted.value = card
-        withdraw(card)
-        archivedCount.value = Math.max(0, archivedCount.value - 1)
-        settle()
-        await leaveEmptyArchive()
-      }
-      return false
     }
-    withdraw(card)
-    archivedCount.value = Math.max(0, archivedCount.value - 1)
-    justDeleted.value = card
-    deleting.value = ''
-    settle()
-    await leaveEmptyArchive()
-    return true
   }
 
   /**
@@ -399,7 +410,8 @@ export const useProfiles = () => {
     card: ProfileCard,
     output: OutputCard,
   ): Promise<void> => {
-    clearOutcomes()
+    const action = clearOutcomes()
+    const copy = ++copyRevision
     if (output.latest === null) return
     // A browser with no clipboard to write to says so on the row, instead of
     // confirming something that did not happen.
@@ -411,10 +423,11 @@ export const useProfiles = () => {
     }
     try {
       const content = await loadArtifactContent(output.latest.id)
+      if (copy !== copyRevision) return
       await target.writeText(content.text)
-      copiedID.value = card.id
+      if (action === actionRevision) copiedID.value = card.id
     } catch {
-      copyFailedID.value = card.id
+      if (action === actionRevision) copyFailedID.value = card.id
     }
   }
 
@@ -424,11 +437,11 @@ export const useProfiles = () => {
   ): Promise<void> => {
     if (exporting.value !== '') return
     exporting.value = `${card.id}:${formatID}`
-    clearOutcomes()
+    const action = clearOutcomes()
     try {
       await downloadProfileExport(card.id, formatID)
     } catch {
-      exportFailedID.value = card.id
+      if (action === actionRevision) exportFailedID.value = card.id
     } finally {
       exporting.value = ''
     }
@@ -441,15 +454,16 @@ export const useProfiles = () => {
    * previous artifact stays published.
    */
   const rebuild = async (card: ProfileCard): Promise<void> => {
-    if (rebuilding.value !== '' || !rebuildable(card)) return
+    if (changingShelf.value || !rebuildable(card)) return
     rebuilding.value = card.id
-    clearOutcomes()
-    let complete = true
+    const action = clearOutcomes()
+    const failed: OutputCard[] = []
     try {
       await refreshProfile(card.id)
       for (const output of card.outputs) {
         try {
           const built = await buildOutput(output.id)
+          applyBuildResult(output, built)
           published.publish({
             ...built,
             stale: false,
@@ -459,11 +473,11 @@ export const useProfiles = () => {
               '',
           })
         } catch {
-          complete = false
+          failed.push(output)
         }
       }
     } catch {
-      complete = false
+      failed.push(...card.outputs)
     }
     try {
       const detail = await loadProfile(card.id)
@@ -479,12 +493,12 @@ export const useProfiles = () => {
           : current,
       )
     } catch {
-      // The row keeps what it showed; the outcome below still says what the
-      // rebuild did.
+      // The row already holds every file confirmed by a successful build.
     }
     rebuilding.value = ''
-    if (complete) rebuiltID.value = card.id
-    else rebuildFailedID.value = card.id
+    if (action !== actionRevision) return
+    if (failed.length === 0) rebuiltID.value = card.id
+    else rebuildFailure.value = { id: card.id, outputs: failed }
   }
 
   return {
@@ -510,6 +524,7 @@ export const useProfiles = () => {
     justDeleted,
     justRestored,
     loadMore,
+    changingShelf,
     loadingMore,
     moreFailed,
     nextCursor,
@@ -517,7 +532,7 @@ export const useProfiles = () => {
     publishedOutputs,
     rebuild,
     rebuildable,
-    rebuildFailedID,
+    rebuildFailure,
     rebuiltID,
     rebuilding,
     removeForever,

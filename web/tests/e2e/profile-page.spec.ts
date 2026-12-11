@@ -255,6 +255,9 @@ test('the profile page guards the secret, shows the file and its diagnostics, an
   await expect(
     page.getByRole('heading', { level: 1, name: 'Chat and video' }),
   ).toBeVisible()
+  // The heading reflects the saved name immediately. Republishing finishes
+  // when the editor gives control back, even if reading the profile is slow.
+  await expect(editorNameInput).toBeEnabled()
   expect(mutations.slice(-3)).toEqual([
     {
       body: JSON.stringify({
@@ -1260,6 +1263,28 @@ test('a connection created inside Send is bound to the current format and lists 
   page,
 }) => {
   const { profileId, outputId } = await buildProfile(page, origin)
+  const headers = { Origin: origin, 'X-Routevane-Request': '1' }
+  const previousName = 'Original connection'
+  const created = await page.request.post(`${origin}/v1/devices`, {
+    headers,
+    data: {
+      name: previousName,
+      target_id: 'keenetic',
+      account: 'admin',
+      address: 'http://192.0.2.9',
+      interface: 'Wireguard0',
+    },
+  })
+  expect(created.ok()).toBe(true)
+  const { device } = (await created.json()) as { device: { id: string } }
+  const bindingURL = `${origin}/v1/outputs/${outputId}/device`
+  const bound = await page.request.post(bindingURL, {
+    headers,
+    data: { device_id: device.id },
+  })
+  expect(bound.ok()).toBe(true)
+  // Enter with the original binding loaded, even on a fragment-only link.
+  await page.goto(origin)
   await page.goto(
     `${origin}/profiles/${profileId}#tab=outputs&send=${outputId}`,
   )
@@ -1267,6 +1292,11 @@ test('a connection created inside Send is bound to the current format and lists 
     name: 'Send · Keenetic',
     exact: true,
   })
+  const recipient = sheet.getByRole('combobox', {
+    name: englishCopy('send.connection.label'),
+    exact: true,
+  })
+  await expect(recipient).toHaveText(previousName)
   await sheet
     .getByRole('button', { name: 'Add a connection', exact: true })
     .click()
@@ -1281,7 +1311,7 @@ test('a connection created inside Send is bound to the current format and lists 
   })
   // Registration committed before this bind was refused. Retry must reuse it.
   await page.route(
-    origin + '/v1/outputs/' + outputId + '/device',
+    bindingURL,
     (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }),
     { times: 1 },
   )
@@ -1303,14 +1333,53 @@ test('a connection created inside Send is bound to the current format and lists 
     form.getByText(englishCopy('send.connection.partial'), { exact: true }),
   ).toBeVisible()
   expect(registrations).toBe(1)
-  await form.getByRole('button', { name: 'Save and bind', exact: true }).click()
-  await expect(form).toBeHidden()
-  await expect(sheet).toContainText(name)
+
+  // Closing Send must not resurrect the previous binding, even if the
+  // profile refresh after a successful retry is slow and ultimately fails.
+  const profileURL = `${origin}/v1/profiles/${profileId}`
+  const refresh = Promise.withResolvers<undefined>()
+  await page.route(
+    profileURL,
+    async (route) => {
+      await refresh.promise
+      await route.fulfill({ status: 503, json: { error: 'unavailable' } })
+    },
+    { times: 1 },
+  )
+  const reopen = async (): Promise<void> => {
+    await sheet.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(sheet).toBeHidden()
+    await page
+      .getByRole('button', { name: 'Send Keenetic', exact: true })
+      .click()
+    await expect(recipient).toHaveText(name)
+  }
+  try {
+    await Promise.all([
+      page.waitForRequest(
+        (request) => request.method() === 'GET' && request.url() === profileURL,
+      ),
+      form.getByRole('button', { name: 'Save and bind', exact: true }).click(),
+    ])
+    await expect(form).toBeHidden()
+    await expect(recipient).toHaveText(name)
+    await reopen()
+  } finally {
+    refresh.resolve(undefined)
+  }
+  await expect(
+    page.getByText(englishCopy('profile.notice.reread.failed'), {
+      exact: true,
+    }),
+  ).toBeAttached()
+  await expect(recipient).toHaveText(name)
+  await reopen()
   expect(registrations).toBe(1)
   const stored = await page.request.get(`${origin}/v1/outputs/${outputId}`)
   expect(stored.ok()).toBe(true)
   const result = (await stored.json()) as { device_id: string }
   expect(result.device_id).toMatch(/^[a-f0-9]{32}$/)
+  expect(result.device_id).not.toBe(device.id)
   await page.goto(`${origin}/connections#connection=${result.device_id}`)
   await expect(
     page.getByRole('heading', { name: 'Used in profiles' }),

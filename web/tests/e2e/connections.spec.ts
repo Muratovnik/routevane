@@ -333,7 +333,9 @@ test('the device form asks only for fields the selected target needs', async ({
   // tab typed.
   await deviceField(details, 'devices.field.name').fill('Local client v2')
   await details.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('Parameters saved.')).toBeVisible()
+  await expect(
+    page.getByText('Parameters saved.', { exact: true }),
+  ).toBeVisible()
   await page.reload()
   const renamed = page.getByRole('region', {
     name: 'Local client v2',

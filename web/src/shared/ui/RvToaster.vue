@@ -90,9 +90,12 @@ const run = (notice: ShownNotice): void => {
           as-child
           :alt-text="notice.action.label"
         >
-          <RvButton size="compact" @click="run(notice)">{{
-            notice.action.label
-          }}</RvButton>
+          <RvButton
+            size="compact"
+            :disabled="notice.action.disabled"
+            @click="run(notice)"
+            >{{ notice.action.label }}</RvButton
+          >
         </ToastAction>
       </div>
       <ToastClose :aria-label="closeLabel" class="rv-toaster__close">

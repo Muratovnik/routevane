@@ -269,6 +269,13 @@ for (const language of ['en', 'ru'] as const) {
           // only mark of that, and the sentence lives in the status beside it.
           await expect(refresh).toHaveAttribute('aria-busy', 'true')
           await expect(refresh).toBeDisabled()
+          expect(
+            await page.evaluate(() => {
+              const event = new Event('beforeunload', { cancelable: true })
+              window.dispatchEvent(event)
+              return event.defaultPrevented
+            }),
+          ).toBe(true)
           await expect(refresh.getByTestId('rv-button-spinner')).toHaveCount(0)
           await expect(
             library.getByText(copy('listCard.refresh.busy'), {
@@ -328,6 +335,17 @@ for (const language of ['en', 'ru'] as const) {
           library,
           'match-two.example',
         ).boundingBox()
+        // A zero flex basis can leave room only for the magnifier. Check
+        // the usable text area, excluding both icon and clear-button padding.
+        const textWidth = await libraryFilter.evaluate((input) => {
+          const style = getComputedStyle(input)
+          return (
+            input.clientWidth -
+            parseFloat(style.paddingLeft) -
+            parseFloat(style.paddingRight)
+          )
+        })
+        expect(textWidth).toBeGreaterThanOrEqual(140)
         await libraryFilter.fill('match-two.example')
         await expect(cardRows(library)).toHaveCount(1)
         const libraryRowsBox = await libraryRows.boundingBox()

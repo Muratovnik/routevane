@@ -15,6 +15,28 @@ describe('the library default order', () => {
   beforeEach(resetLibrary)
   afterEach(restoreGlobals)
 
+  it('lets a click move a row and reset it without publishing the draft', async () => {
+    const setUnsavedComposition = vi.fn()
+    vi.stubGlobal('routevaneDesktop', { setUnsavedComposition })
+    const { keys } = stubAPI(catalogRoutes())
+    const screen = await renderLibrary('#category=communication')
+    await expect.element(screen.getByRole('table')).toBeVisible()
+    const first = screen.getByRole('rowheader').first()
+    await screen
+      .getByRole('button', { name: /Change priority of list Discord/ })
+      .click()
+    await expect
+      .element(screen.getByRole('menuitem', { name: 'Move up' }))
+      .toHaveAttribute('aria-disabled', 'true')
+    await screen.getByRole('menuitem', { name: 'Move down' }).click()
+    await expect.element(first).toHaveTextContent('Telegram')
+    expect(setUnsavedComposition).toHaveBeenLastCalledWith(true)
+    await screen.getByRole('button', { name: 'Reset order' }).click()
+    await expect.element(first).toHaveTextContent('Discord')
+    expect(setUnsavedComposition).toHaveBeenLastCalledWith(false)
+    expect(keys().filter((key) => key.startsWith('POST'))).toEqual([])
+  })
+
   it('saves the library default order without writing any profile', async () => {
     const saved = ['telegram', 'discord', 'youtube', 'steam']
     const { calls } = stubAPI({

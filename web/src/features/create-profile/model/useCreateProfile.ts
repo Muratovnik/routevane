@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import {
   applyDefaultPriority,
   cloneComposition,
+  compositionSignature,
   normalizeComposition,
   resolvedComposition,
   listIncluded,
@@ -32,6 +33,8 @@ import { useSurfacePreferences } from '@/shared/model/useSurfacePreferences'
 export type CatalogState = 'loading' | 'ready' | 'empty' | 'failed'
 export type FlowState = 'idle' | 'creating' | 'created' | 'failed'
 export type CreatedProfileSetup = { profileID: string; targetID: string }
+
+const PROFILE_NAME_LIMIT = 120
 
 /**
  * Building one profile: pick what goes in it and the first consumer it should
@@ -76,6 +79,7 @@ export const useCreateProfile = (initialList = '') => {
   const deployableIDs = ref<Set<string>>(new Set())
   const defaultPriority = ref<string[]>([])
   const priorityCustomized = ref(false)
+  const initialSelection = ref(compositionSignature(composition.value))
 
   const lists = computed<ListDetail[]>(() => catalog.value?.listDetails ?? [])
   const categories = computed<CategoryDetail[]>(
@@ -121,12 +125,38 @@ export const useCreateProfile = (initialList = '') => {
       ),
       ...selectedListIDs.value.map(titleOf),
     ]
-    return parts.join(', ')
+    const full = parts.join(', ')
+    if ([...full].length <= PROFILE_NAME_LIMIT) return full
+    // The service counts Unicode code points. Preserve the first title and
+    // count the remaining selections instead of cutting through a list name.
+    const suffix = parts.length > 1 ? ` +${parts.length - 1}` : ''
+    const first = [...(parts[0] ?? '')]
+    const room = PROFILE_NAME_LIMIT - suffix.length
+    return first.length <= room
+      ? first.join('') + suffix
+      : first
+          .slice(0, room - 1)
+          .join('')
+          .trimEnd() +
+          '…' +
+          suffix
   })
 
   watch(composition, () => {
     if (!nameEdited.value) name.value = proposedName.value
   })
+
+  // The list named by the incoming link can be recovered from that link.
+  // Only edits made here need confirmation, and a completed POST must let
+  // the parent continue to the first format's setup.
+  const dirty = computed(
+    () =>
+      flowState.value !== 'created' &&
+      ((nameEdited.value && name.value !== proposedName.value) ||
+        selectedTargetID.value !== '' ||
+        compositionSignature(composition.value, categories.value) !==
+          initialSelection.value),
+  )
 
   // A new profile starts in the library's order. Once the operator moves a row,
   // that profile owns its snapshot and later selections append through the
@@ -167,6 +197,7 @@ export const useCreateProfile = (initialList = '') => {
   // for yet, still in flight, or refused — leaves creating available.
   const blocked = computed(
     () =>
+      !forecast.pending.value &&
       selectedForecast.value !== null &&
       !selectedForecast.value.incompleteLists?.length &&
       !selectedForecast.value.fits,
@@ -203,6 +234,13 @@ export const useCreateProfile = (initialList = '') => {
   const busy = computed(
     () => flowState.value === 'creating' || flowState.value === 'created',
   )
+  watch([targets, busy], ([options, held]) => {
+    if (
+      !held &&
+      !options.some((target) => target.id === selectedTargetID.value)
+    )
+      selectedTargetID.value = ''
+  })
   // What stands in the way of storing the draft, apart from the guards above:
   // the three things a profile cannot be stored without. They are known at all
   // times and shown only once the operator has tried to create, so a form that
@@ -210,7 +248,9 @@ export const useCreateProfile = (initialList = '') => {
   const problems = computed(() => ({
     lists: resolvedListIDs.value.length === 0,
     name: name.value.trim() === '',
-    target: selectedTargetID.value === '',
+    target: !targets.value.some(
+      (target) => target.id === selectedTargetID.value,
+    ),
   }))
   const attempted = ref(false)
   const shownProblems = computed(() =>
@@ -225,7 +265,11 @@ export const useCreateProfile = (initialList = '') => {
   // Whether pressing create may act at all. A missing field is not a reason to
   // withdraw the button: pressing it states what is missing.
   const startable = computed(
-    () => catalogState.value === 'ready' && !busy.value && !blocked.value,
+    () =>
+      catalogState.value === 'ready' &&
+      targets.value.length > 0 &&
+      !busy.value &&
+      !blocked.value,
   )
   const canCreate = computed(() => startable.value && valid.value)
 
@@ -256,6 +300,10 @@ export const useCreateProfile = (initialList = '') => {
           categories.value,
           requestedList,
         )
+      initialSelection.value = compositionSignature(
+        composition.value,
+        categories.value,
+      )
       requestedList = ''
     }
     catalogState.value =
@@ -360,6 +408,7 @@ export const useCreateProfile = (initialList = '') => {
     create,
     deployable,
     defaultPriority,
+    dirty,
     flowState,
     forecastFor,
     initialize,

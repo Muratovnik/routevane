@@ -56,6 +56,34 @@ describe('ProfilesView archive', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
+  it('names the archived profile when Undo fails after the row disappeared', async () => {
+    installShelfService({
+      profiles: [live(NEWEST, 'Newest')],
+      restoreFails: true,
+    })
+    const screen = await renderShelf()
+    await menuOf(screen, 'Newest').click()
+    await screen.getByRole('menuitem', { name: 'Archive' }).click()
+    await screen.getByRole('button', { name: 'Undo' }).click()
+    await expect
+      .element(screen.getByText(/Profile Newest was not restored/))
+      .toBeVisible()
+  })
+
+  it('retires the archive undo action with its owning shelf', async () => {
+    installShelfService({ profiles: [live(NEWEST, 'Newest')] })
+    const screen = await renderShelf()
+    await menuOf(screen, 'Newest').click()
+    await screen.getByRole('menuitem', { name: 'Archive' }).click()
+    await expect
+      .element(screen.getByRole('button', { name: 'Undo' }))
+      .toBeVisible()
+    await screen.unmount()
+    expect(
+      useNotify().notices.value.some((n) => n.action?.label === 'Undo'),
+    ).toBe(false)
+  })
+
   // Archiving runs at once, so the way back is offered where the operator is
   // looking: the shelf says what moved and puts it back with one action.
   it('offers to undo an archive and puts the profile back on the shelf', async () => {
@@ -340,6 +368,7 @@ describe('ProfilesView archive', () => {
     // question then says the profile stayed, names the router's refusal in
     // the words a send uses, and reads again what is left there.
     it('says the profile stayed and why when cleaning a router stops the deletion', async () => {
+      const reread = Promise.withResolvers<undefined>()
       const surface = {
         output_id: `output-${OLD_ARCHIVED}`,
         target_id: 'keenetic-dns',
@@ -359,6 +388,7 @@ describe('ProfilesView archive', () => {
           status: 502,
         },
         deviceObjects: { device_objects: [surface], cleanable: true },
+        holdDeviceReread: reread.promise,
         profiles: [live(NEWEST, 'Newest'), archived(OLD_ARCHIVED, 'Old media')],
       })
       const screen = await renderShelf()
@@ -372,6 +402,11 @@ describe('ProfilesView archive', () => {
           screen.getByText(
             /groups and routes already sent to routers stay in place/,
           ),
+        )
+        .toBeVisible()
+      await expect
+        .element(
+          screen.getByText(/groups and routes for all formats of this profile/),
         )
         .toBeVisible()
       await screen
@@ -411,6 +446,21 @@ describe('ProfilesView archive', () => {
         call.path.endsWith('/device-objects'),
       )
       expect(reads).toHaveLength(2)
+      const remove = screen.getByRole('button', {
+        name: 'Delete permanently',
+        exact: true,
+      })
+      expect(remove.elements()).toHaveLength(0)
+      await expect
+        .element(screen.getByRole('button', { name: 'Cancel' }))
+        .toBeEnabled()
+      reread.resolve(undefined)
+      await expect.element(remove).toBeEnabled()
+      await expect
+        .element(
+          screen.getByRole('switch', { name: 'Also remove from the router' }),
+        )
+        .toHaveAttribute('aria-checked', 'true')
       expect(service.deleted()).toBe(0)
     })
 

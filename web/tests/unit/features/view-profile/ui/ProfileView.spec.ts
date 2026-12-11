@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
+import { userEvent } from 'vitest/browser'
+import { defineComponent, h } from 'vue'
+import {
+  createMemoryHistory,
+  createRouter,
+  RouterView,
+  useRoute as readRoute,
+} from 'vue-router'
 
 import {
   usePublishedProfile,
@@ -10,189 +18,13 @@ import { useLocale } from '@/shared/i18n/useLocale'
 
 import ProfileView from '@/features/view-profile/ui/ProfileView.vue'
 
-const TIMESTAMP = '2026-09-03T09:00:00Z'
+import { installFetch, TIMESTAMP } from '../support/profileService'
+
 const LOADING = 'Loading the profile…'
 const NO_ANSWER =
   'The local service did not answer. Check that Routevane is running.'
 const ERROR_ANSWER =
   'The service received the request but answered with an error. Try again.'
-
-/**
- * What the service answers for one case. Built per case rather than kept at
- * module scope, so no case can be read as the setup for the next one.
- */
-type Scenario = {
-  boundDevice: boolean
-  diagnosticsStatus: number
-  failedRebuild: boolean
-  // What the failed attempt says: its code, and the lists it names, if any.
-  failureCode: string
-  failureLists: { id: string; title: string }[]
-  fileStatus: number
-  holdRoute: Promise<void> | undefined
-  published: boolean
-  routeStatus: number
-  scheduleStatus: number
-}
-
-const defaultScenario = (): Scenario => ({
-  boundDevice: false,
-  diagnosticsStatus: 200,
-  failedRebuild: false,
-  failureCode: 'source_failed',
-  failureLists: [],
-  fileStatus: 200,
-  holdRoute: undefined,
-  published: true,
-  routeStatus: 200,
-  scheduleStatus: 503,
-})
-
-const json = (payload: unknown, status = 200) =>
-  new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-
-const routePayload = (scenario: Scenario) => ({
-  profile: {
-    id: 'profile-1',
-    name: 'Known profile',
-    lists: [],
-    categories: [],
-    exclusions: [],
-    created_at: TIMESTAMP,
-    updated_at: TIMESTAMP,
-  },
-  outputs: [
-    {
-      id: 'output-1',
-      target_id: 'keenetic',
-      target_title: 'Keenetic',
-      target_kind: 'router',
-      device_id: scenario.boundDevice ? 'device-1' : '',
-      created_at: TIMESTAMP,
-      latest: scenario.published
-        ? {
-            id: 'artifact-1',
-            snapshot_id: 'snapshot-1',
-            size_bytes: 14,
-            content_type: 'text/plain',
-            content_created_at: TIMESTAMP,
-          }
-        : null,
-      last_attempt: scenario.failedRebuild
-        ? {
-            status: 'failed',
-            code: scenario.failureCode,
-            completed_at: TIMESTAMP,
-            ...(scenario.failureLists.length > 0
-              ? { uncovered_lists: scenario.failureLists }
-              : {}),
-          }
-        : null,
-    },
-  ],
-  resolved: [],
-  missing_categories: [],
-  schedule: { interval: '', effective: 'off', follows_default: true },
-})
-
-const installFetch = (overrides: Partial<Scenario> = {}) => {
-  const scenario: Scenario = { ...defaultScenario(), ...overrides }
-  const fetchMock = vi.fn(async (input: unknown) => {
-    switch (String(input)) {
-      case '/v1/profiles/profile-1/schedule':
-        return json(
-          scenario.scheduleStatus === 200
-            ? {
-                schedule: {
-                  interval: 'daily',
-                  effective: 'daily',
-                  follows_default: false,
-                },
-              }
-            : { error: 'controlled refusal' },
-          scenario.scheduleStatus,
-        )
-      case '/v1/profiles/profile-1':
-        await scenario.holdRoute
-        return json(
-          scenario.routeStatus === 200
-            ? routePayload(scenario)
-            : { error: 'controlled refusal' },
-          scenario.routeStatus,
-        )
-      case '/v1/lists':
-        return json({ lists: [], list_details: [], categories: [] })
-      case '/v1/targets':
-        return json({ targets: [] })
-      case '/v1/deployments/targets':
-        return json({
-          targets: scenario.boundDevice
-            ? [
-                {
-                  target_id: 'keenetic',
-                  title: 'Keenetic',
-                  deployer_id: 'keenetic',
-                  requirements: {
-                    address_label: 'Device address',
-                    address_example: 'http://192.0.2.1',
-                    needs_credential: true,
-                    needs_interface: true,
-                    interface_label: 'Interface for routes',
-                  },
-                },
-              ]
-            : [],
-        })
-      case '/v1/export-formats':
-        return json({ formats: [] })
-      case '/v1/devices':
-        return json({
-          devices: scenario.boundDevice
-            ? [
-                {
-                  id: 'device-1',
-                  target_id: 'keenetic',
-                  target_title: 'Keenetic',
-                  name: 'Home router',
-                  address: 'http://192.0.2.1',
-                  account: 'admin',
-                  interface: 'Wireguard0',
-                  auto_deliver: false,
-                  deployable: true,
-                },
-              ]
-            : [],
-          secret_store_available: false,
-        })
-      case '/v1/outputs/output-1/device':
-        // The write is confirmed and the stored output changes with it, so the
-        // profile read that follows reports the device as detached.
-        scenario.boundDevice = false
-        return json({
-          output: {
-            id: 'output-1',
-            list_id: 'profile-1',
-            target_id: 'keenetic',
-            device_id: '',
-          },
-        })
-      case '/v1/artifacts/artifact-1':
-        return new Response('verified bytes', { status: scenario.fileStatus })
-      case '/v1/snapshots/snapshot-1':
-        return json(
-          { routing_plan: { rules: [], excluded: [] } },
-          scenario.diagnosticsStatus,
-        )
-      default:
-        throw new Error(`Unexpected request ${String(input)}`)
-    }
-  })
-  vi.stubGlobal('fetch', fetchMock)
-  return { fetchMock, scenario }
-}
 
 const renderRoute = (realOutputs = false) =>
   render(ProfileView, {
@@ -260,6 +92,9 @@ describe('profile screen read boundaries', () => {
     const loading = screen.getByRole('status', { name: LOADING })
     await expect.element(loading).toBeVisible()
     await expect.element(loading).toHaveAttribute('aria-busy', 'true')
+    await expect
+      .element(screen.getByRole('heading', { level: 1 }))
+      .toHaveTextContent('Profile')
     // The skeleton stands in place of a notice: nothing is reported about the
     // profile until the read has actually answered.
     expect(screen.getByRole('status').all()).toHaveLength(1)
@@ -269,6 +104,12 @@ describe('profile screen read boundaries', () => {
     await expect
       .element(screen.getByText('Profiles are unavailable'))
       .toBeVisible()
+    await expect
+      .element(screen.getByRole('heading', { level: 1 }))
+      .toBeVisible()
+    await expect
+      .element(screen.getByRole('link', { name: 'Profiles' }))
+      .toHaveAttribute('href', '/')
     await expect
       .element(screen.getByText('Profile not found'))
       .not.toBeInTheDocument()
@@ -306,6 +147,12 @@ describe('profile screen read boundaries', () => {
     const screen = await renderRoute()
 
     await expect.element(screen.getByText('Profile not found')).toBeVisible()
+    await expect
+      .element(screen.getByRole('heading', { level: 1, name: 'Profile' }))
+      .toBeVisible()
+    await expect
+      .element(screen.getByRole('link', { name: 'Profiles' }))
+      .toHaveAttribute('href', '/')
     // A profile that does not exist offers neither a retry nor anything to edit.
     expect(screen.getByRole('button').all()).toHaveLength(0)
     await expect.element(screen.getByRole('tablist')).not.toBeInTheDocument()
@@ -365,6 +212,29 @@ describe('profile screen read boundaries', () => {
     await expect
       .element(screen.getByRole('tabpanel', { name: 'Diagnostics' }))
       .toMatchTextContent('No exclusions: every rule entered the file.')
+  })
+
+  it('pairs each failed format with its own reason and keeps one retry', async () => {
+    installFetch({
+      failedRebuild: true,
+      failureCode: 'source_unavailable',
+      secondFailure: true,
+    })
+    const screen = await renderRoute()
+    const status = screen
+      .getByRole('status')
+      .filter({ hasText: 'Other format' })
+    const limited = status
+      .getByRole('listitem')
+      .filter({ hasText: 'Other format' })
+    const stale = status.getByRole('listitem').filter({ hasText: 'Keenetic' })
+    await expect.element(limited).toMatchTextContent('200 rules')
+    await expect.element(limited).not.toMatchTextContent('current data')
+    await expect.element(stale).toMatchTextContent('current data')
+    await expect.element(stale).not.toMatchTextContent('200 rules')
+    await expect
+      .element(status.getByRole('button', { name: 'Rebuild files' }))
+      .toBeVisible()
   })
 
   // A build refused for incomplete coverage names each list it could not
@@ -531,6 +401,9 @@ describe('profile menu', () => {
     await expect
       .element(screen.getByRole('menuitem', { name: /Add a format…/ }))
       .toBeVisible()
+    expect(
+      screen.getByRole('menuitem', { name: 'Export to file' }).all(),
+    ).toHaveLength(0)
     const unmarked = screen
       .getByRole('menuitem')
       .all()
@@ -672,12 +545,12 @@ describe('subscription link block', () => {
 // unsaved work, and a skeleton in their place would discard it (docs/UI.md,
 // layout stability).
 describe('profile re-read after a write', () => {
-  const renderWorkspace = () =>
+  const renderWorkspace = (realMenu = false) =>
     render(ProfileView, {
       props: { profileId: 'profile-1' },
       global: {
         stubs: {
-          RvMenu: true,
+          RvMenu: !realMenu,
           RvInfoTip: true,
           NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
         },
@@ -700,6 +573,209 @@ describe('profile re-read after a write', () => {
     fetchMock.mock.calls.filter(
       ([input]) => String(input) === '/v1/profiles/profile-1',
     ).length
+
+  it('keeps unsaved changes if archiving is cancelled', async () => {
+    const { fetchMock } = installFetch()
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    const screen = await renderWorkspace(true)
+    const name = screen.getByLabelText('Name', { exact: true })
+    await name.fill('Unsaved rename')
+    await screen
+      .getByRole('button', { name: 'Actions for profile Known profile' })
+      .click()
+    await screen.getByRole('menuitem', { name: 'Archive' }).click()
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        String(input).endsWith('/archive'),
+      ),
+    ).toBe(false)
+    await expect.element(name).toHaveValue('Unsaved rename')
+  })
+
+  it('reports the saved profile separately when refreshing its lists fails', async () => {
+    installFetch({ lists: ['music'] })
+    const screen = await renderWorkspace()
+    await screen.getByLabelText('Name', { exact: true }).fill('Renamed')
+    await screen.getByRole('button', { name: 'Save and rebuild' }).click()
+    await expect
+      .element(screen.getByRole('heading', { name: 'Renamed' }))
+      .toBeVisible()
+    await expect
+      .element(screen.getByText('Changes were not saved'))
+      .not.toBeInTheDocument()
+    await expect
+      .element(screen.getByText('Profile saved. Rebuild incomplete.'))
+      .toBeVisible()
+    await expect
+      .element(screen.getByRole('button', { name: 'Rebuild files' }))
+      .toBeVisible()
+  })
+
+  it('does not offer to remove a format before checking the routers', async () => {
+    const cleanup = Promise.withResolvers<undefined>()
+    installFetch({ holdCleanup: cleanup.promise })
+    const screen = await renderWorkspace(true)
+    await screen.getByRole('tab', { name: 'Publishing' }).click()
+    await screen.getByRole('button', { name: 'Actions for Keenetic' }).click()
+    await screen.getByRole('menuitem', { name: 'Remove format…' }).click()
+    const dialog = screen.getByRole('dialog', {
+      name: 'Remove the Keenetic format?',
+    })
+    await expect
+      .element(dialog.getByText('Checking what the format left on routers…'))
+      .toBeVisible()
+    const remove = dialog.getByRole('button', { name: 'Remove format' })
+    await expect
+      .element(dialog.getByRole('button', { name: 'Cancel' }))
+      .toBeEnabled()
+    expect(remove.all()).toHaveLength(0)
+    cleanup.resolve(undefined)
+    await expect
+      .element(dialog.getByText(/Deleting leaves them as they are/))
+      .toBeVisible()
+    await expect.element(remove).toBeEnabled()
+  })
+
+  it.each(['profile', 'catalog'])(
+    'resumes first format setup once after retrying the %s',
+    async (failure) => {
+      const adding = Promise.withResolvers<undefined>()
+      const { scenario, fetchMock } = installFetch({
+        holdAdd: adding.promise,
+        routeStatus: failure === 'profile' ? 503 : 200,
+        catalogStatus: failure === 'catalog' ? 503 : 200,
+      })
+      vi.stubGlobal('useRoute', () => ({ hash: '#setup=singbox&tab=outputs' }))
+      const screen = await renderWorkspace()
+      const retry = screen.getByRole('button', { name: 'Retry' })
+      await expect.element(retry).toBeVisible()
+      scenario.routeStatus = 200
+      scenario.catalogStatus = 200
+      await retry.click()
+      await expect
+        .poll(
+          () =>
+            fetchMock.mock.calls.filter(
+              ([url]) => url === '/v1/profiles/profile-1/outputs',
+            ).length,
+        )
+        .toBe(1)
+      await expect
+        .element(screen.getByText(/Building the rules for sing-box/))
+        .toBeVisible()
+      adding.resolve(undefined)
+    },
+  )
+
+  it('names the format being added manually', async () => {
+    const adding = Promise.withResolvers<undefined>()
+    installFetch({ holdAdd: adding.promise })
+    const screen = await renderWorkspace()
+    await screen.getByRole('tab', { name: 'Publishing' }).click()
+    await screen
+      .getByRole('tabpanel', { name: 'Publishing' })
+      .getByRole('button', { name: 'Add a format' })
+      .click()
+    await screen.getByRole('option', { name: /sing-box/ }).click()
+    await expect
+      .element(screen.getByText('Preparing the format…'))
+      .toBeVisible()
+    expect(
+      screen.getByText(/Building the rules for sing-box/).all(),
+    ).toHaveLength(1)
+    adding.resolve(undefined)
+    await expect
+      .element(screen.getByText('Format added. File not built.'))
+      .toBeVisible()
+    await expect
+      .element(screen.getByText('Changes were not saved'))
+      .not.toBeInTheDocument()
+  })
+
+  it('keeps the send sheet through Back and page navigation until applying finishes', async () => {
+    const refresh = Promise.withResolvers<undefined>()
+    const { fetchMock } = installFetch({
+      boundDevice: true,
+      holdRefresh: refresh.promise,
+    })
+    const host = defineComponent({
+      setup: () => () =>
+        h(
+          ProfileView,
+          { profileId: 'profile-1' },
+          {
+            send: ({ busy }: { busy: (value: boolean) => void }) => [
+              h('button', { onClick: () => busy(true) }, 'Begin apply'),
+              h('button', { onClick: () => busy(false) }, 'Finish apply'),
+            ],
+          },
+        ),
+    })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/profile', component: host },
+        { path: '/', component: defineComponent({ render: () => h('div') }) },
+      ],
+    })
+    vi.stubGlobal('useRouter', () => router)
+    vi.stubGlobal('useRoute', readRoute)
+    await router.push('/profile')
+    const screen = await render(RouterView, {
+      global: {
+        plugins: [router],
+        stubs: {
+          ProfileEditor: true,
+          OutputsPanel: true,
+          RvInfoTip: true,
+          NuxtLink: true,
+        },
+      },
+    })
+    await expect
+      .element(screen.getByRole('heading', { name: 'Known profile' }))
+      .toBeVisible()
+    const send = '/profile#send=output-1'
+    const actions = screen.getByRole('button', {
+      name: 'Actions for profile Known profile',
+    })
+    await actions.click()
+    await screen.getByRole('menuitem', { name: 'Rebuild files' }).click()
+    await expect
+      .poll(() =>
+        fetchMock.mock.calls.some(
+          ([url]) => url === '/v1/profiles/profile-1/refresh',
+        ),
+      )
+      .toBe(true)
+    await actions.click()
+    await expect
+      .element(screen.getByRole('menuitem', { name: 'Send', exact: true }))
+      .toHaveAttribute('aria-disabled', 'true')
+    await userEvent.keyboard('{Escape}')
+    await router.push(send)
+    expect(router.currentRoute.value.fullPath).toBe('/profile')
+    await expect.element(screen.getByRole('dialog')).not.toBeInTheDocument()
+    refresh.resolve(undefined)
+    await expect.element(screen.getByText('Rebuild incomplete')).toBeVisible()
+    await router.push(send)
+    await screen.getByRole('button', { name: 'Begin apply' }).click()
+    const back = Promise.withResolvers<undefined>()
+    const stop = router.afterEach(() => back.resolve(undefined))
+    router.back()
+    await back.promise
+    stop()
+    expect(router.currentRoute.value.fullPath).toBe(send)
+    await router.push('/')
+    expect(router.currentRoute.value.fullPath).toBe(send)
+    await screen.getByRole('button', { name: 'Finish apply' }).click()
+    await router.push('/profile')
+    await expect.element(screen.getByRole('dialog')).not.toBeInTheDocument()
+    await router.push('/')
+    expect(router.currentRoute.value.fullPath).toBe('/')
+  })
 
   it('keeps an unsaved rename on Contents while a device change on Publishing re-reads the profile', async () => {
     const { fetchMock, scenario } = installFetch({ boundDevice: true })

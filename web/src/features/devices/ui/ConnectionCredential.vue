@@ -2,10 +2,11 @@
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 
 import {
-  passwordRefusalKey,
+  credentialRefusalKey,
   passwordRefused,
 } from '@/features/devices/lib/deviceFailure'
 import { keepFocus } from '@/features/devices/lib/keepFocus'
+import { useCredentialNotice } from '@/features/devices/model/useCredentialNotice'
 import type { DevicesModel } from '@/features/devices/model/useDevices'
 import type { DeviceCard } from '@/shared/api/devices'
 import { useLocale } from '@/shared/i18n/useLocale'
@@ -32,11 +33,13 @@ const props = defineProps<{
   connection: DeviceCard
   supportsToken?: boolean
   devices: DevicesModel
+  destinationChanged: boolean
   /** What the target's deployer calls the password, in the reader's language. */
   label: string
 }>()
 
-const { t, tor } = useLocale()
+const { t } = useLocale()
+const { announceCheck } = useCredentialNotice()
 const { notify } = useNotify()
 const headingID = useId()
 const fieldID = useId()
@@ -60,25 +63,41 @@ watch(password, () => {
 const replacing = ref(false)
 // Removing a password also ends automatic delivery, so it asks first.
 const removing = ref(false)
+// A draft credential belongs only to the destination on which it was typed.
+watch(
+  [
+    () => props.connection.address,
+    () => props.connection.account,
+    () => props.connection.interfaceName,
+    () => props.devices.secretStoreAvailable.value,
+  ],
+  () => {
+    password.value = ''
+    refusal.value = ''
+    replacing.value = false
+    tokenMode.value = props.connection.credentialKind === 'token'
+  },
+)
 const field = useTemplateRef<InstanceType<typeof RvTextInput>>('field')
 const replace = useTemplateRef<InstanceType<typeof RvButton>>('replace')
 
 const disabled = computed(
-  () => props.devices.busy.value || props.devices.state.value === 'stale',
+  () =>
+    props.destinationChanged ||
+    props.devices.busy.value ||
+    props.devices.state.value === 'stale',
 )
 const saved = computed(() => props.connection.credentialStored)
 // Where the operating system offers no store, a password cannot be kept, and
 // the section says so instead of offering a field that could not keep one.
-const unavailable = computed(
-  () => !saved.value && !props.devices.secretStoreAvailable.value,
-)
+const unavailable = computed(() => !props.devices.secretStoreAvailable.value)
 const editing = computed(() => !saved.value || replacing.value)
 
 const focusReplace = (): HTMLElement | null =>
   (replace.value?.$el as HTMLElement | undefined) ?? null
 
 const onSave = async (): Promise<void> => {
-  if (disabled.value || password.value === '') return
+  if (disabled.value || unavailable.value || password.value === '') return
   const submitted = password.value
   password.value = ''
   const done = await keepFocus(
@@ -90,7 +109,11 @@ const onSave = async (): Promise<void> => {
   )
   if (done) {
     replacing.value = false
-    announceCheck()
+    announceCheck(
+      props.devices.credentialCheck.value,
+      tokenMode.value,
+      props.connection.interfaceName,
+    )
     return
   }
   password.value = ''
@@ -98,62 +121,9 @@ const onSave = async (): Promise<void> => {
   if (passwordRefused(failure)) {
     await nextTick()
     // Clearing the field above is a change too; the refusal is stated after it.
-    if (tokenMode.value) {
-      refusal.value =
-        failure?.code === 'device_auth_rejected'
-          ? 'auth.token.rejected'
-          : 'auth.token.invalid'
-    } else {
-      refusal.value = passwordRefusalKey(failure)
-    }
+    refusal.value = credentialRefusalKey(failure, tokenMode.value)
     field.value?.element()?.focus()
   }
-}
-
-// Saving signed in with the password (ADR 0059). What that sign-in showed is
-// said once, after the fact that the password is kept.
-const announceCheck = (): void => {
-  const check = props.devices.credentialCheck.value
-  if (check === null || check.result === 'not_applicable') {
-    notify({
-      title: t(
-        tokenMode.value ? 'auth.token.saved' : 'devices.credential.saved',
-      ),
-    })
-    return
-  }
-  if (check.result === 'verified') {
-    notify({
-      title: t(
-        tokenMode.value
-          ? 'auth.token.verified'
-          : 'devices.credential.check.verified',
-      ),
-      tone: 'ready',
-    })
-    return
-  }
-  if (check.result === 'interface_missing') {
-    notify({
-      title: t(
-        tokenMode.value ? 'auth.token.saved' : 'devices.credential.saved',
-      ),
-      body: t('devices.credential.check.interface', {
-        name: props.connection.interfaceName,
-      }),
-      tone: 'waiting',
-    })
-    return
-  }
-  notify({
-    title: t(
-      tokenMode.value
-        ? 'auth.token.unverified'
-        : 'devices.credential.check.unverified',
-    ),
-    body: tor(`error.${check.code}`, t('devices.credential.check.failed')),
-    tone: 'waiting',
-  })
 }
 
 const onRemove = async (): Promise<void> => {
@@ -195,14 +165,27 @@ const stopReplacing = async (): Promise<void> => {
     <h3 :id="headingID" class="credential__title">
       {{ t(supportsToken ? 'auth.heading' : 'devices.credential.title') }}
     </h3>
+    <p v-if="destinationChanged && !unavailable" class="credential__note">
+      {{ t('devices.destination.pending') }}
+    </p>
 
     <p v-if="unavailable" class="credential__note">
       {{
-        t(supportsToken ? 'auth.unavailable' : 'devices.credential.unavailable')
+        t(
+          saved
+            ? 'devices.credential.storeLost'
+            : supportsToken
+              ? 'auth.unavailable'
+              : 'devices.credential.unavailable',
+        )
       }}
     </p>
 
-    <form v-else-if="editing" class="credential__form" @submit.prevent="onSave">
+    <form
+      v-if="editing && !unavailable"
+      class="credential__form"
+      @submit.prevent="onSave"
+    >
       <RvSwitch
         v-if="supportsToken"
         v-model="tokenMode"
@@ -222,6 +205,7 @@ const stopReplacing = async (): Promise<void> => {
             <RvTextInput
               ref="field"
               v-model="password"
+              aria-required="true"
               autocomplete="off"
               class="credential__input"
               :described-by="describedBy"
@@ -253,7 +237,7 @@ const stopReplacing = async (): Promise<void> => {
       </p>
     </form>
 
-    <template v-else>
+    <template v-else-if="saved">
       <div class="credential__row">
         <RvFact
           :label="
@@ -261,7 +245,10 @@ const stopReplacing = async (): Promise<void> => {
           "
         />
         <span class="credential__actions">
-          <RvButton ref="replace" :disabled="disabled" @click="startReplacing"
+          <RvButton
+            ref="replace"
+            :disabled="disabled || unavailable"
+            @click="startReplacing"
             ><RvIcon name="edit" />{{
               t('devices.credential.replace')
             }}</RvButton
@@ -276,7 +263,7 @@ const stopReplacing = async (): Promise<void> => {
           >
         </span>
       </div>
-      <p class="credential__note">
+      <p v-if="!unavailable" class="credential__note">
         {{ t(tokenMode ? 'auth.token.where' : 'devices.credential.where') }}
       </p>
     </template>
@@ -308,7 +295,13 @@ const stopReplacing = async (): Promise<void> => {
         }}
       </p>
       <p v-if="connection.autoDeliver">
-        {{ t('devices.credential.removeEffect') }}
+        {{
+          t(
+            connection.credentialKind === 'token'
+              ? 'auth.token.removeEffect'
+              : 'devices.credential.removeEffect',
+          )
+        }}
       </p>
     </RvConfirmDialog>
   </section>

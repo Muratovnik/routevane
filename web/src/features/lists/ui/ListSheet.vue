@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 
 import { useLocale } from '@/shared/i18n/useLocale'
 import { useImportSources } from '../model/useImportSources'
@@ -118,6 +118,9 @@ const dialogTitle = computed(() =>
 watch(domains, () => {
   domainsError.value = ''
 })
+watch(picked, () => {
+  pickError.value = ''
+})
 watch(title, () => {
   titleError.value = ''
 })
@@ -140,6 +143,9 @@ const parsedDomains = (): string[] | null => {
   domainsError.value = ''
   return values
 }
+watch([rows, snapshot], () => {
+  if (domainsError.value) parsedDomains()
+})
 
 // Naming what is missing moves the keyboard to the first field that lacks it.
 const focusField = async (id: string): Promise<void> => {
@@ -147,9 +153,20 @@ const focusField = async (id: string): Promise<void> => {
   document.getElementById(id)?.focus()
 }
 
+const form = useTemplateRef<HTMLFormElement>('form')
+const inspect = async (): Promise<void> => {
+  await sources.inspect()
+  await nextTick()
+  // A later row can fail below the scroll fold of a long preview.
+  form.value
+    ?.querySelector('[role="alert"]')
+    ?.scrollIntoView({ block: 'nearest' })
+}
+
 const submit = async (): Promise<void> => {
   if (props.busy || reading.value) return
   if (mode.value === 'existing') {
+    if (props.existing.length === 0) return
     if (picked.value === '') {
       pickError.value = t('lists.category.pick.required')
       await focusField('library-existing-list')
@@ -190,7 +207,7 @@ const submit = async (): Promise<void> => {
     variant="panel"
     @update:open="$event === false && emit('close')"
   >
-    <form class="list-sheet" @submit.prevent="submit">
+    <form ref="form" class="list-sheet" @submit.prevent="submit">
       <RvSegmented
         v-if="categoryTitle !== null && !createdPendingAttachment"
         v-model="modeValue"
@@ -273,7 +290,7 @@ const submit = async (): Promise<void> => {
               class="list-sheet__inspect"
               :disabled="busy || reading"
               :loading="reading"
-              @click="sources.inspect"
+              @click="inspect"
               >{{
                 checked && rows.length ? t('import.recheck') : t('import.check')
               }}</RvButton
@@ -466,7 +483,9 @@ const submit = async (): Promise<void> => {
         {{ t('action.cancel') }}
       </RvButton>
       <RvButton
-        :disabled="busy || reading"
+        :disabled="
+          busy || reading || (mode === 'existing' && existing.length === 0)
+        "
         :loading="busy"
         type="button"
         variant="primary"

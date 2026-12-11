@@ -70,9 +70,17 @@ export const useImportSources = () => {
     linksError.value = ''
     results.value = new Map()
   }
+  watch(
+    entries,
+    () => {
+      if (!reading.value) fileNote.value = ''
+    },
+    { flush: 'sync' },
+  )
   watch(links, () => {
     linksError.value = ''
     const current = new Set(parsed.value.urls)
+    if (links.value.trim() === '') snapshot.value = false
     results.value = new Map(
       [...results.value].filter(([url]) => current.has(url)),
     )
@@ -112,6 +120,14 @@ export const useImportSources = () => {
   const readFile = async (file: File) => {
     if (reading.value) return
     fileNote.value = ''
+    // Appending after an invalid line would hide the new values from the
+    // preview and bypass the combined entry limit.
+    if (manual.value.invalid) {
+      fileNote.value = t('listCard.new.domains.invalid', {
+        line: manual.value.invalid,
+      })
+      return
+    }
     if (file.size > MAX_FILE_BYTES) {
       fileNote.value = t('import.largeFile')
       return

@@ -177,8 +177,19 @@ const ru: Dictionary = {
   'auth.token.remove.body':
     'Routevane удалит токен из системного хранилища. Отозвать его можно на роутере.',
   'auth.token.removed': 'Токен удалён',
+  'auth.token.willRemove': 'Сохранённый токен будет удалён.',
+  'auth.token.removeEffect': 'Удаление токена выключит и автоотправку.',
+  'auth.token.saveFailed': 'Не удалось сохранить токен в подключении.',
+  'auth.token.useSaved': 'Использовать сохранённый токен',
+  'send.password.useSaved': 'Использовать сохранённый пароль',
+  'devices.destination.pending':
+    'Сначала сохраните или отмените изменения в параметрах подключения.',
+  'devices.registered.access':
+    'Подключение сохранено. Чтобы получать обновления автоматически, сохраните пароль или токен и включите автоотправку.',
   'devices.credential.title': 'Пароль',
   'devices.credential.saved': 'Пароль сохранён',
+  'devices.credential.storeLost':
+    'Хранилище недоступно. Введите данные для входа при отправке.',
   'devices.credential.save': 'Сохранить пароль',
   'devices.credential.replace': 'Заменить',
   'devices.credential.remove': 'Удалить',
@@ -269,7 +280,7 @@ const ru: Dictionary = {
   'profiles.rebuilding': 'Пересобираем файлы профиля {name}…',
   'profiles.rebuilt': 'Файлы профиля {name} пересобраны',
   'profiles.rebuild.failed':
-    'Файлы профиля {name} не пересобраны. Опубликованные ранее файлы остались как были.',
+    'Не удалось пересобрать {formats} для профиля «{name}». Ранее опубликованные файлы этих форматов остались без изменений.',
   'profiles.archive.done': 'Профиль «{name}» перенесён в архив',
   'profiles.archive.undo': 'Вернуть',
   'profiles.restore.done': 'Профиль «{name}» возвращён из архива',
@@ -297,6 +308,8 @@ const ru: Dictionary = {
   'create.search': 'Найти список',
   'create.noMatches': 'По запросу «{query}» ничего нет',
   'listPicker.empty.selected': 'Ни один список ещё не выбран.',
+  'listPicker.empty.hidden': 'В выбранных категориях нет списков из профиля.',
+  'listPicker.showAll': 'Показать все списки',
   'listPicker.empty.category': 'В выбранных категориях нет списков.',
   'listPicker.empty.none': 'Списков нет.',
   'create.target': 'Формат',
@@ -306,6 +319,7 @@ const ru: Dictionary = {
   'create.target.automatic': 'Можно настроить из Routevane',
   'create.target.manual': 'Подписка или ручная установка',
   'create.target.empty': 'Нет доступных форматов',
+  'create.unsaved': 'Уйти и потерять черновик профиля?',
   'create.target.empty.body':
     'Верните скрытый формат в настройках или добавьте его в каталог.',
   'create.forecast.of': '≈ {n} из {m} правил',
@@ -363,9 +377,12 @@ const ru: Dictionary = {
   'listPicker.filter.all': 'Все категории',
   'listPicker.future.auto': 'Новые списки: автоматически',
   'listPicker.future.manual': 'Новые списки: вручную',
-  'listPicker.future.enable': 'Автоматически включать новые списки категории',
-  'listPicker.future.disable': 'Выбирать новые списки вручную',
-  'listPicker.follow': 'Следовать категории «{category}»',
+  'listPicker.future.enable': 'Выбрать все текущие и будущие списки',
+  'listPicker.future.disable': 'Сбросить выбор в категории и выбирать вручную',
+  'listPicker.follow': '{mode} · Следовать категории «{category}»',
+  'listPicker.categoryMissing':
+    'Категории «{category}» больше нет в библиотеке. Уберите её из черновика перед сохранением.',
+  'listPicker.dropMissingCategory': 'Убрать из черновика',
   'listPicker.column.list': 'Список',
   'listPicker.column.category': 'Категория',
   'listPicker.column.rules': 'Правила',
@@ -443,6 +460,7 @@ const ru: Dictionary = {
   'lists.list.remove.submit': 'Удалить',
   'lists.list.inUse': 'Список не удалён',
   'lists.priority.save': 'Сохранить порядок',
+  'lists.priority.unsaved': 'Уйти без сохранения порядка списков?',
   'lists.priority.failed': 'Порядок не сохранён',
 
   // Библиотека и составление профиля: разбор интерфейса 2026-10.
@@ -577,6 +595,8 @@ const ru: Dictionary = {
   'listCard.feed.format.domainList': 'domain-list (v2fly)',
   'listCard.feed.format.json': 'JSON-массив',
   'listCard.feed.submit': 'Добавить',
+  'listCard.feed.readFailed':
+    'Источник добавлен. Не удалось загрузить обновлённый список источников.',
   'listCard.feed.failed':
     'Фид не добавлен. Нужен корректный публичный HTTPS-адрес.',
   'listCard.feed.remove': 'Удалить',
@@ -606,6 +626,9 @@ const ru: Dictionary = {
   'listCard.import.hint':
     'Текстовый файл, JSON-массив или .bat с командами route.',
   'listCard.import.empty': 'В файле не нашлось ни одной записи.',
+  'listCard.import.partial':
+    'Импортировано {confirmed} из {total}. Осталось подтвердить ещё {remaining}.',
+  'listCard.import.retry': 'Повторить для оставшихся записей',
   'listCard.import.tooLarge':
     'Файл больше 1 МиБ. Разделите его на несколько файлов.',
   'listCard.import.skipped': {
@@ -713,6 +736,11 @@ const ru: Dictionary = {
   'profile.notice.preparing': 'Готовим формат…',
   'profile.notice.preparing.body':
     'Собираем правила для {target}. После этого появятся способы получить файл.',
+  'profile.notice.savedUnpublished': 'Профиль сохранён. Не все файлы собраны.',
+  'profile.notice.addedUnpublished': 'Формат добавлен. Файл не собран.',
+  'profile.notice.rebuildIncomplete': 'Не все файлы собраны',
+  'profile.notice.rebuildIncomplete.body':
+    'Повторите сборку. Сохранять профиль заново не нужно.',
   'profile.notice.action.failed': 'Изменения не сохранены',
   'profile.notice.action.failed.body':
     'Проверьте введённые данные и повторите. Опубликованные файлы не изменены.',
@@ -728,6 +756,8 @@ const ru: Dictionary = {
   'profile.diagnostics.loading': 'Загружаем снимок сборки…',
   'profile.diagnostics.failed': 'Диагностика недоступна',
   'profile.diagnostics.failed.body': 'Снимок сборки не прочитан.',
+  'profile.file.unpublishedFormat':
+    'В выбранном формате файл ещё не опубликован.',
   'profile.diagnostics.none': 'У этого профиля нет опубликованного файла.',
   'profile.diagnostics.perList': 'Правил по спискам',
   'profile.diagnostics.included': 'Включено',
@@ -782,7 +812,7 @@ const ru: Dictionary = {
   'profile.panel.scope': 'Формат файла',
   'profile.notice.archived': 'Профиль в архиве',
   'profile.notice.archived.body':
-    'Он не обновляется и не редактируется. Опубликованный файл и ссылка подписки продолжают работать.',
+    'В архиве профиль нельзя изменять и обновлять. Если вы уже опубликовали файлы, они и ссылки подписки останутся доступны.',
   'profile.notice.imported': 'Восстановлено из предыдущей версии',
   'profile.notice.imported.body':
     'Этот профиль перенесён из прежней версии Routevane. Его состав и подготовленный формат сохранены; при желании профиль можно переименовать или добавить другой формат.',
@@ -804,6 +834,8 @@ const ru: Dictionary = {
   'profile.overlap.unavailable': 'Добавьте формат, чтобы проверить пересечения',
   'profile.priority.move.aria':
     'Изменить приоритет списка {list}, позиция {position}',
+  'profile.priority.up': 'Переместить выше',
+  'profile.priority.down': 'Переместить ниже',
   'profile.forecast.overflow': '{target}: ≈ {count} из {max} — не вместится',
 
   'outputs.empty': 'Форматов пока нет',
@@ -819,14 +851,18 @@ const ru: Dictionary = {
   'outputs.sent.to': 'на «{device}»',
   'outputs.sent.older': 'отправлена прежняя версия',
   'outputs.sent.forgotten': 'удалённое подключение',
+  'outputs.sent.unknown': 'Имя подключения недоступно',
+  'outputs.sent.failedUnknown': '{at}, имя подключения недоступно. {reason}',
   'outputs.column.actions': 'Действия',
   'outputs.device.label': 'Подключение для {target}',
+  'outputs.device.boundUnknown': 'Имя недоступно',
   'outputs.device.none': 'Не выбрано',
   'outputs.device.ready': 'автоотправка включена',
   'outputs.device.disabled': 'автоотправка выключена',
   'outputs.device.unavailable': 'только ручная отправка',
   'outputs.device.unknown': 'автоотправка не подтверждена',
   'outputs.device.add': 'Добавить подключение',
+  'outputs.device.unconfirmed': 'Нет данных',
   'outputs.device.manual': 'Скачивание вручную',
   'outputs.download.aria': 'Скачать файл для {target}',
   'outputs.send.aria': 'Отправить: {target}',
@@ -841,12 +877,14 @@ const ru: Dictionary = {
   'send.connection.missing': 'Формат не найден',
   'send.connection.missing.body': 'В этом профиле нет такого формата.',
   'send.archived': 'Профиль в архиве, отправка недоступна',
-  'send.archived.body': 'Файл по-прежнему можно скачать на странице профиля.',
+  'send.archived.body':
+    'Чтобы отправить файл, верните профиль из архива. Если файл уже опубликован, его можно скачать на странице профиля.',
   'send.archived.back': 'К профилю',
   'send.connection.label': 'Подключение',
   'send.connection.choose': 'Выберите подключение',
   'send.connection.manual': 'Ввести данные для этой отправки',
   'send.connection.loading': 'Загружаем подключения…',
+  'send.connection.refresh': 'Обновить подключения',
   'send.connection.failed': 'Не удалось загрузить подключения',
   'send.connection.failed.body':
     'Повторите загрузку или введите данные для этой отправки.',
@@ -963,6 +1001,11 @@ const ru: Dictionary = {
     'Сначала Routevane уберёт с роутеров то, что туда отправил этот формат, и проверит результат. Удаление состоится, только если это получится на всех роутерах.',
   'cleanup.unavailable':
     'Убрать с роутера сейчас нельзя: причина указана ниже. Удаление оставит роутер как есть.',
+  'cleanup.profile.loading': 'Проверяем, что профиль отправил на роутеры…',
+  'cleanup.profile.failed':
+    'Не удалось проверить данные профиля на роутерах. При удалении профиля эти данные останутся на месте.',
+  'cleanup.profile.note':
+    'Routevane удалит с роутеров группы и маршруты всех форматов этого профиля. Профиль будет удалён только после успешной проверки на каждом роутере.',
   'cleanup.loading': 'Проверяем, что формат оставил на роутерах…',
   'cleanup.failed':
     'Не удалось узнать, что формат оставил на роутерах. Удаление оставит их как есть.',
@@ -982,7 +1025,8 @@ const ru: Dictionary = {
   'cleanup.nothing': 'своих объектов нет',
   'cleanup.blocked.connection_missing':
     'нет сохранённого подключения с этим адресом и интерфейсом',
-  'cleanup.blocked.credential_missing': 'у подключения не сохранён пароль',
+  'cleanup.blocked.credential_missing':
+    'в подключении нет сохранённых данных для входа',
   'cleanup.blocked.removal_unsupported':
     'этот формат не умеет убирать за собой',
   'cleanup.error.unavailable':
@@ -1377,8 +1421,20 @@ const en: Dictionary = {
   'auth.token.remove.body':
     'Routevane will remove the token from the system store. You can revoke it on the router.',
   'auth.token.removed': 'Token removed',
+  'auth.token.willRemove': 'The saved token will be deleted.',
+  'auth.token.removeEffect':
+    'Removing the token also turns automatic delivery off.',
+  'auth.token.saveFailed': 'The token was not saved in the connection.',
+  'auth.token.useSaved': 'Use saved token',
+  'send.password.useSaved': 'Use saved password',
+  'devices.destination.pending':
+    'Save or cancel your changes to the connection settings first.',
+  'devices.registered.access':
+    'Connection saved. To send updates automatically, save a password or token and turn on automatic delivery.',
   'devices.credential.title': 'Password',
   'devices.credential.saved': 'Password saved',
+  'devices.credential.storeLost':
+    'Credential store unavailable. Enter your sign-in details when sending.',
   'devices.credential.save': 'Save password',
   'devices.credential.replace': 'Replace',
   'devices.credential.remove': 'Remove',
@@ -1468,7 +1524,7 @@ const en: Dictionary = {
   'profiles.rebuilding': 'Rebuilding the files of profile {name}…',
   'profiles.rebuilt': 'The files of profile {name} were rebuilt',
   'profiles.rebuild.failed':
-    'The files of profile {name} were not rebuilt. Files published earlier are unchanged.',
+    'Could not rebuild {formats} for profile {name}. Any earlier files for those formats are unchanged.',
   'profiles.archive.done': 'Profile “{name}” moved to the archive',
   'profiles.archive.undo': 'Undo',
   'profiles.restore.done': 'Profile “{name}” restored from the archive',
@@ -1494,6 +1550,9 @@ const en: Dictionary = {
   'create.search': 'Find a list',
   'create.noMatches': 'Nothing matches “{query}”',
   'listPicker.empty.selected': 'No list is selected yet.',
+  'listPicker.empty.hidden':
+    'No lists in this profile match the selected categories.',
+  'listPicker.showAll': 'Show all lists',
   'listPicker.empty.category': 'The chosen categories hold no lists.',
   'listPicker.empty.none': 'There are no lists.',
   'create.target': 'Format',
@@ -1503,6 +1562,7 @@ const en: Dictionary = {
   'create.target.automatic': 'Can be configured from Routevane',
   'create.target.manual': 'Subscription or manual installation',
   'create.target.empty': 'No formats available',
+  'create.unsaved': 'Leave and discard this profile draft?',
   'create.target.empty.body':
     'Show a hidden format again in Settings, or add one to the catalog.',
   'create.forecast.of': '≈ {n} of {m} rules',
@@ -1557,10 +1617,12 @@ const en: Dictionary = {
   'listPicker.filter.all': 'All categories',
   'listPicker.future.auto': 'New lists: automatic',
   'listPicker.future.manual': 'New lists: manual',
-  'listPicker.future.enable':
-    'Automatically include new lists in this category',
-  'listPicker.future.disable': 'Select new lists manually',
-  'listPicker.follow': 'Follow “{category}”',
+  'listPicker.future.enable': 'Include all current and future lists',
+  'listPicker.future.disable': 'Clear this category and select lists manually',
+  'listPicker.follow': '{mode} · Follow “{category}”',
+  'listPicker.categoryMissing':
+    'The category “{category}” is no longer in the library. Remove it from the draft before saving.',
+  'listPicker.dropMissingCategory': 'Remove from draft',
   'listPicker.column.list': 'List',
   'listPicker.column.category': 'Category',
   'listPicker.column.rules': 'Rules',
@@ -1637,6 +1699,7 @@ const en: Dictionary = {
   'lists.list.remove.submit': 'Delete',
   'lists.list.inUse': 'The list was not deleted',
   'lists.priority.save': 'Save order',
+  'lists.priority.unsaved': 'Leave without saving the list order?',
   'lists.priority.failed': 'Order not saved',
 
   // The library and composing a profile: interface review, 2026-10.
@@ -1765,6 +1828,8 @@ const en: Dictionary = {
   'listCard.feed.format.domainList': 'domain-list (v2fly)',
   'listCard.feed.format.json': 'JSON array',
   'listCard.feed.submit': 'Add',
+  'listCard.feed.readFailed':
+    'Source added. The updated source list could not be loaded.',
   'listCard.feed.failed':
     'The feed was not added. A valid public HTTPS address is required.',
   'listCard.feed.remove': 'Remove',
@@ -1792,6 +1857,9 @@ const en: Dictionary = {
   'listCard.import.hint':
     'A plain text file, a JSON array, or a .bat of route commands.',
   'listCard.import.empty': 'The file contains no recognizable entries.',
+  'listCard.import.partial':
+    'Confirmed {confirmed} of {total} entries. Retry the remaining {remaining}.',
+  'listCard.import.retry': 'Retry remaining entries',
   'listCard.import.tooLarge':
     'The file is larger than 1 MiB. Split it into smaller files.',
   'listCard.import.skipped': {
@@ -1894,6 +1962,11 @@ const en: Dictionary = {
   'profile.notice.preparing': 'Preparing the format…',
   'profile.notice.preparing.body':
     'Building the rules for {target}. The ways to get the file will appear next.',
+  'profile.notice.savedUnpublished': 'Profile saved. Rebuild incomplete.',
+  'profile.notice.addedUnpublished': 'Format added. File not built.',
+  'profile.notice.rebuildIncomplete': 'Rebuild incomplete',
+  'profile.notice.rebuildIncomplete.body':
+    'Rebuild the files. You don’t need to save the profile again.',
   'profile.notice.action.failed': 'Changes were not saved',
   'profile.notice.action.failed.body':
     'Check the entered values and try again. Published files were not changed.',
@@ -1909,6 +1982,8 @@ const en: Dictionary = {
   'profile.diagnostics.loading': 'Loading the build snapshot…',
   'profile.diagnostics.failed': 'Diagnostics unavailable',
   'profile.diagnostics.failed.body': 'The build snapshot was not read.',
+  'profile.file.unpublishedFormat':
+    'No file has been published in the selected format yet.',
   'profile.diagnostics.none': 'This profile has no published file.',
   'profile.diagnostics.perList': 'Rules per list',
   'profile.diagnostics.included': 'Included',
@@ -1966,7 +2041,7 @@ const en: Dictionary = {
   'profile.panel.scope': 'File format',
   'profile.notice.archived': 'This profile is archived',
   'profile.notice.archived.body':
-    'It no longer updates and cannot be edited. Its published file and subscription link keep working.',
+    'You cannot edit or update this profile while it is archived. Any files and subscription links already published remain available.',
   'profile.notice.imported': 'Restored from the previous version',
   'profile.notice.imported.body':
     'This came from an earlier version of Routevane. Its contents and prepared format were preserved; you can rename it or add another format.',
@@ -1988,6 +2063,8 @@ const en: Dictionary = {
   'profile.overlap.unavailable': 'Add a format to check overlaps',
   'profile.priority.move.aria':
     'Change priority of list {list}, position {position}',
+  'profile.priority.up': 'Move up',
+  'profile.priority.down': 'Move down',
   'profile.forecast.overflow': '{target}: ≈ {count} of {max} — will not fit',
 
   'outputs.empty': 'No formats yet',
@@ -2003,14 +2080,18 @@ const en: Dictionary = {
   'outputs.sent.to': 'to “{device}”',
   'outputs.sent.older': 'an earlier file was sent',
   'outputs.sent.forgotten': 'a removed connection',
+  'outputs.sent.unknown': 'Connection name unavailable',
+  'outputs.sent.failedUnknown': '{at}, connection name unavailable. {reason}',
   'outputs.column.actions': 'Actions',
   'outputs.device.label': 'Connection for {target}',
+  'outputs.device.boundUnknown': 'Name unavailable',
   'outputs.device.none': 'None',
   'outputs.device.ready': 'automatic delivery on',
   'outputs.device.disabled': 'automatic delivery off',
   'outputs.device.unavailable': 'manual send only',
   'outputs.device.unknown': 'automatic delivery unconfirmed',
   'outputs.device.add': 'Add a connection',
+  'outputs.device.unconfirmed': 'Unknown',
   'outputs.device.manual': 'Manual download',
   'outputs.download.aria': 'Download the file for {target}',
   'outputs.send.aria': 'Send {target}',
@@ -2026,12 +2107,13 @@ const en: Dictionary = {
   'send.connection.missing.body': 'This profile does not have that format.',
   'send.archived': 'The profile is archived; sending is unavailable',
   'send.archived.body':
-    'The file can still be downloaded from the profile page.',
+    'Restore the profile before sending a file. If the file has been published, you can download it from the profile page.',
   'send.archived.back': 'Back to the profile',
   'send.connection.label': 'Connection',
   'send.connection.choose': 'Choose a connection',
   'send.connection.manual': 'Enter details for this send',
   'send.connection.loading': 'Loading connections…',
+  'send.connection.refresh': 'Refresh connections',
   'send.connection.failed': 'Connections could not be loaded',
   'send.connection.failed.body':
     'Try again or enter the details for this send.',
@@ -2147,6 +2229,11 @@ const en: Dictionary = {
     'Routevane first removes from the routers what this format sent there and checks the result. The removal goes ahead only if that succeeds on every router.',
   'cleanup.unavailable':
     'It cannot be removed from the router now; the reason is below. Deleting leaves the router as it is.',
+  'cleanup.profile.loading': 'Checking what this profile sent to routers…',
+  'cleanup.profile.failed':
+    'Could not check the profile’s data on the routers. Deleting the profile will leave that data in place.',
+  'cleanup.profile.note':
+    'Routevane removes groups and routes for all formats of this profile from the routers. It deletes the profile only after verifying the result on every router.',
   'cleanup.loading': 'Checking what the format left on routers…',
   'cleanup.failed':
     'What the format left on routers could not be read. Deleting leaves them as they are.',
@@ -2162,7 +2249,8 @@ const en: Dictionary = {
   'cleanup.nothing': 'nothing of its own',
   'cleanup.blocked.connection_missing':
     'no saved connection has this address and interface',
-  'cleanup.blocked.credential_missing': 'the connection has no saved password',
+  'cleanup.blocked.credential_missing':
+    'the connection has no saved sign-in details',
   'cleanup.blocked.removal_unsupported':
     'this format cannot remove what it sent',
   'cleanup.error.unavailable':

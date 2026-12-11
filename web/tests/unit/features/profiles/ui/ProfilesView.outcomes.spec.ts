@@ -57,7 +57,9 @@ const profile = (): Record<string, unknown> => ({
 const installService = (archive: () => Promise<Response>) => {
   const fetchMock = vi.fn((input: string, init?: RequestInit) => {
     if (input === '/v1/profile-shelf/active')
-      return Promise.resolve(json({ profiles: [profile()], next: '' }))
+      return Promise.resolve(
+        json({ profiles: [profile()], next: '', archived_count: 1 }),
+      )
     if (input === '/v1/lists')
       return Promise.resolve(
         json({ lists: [], list_details: [], categories: [] }),
@@ -142,6 +144,31 @@ describe('ProfilesView row outcomes', () => {
       .not.toBeInTheDocument()
   })
 
+  it('does not replace a later export refusal with a delayed copy success', async () => {
+    installService(() => Promise.resolve(json({ error: 'unused' }, 500)))
+    const written = Promise.withResolvers<undefined>()
+    vi.mocked(navigator.clipboard.writeText).mockReturnValueOnce(
+      written.promise,
+    )
+    const screen = await renderShelf()
+    const actions = screen.getByRole('button', { name: MENU })
+    await actions.click()
+    await screen
+      .getByRole('menuitem', { name: 'Copy contents · Keenetic' })
+      .click()
+    await expect
+      .poll(() => vi.mocked(navigator.clipboard.writeText).mock.calls.length)
+      .toBe(1)
+    await actions.click()
+    await screen.getByRole('menuitem', { name: 'Export to file' }).click()
+    await screen.getByRole('menuitem', { name: 'TXT' }).click()
+    const refusal = screen.getByText('The file was not prepared')
+    await expect.element(refusal).toBeVisible()
+    written.resolve(undefined)
+    await written.promise
+    await expect.element(refusal).toBeVisible()
+  })
+
   it('withholds archiving while one is in flight and says when it was refused', async () => {
     const held = Promise.withResolvers<Response>()
     const fetchMock = installService(() => held.promise)
@@ -150,9 +177,14 @@ describe('ProfilesView row outcomes', () => {
 
     await actions.click()
     await screen.getByRole('menuitem', { name: 'Archive' }).click()
+    const archive = screen.getByRole('button', { name: 'Archive 1' })
+    expect(archive.element()).toBeDisabled()
     await actions.click()
     await expect
       .element(screen.getByRole('menuitem', { name: 'Archive' }))
+      .toHaveAttribute('aria-disabled', 'true')
+    await expect
+      .element(screen.getByRole('menuitem', { name: 'Rebuild files' }))
       .toHaveAttribute('aria-disabled', 'true')
     await userEvent.keyboard('{Escape}')
 
@@ -160,6 +192,7 @@ describe('ProfilesView row outcomes', () => {
     await expect
       .element(screen.getByText('Profile Newest was not archived. Try again.'))
       .toBeVisible()
+    await expect.element(archive).toBeEnabled()
     // The refused profile stays on the shelf, ready for the retry it was
     // offered.
     await expect

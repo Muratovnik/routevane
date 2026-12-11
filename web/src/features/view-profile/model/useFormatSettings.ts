@@ -1,11 +1,16 @@
 import { computed, ref, watch, onScopeDispose } from 'vue'
-import { setOutputReject } from '@/shared/api/outputs'
+import { setOutputReject, type OutputCard } from '@/shared/api/outputs'
 
 import { useOutputKeepAddresses } from '@/features/view-profile/model/useOutputKeepAddresses'
 import { useOutputPrefix } from '@/features/view-profile/model/useOutputPrefix'
 
 /** What one press of Save came to for the settings together. */
 export type FormatSettingsOutcome = 'invalid' | 'unchanged' | 'saved' | 'failed'
+
+export type SavedFormatSettings = Pick<OutputCard, 'id'> &
+  Partial<
+    Pick<OutputCard, 'fqdnGroupPrefix' | 'keepAddresses' | 'fqdnRejectLists'>
+  >
 
 /**
  * The settings of one format as one draft with one Save. Save writes what
@@ -37,9 +42,8 @@ export const useFormatSettings = (
       prefix.state.value === 'saving' ||
       keepAddresses.state.value === 'saving',
   )
-  // Whether a write reached the server since the dialog was last read, so the
-  // page can read the stored values again even when a later setting was refused.
-  let wrote = false
+  // A later refusal must not hide earlier writes or commit the refused draft.
+  let confirmed: SavedFormatSettings | null = null
 
   const reset = (): void => {
     generation += 1
@@ -49,7 +53,7 @@ export const useFormatSettings = (
     savedReject = new Set(rejectDraft.value)
     prefix.reset()
     keepAddresses.reset()
-    wrote = false
+    confirmed = null
   }
 
   watch(outputID, reset)
@@ -63,11 +67,14 @@ export const useFormatSettings = (
     const prefixOutcome = await prefix.save()
     if (prefixOutcome === 'invalid' || prefixOutcome === 'failed')
       return prefixOutcome
-    if (prefixOutcome === 'saved') wrote = true
+    if (current !== generation || outputID() !== id) return 'failed'
+    if (prefixOutcome === 'saved')
+      confirmed = { id, fqdnGroupPrefix: prefix.saved.value }
     const keepOutcome = await keepAddresses.save()
     if (keepOutcome === 'failed') return 'failed'
-    if (keepOutcome === 'saved') wrote = true
     if (current !== generation || outputID() !== id) return 'failed'
+    if (keepOutcome === 'saved')
+      confirmed = { ...confirmed, id, keepAddresses: keepAddresses.saved.value }
     rejectError.value = false
     let changed = false
     try {
@@ -83,7 +90,7 @@ export const useFormatSettings = (
         }
         if (enabled) savedReject.add(key)
         else savedReject.delete(key)
-        wrote = true
+        confirmed = { ...confirmed, id, fqdnRejectLists: [...savedReject] }
         changed = true
       }
     } catch {
@@ -97,10 +104,9 @@ export const useFormatSettings = (
       : 'unchanged'
   }
 
-  /** Whether anything was written since the last call, then forgets it. */
-  const takeWrote = (): boolean => {
-    const result = wrote
-    wrote = false
+  const takeSaved = (): SavedFormatSettings | null => {
+    const result = confirmed
+    confirmed = null
     return result
   }
   return {
@@ -112,6 +118,6 @@ export const useFormatSettings = (
     reset,
     save,
     saving,
-    takeWrote,
+    takeSaved,
   }
 }

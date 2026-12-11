@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 
 import { useLocale } from '@/shared/i18n/useLocale'
 import { useSidebarCollapse } from '@/shared/model/useSidebarCollapse'
@@ -26,6 +26,12 @@ import ApplicationUpdate from '@/features/application-update/ui/ApplicationUpdat
  */
 const { locale, t } = useLocale()
 const route = useRoute()
+const content = useTemplateRef<HTMLElement>('content')
+const skipNavigation = (): void => {
+  // A native #content jump would also replace the selected tab or filter.
+  content.value?.focus({ preventScroll: true })
+  content.value?.scrollIntoView({ block: 'nearest' })
+}
 const { collapsed, toggle: toggleCollapsed } = useSidebarCollapse()
 const workspace = computed(
   () => route.path.startsWith('/profiles/') || route.path === '/lists',
@@ -124,7 +130,9 @@ const retry = async (): Promise<void> => {
       :class="{ 'shell--collapsed': collapsed }"
       data-testid="rv-shell-grid"
     >
-      <a class="shell__skip" href="#content">{{ t('shell.skip') }}</a>
+      <a class="shell__skip" href="#content" @click.prevent="skipNavigation">{{
+        t('shell.skip')
+      }}</a>
       <header class="shell__side">
         <p class="shell__product">
           <!-- Decoration beside the product name, so it is hidden from the
@@ -177,6 +185,8 @@ const retry = async (): Promise<void> => {
 
       <main
         id="content"
+        ref="content"
+        tabindex="-1"
         class="shell__main"
         :class="{ 'shell__main--workspace': workspace }"
       >
@@ -429,17 +439,16 @@ const retry = async (): Promise<void> => {
   }
 
   .shell__nav {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--rv-space-1);
     width: 100%;
   }
 
   .shell__nav-link {
-    flex: 1 1 auto;
-    justify-content: center;
-    min-height: var(--rv-control-default);
-    padding: 0 var(--rv-space-3);
+    min-width: 0;
+    min-height: var(--rv-control-touch);
+    padding: var(--rv-space-1) var(--rv-space-2);
     font-size: var(--rv-text-interface);
   }
 
@@ -573,9 +582,15 @@ const retry = async (): Promise<void> => {
     justify-content: flex-start;
   }
 
-  .shell--collapsed .shell__nav-link {
-    gap: var(--rv-space-3);
-    padding-inline: var(--rv-space-3);
+  .shell .shell__nav-link {
+    gap: var(--rv-space-2);
+    padding-inline: var(--rv-space-2);
+    white-space: normal;
+  }
+
+  .shell .shell__nav-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .shell--collapsed .shell__product,
@@ -587,6 +602,22 @@ const retry = async (): Promise<void> => {
   .shell--collapsed .shell__nav-label {
     opacity: 1;
     pointer-events: auto;
+  }
+}
+
+@container (width <= 23rem) {
+  .shell .shell__nav-link {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell__nav-icon {
+    display: none;
+  }
+}
+
+@container (34rem < width <= 40rem) {
+  .shell__nav {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 </style>

@@ -1,5 +1,5 @@
 import { useNow } from '@vueuse/core'
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import {
   addListSource,
@@ -18,7 +18,10 @@ import {
 } from '@/shared/api/http'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { sourceURL } from '@/shared/lib/sourceURL'
-import { parseDestinationList } from '@/shared/lib/destinationList'
+import {
+  parseDestinationList,
+  type DestinationList,
+} from '@/shared/lib/destinationList'
 import { libraryPageHash } from '@/shared/lib/listsHash'
 import { useDebouncedMutation } from '@/shared/model/useDebouncedMutation'
 import type { ChoiceOption } from '@/shared/ui/types'
@@ -112,7 +115,11 @@ export const useListDetail = (
   const refreshError = ref('')
   const refreshSkipped = ref(0)
   const sourceError = ref('')
+  const sourceReadFailed = ref(false)
   const importStatus = ref('')
+  const pendingImport = shallowRef<
+    (DestinationList & { confirmed: number }) | null
+  >(null)
   const addValuesOpen = ref(false)
   const addValuesDraft = ref('')
   // A refusal about the batch belongs beside the field that carries it, inside
@@ -225,6 +232,7 @@ export const useListDetail = (
   // What the card says about its sources when nothing is in flight: none at
   // all, or when they were last read and what that read changed.
   const sourceSummary = computed<FreshnessText | null>(() => {
+    if (sourceReadFailed.value) return null
     const loaded = contents.value
     if (loaded === null) return null
     if (loaded.sources.length === 0)
@@ -257,12 +265,13 @@ export const useListDetail = (
   const mutationPending = computed(
     () => entryMutations.pending.value || sourceMutations.pending.value,
   )
+  // The parent may disable the inspector during its own successful navigation.
+  // Only the card's writes need to hold that navigation here.
+  const writing = computed(
+    () => saving.value || refreshing.value || mutationPending.value,
+  )
   const dismissalBlocked = computed(
-    () =>
-      props.disabled === true ||
-      saving.value ||
-      refreshing.value ||
-      mutationPending.value,
+    () => props.disabled === true || writing.value,
   )
   const interactionBusy = computed(
     () => dismissalBlocked.value || contentsState.value === 'loading',
@@ -333,6 +342,8 @@ export const useListDetail = (
       refreshError.value = ''
       refreshSkipped.value = 0
       sourceError.value = ''
+      sourceReadFailed.value = false
+      pendingImport.value = null
       importStatus.value = ''
       addValuesOpen.value = false
       addValuesDraft.value = ''
@@ -341,6 +352,7 @@ export const useListDetail = (
       sourcesOpen.value = false
       feedOpen.value = false
       feedURL.value = ''
+      feedError.value = ''
       feedFormat.value = 'text'
       saving.value = false
       // A switch/close invalidates any request from the previous card. Keep the
@@ -375,6 +387,7 @@ export const useListDetail = (
   // applyContents lands a mutation's answer, unless the card moved on.
   const applyContents = (request: number, next: ListContents): void => {
     if (request !== contentsRequest) return
+    sourceReadFailed.value = false
     contents.value = next
     for (const row of next.rows) entryMutations.seed(row.value, row.enabled)
     for (const source of next.sources)
@@ -404,6 +417,7 @@ export const useListDetail = (
   // their latest visible value remains available to the effective projections;
   // non-pending omissions (notably a removed manual row) settle immediately.
   const reconcileMutationContents = (next: ListContents): void => {
+    sourceReadFailed.value = false
     const current = contents.value
     if (current === null) {
       contents.value = next
@@ -553,18 +567,25 @@ export const useListDetail = (
   const includeValues = async (
     listID: string,
     values: string[],
-  ): Promise<void> => {
+    start = 0,
+  ): Promise<number> => {
     const request = contentsRequest
-    let latest: ListContents | null = null
-    for (let index = 0; index < values.length; index += BATCH_LIMIT) {
-      if (request !== contentsRequest) return
-      latest = await setListValues(
-        listID,
-        values.slice(index, index + BATCH_LIMIT),
-        'include',
-      )
+    for (let index = start; index < values.length; index += BATCH_LIMIT) {
+      if (request !== contentsRequest) return index
+      let next: ListContents
+      try {
+        next = await setListValues(
+          listID,
+          values.slice(index, index + BATCH_LIMIT),
+          'include',
+        )
+      } catch (error) {
+        if (index === 0) throw error
+        return index
+      }
+      applyContents(request, next)
     }
-    if (latest !== null) applyContents(request, latest)
+    return values.length
   }
 
   const onAddValues = async (): Promise<void> => {
@@ -589,6 +610,7 @@ export const useListDetail = (
     }
     addError.value = ''
     importStatus.value = ''
+    pendingImport.value = null
     const request = contentsRequest
     saving.value = true
     try {
@@ -618,6 +640,43 @@ export const useListDetail = (
     sourcesOpen.value = open
   }
 
+  const importEntries = async (
+    id: string,
+    parsed: DestinationList,
+    start = 0,
+  ): Promise<void> => {
+    const request = contentsRequest
+    const confirmed = await includeValues(id, parsed.values, start)
+    if (request !== contentsRequest) return
+    const total = parsed.values.length
+    if (confirmed < total) {
+      pendingImport.value = { ...parsed, confirmed }
+      importStatus.value = t('listCard.import.partial', {
+        confirmed,
+        total,
+        remaining: total - confirmed,
+      })
+      return
+    }
+    pendingImport.value = null
+    importStatus.value =
+      parsed.skipped > 0 ? tc('listCard.import.skipped', parsed.skipped) : ''
+    addValuesOpen.value = false
+  }
+
+  const onRetryImport = async (): Promise<void> => {
+    const pending = pendingImport.value
+    if (!pending || !props.list || interactionBusy.value) return
+    const request = contentsRequest
+    saving.value = true
+    addError.value = ''
+    try {
+      await importEntries(props.list.id, pending, pending.confirmed)
+    } finally {
+      if (request === contentsRequest) saving.value = false
+    }
+  }
+
   // A routes file an operator already has is a set of destinations, so it is read
   // here rather than retyped. The file never leaves the browser: what is sent is
   // the destinations it named.
@@ -626,6 +685,7 @@ export const useListDetail = (
     if (list === null || interactionBusy.value) return
     addError.value = ''
     importStatus.value = ''
+    pendingImport.value = null
     if (file.size > IMPORT_BYTE_LIMIT) {
       addError.value = t('listCard.import.tooLarge')
       return
@@ -640,13 +700,7 @@ export const useListDetail = (
         addError.value = t('listCard.import.empty')
         return
       }
-      await includeValues(list.id, parsed.values)
-      if (request !== contentsRequest) return
-      // What the file could not be read for is reported on the card, beside the
-      // rows the file did land in.
-      if (parsed.skipped > 0)
-        importStatus.value = tc('listCard.import.skipped', parsed.skipped)
-      addValuesOpen.value = false
+      await importEntries(list.id, parsed)
     } catch {
       if (request === contentsRequest)
         addError.value = t('listCard.action.failed')
@@ -655,9 +709,31 @@ export const useListDetail = (
     }
   }
 
+  const readSavedSource = async (
+    id: string,
+    request: number,
+  ): Promise<void> => {
+    try {
+      applyContents(request, await loadListContents(id))
+    } catch {
+      if (request === contentsRequest) sourceReadFailed.value = true
+    }
+  }
+
+  const onRetrySourceRead = async (): Promise<void> => {
+    if (!props.list || interactionBusy.value || !sourceReadFailed.value) return
+    const request = contentsRequest
+    saving.value = true
+    try {
+      await readSavedSource(props.list.id, request)
+    } finally {
+      if (request === contentsRequest) saving.value = false
+    }
+  }
+
   const onAddFeed = async (): Promise<void> => {
     const list = props.list
-    if (list === null || interactionBusy.value) return
+    if (list === null || interactionBusy.value || sourceReadFailed.value) return
     if (feedURL.value.trim() === '') {
       feedError.value = t('listCard.feed.url.required')
       return
@@ -678,11 +754,10 @@ export const useListDetail = (
       }
       await addListSource(list.id, url ?? link, feedFormat.value)
       if (request !== contentsRequest) return
-      const loaded = await loadListContents(list.id)
-      if (request !== contentsRequest) return
-      applyContents(request, loaded)
       feedURL.value = ''
       feedOpen.value = false
+      sourceError.value = ''
+      await readSavedSource(list.id, request)
     } catch {
       if (request === contentsRequest)
         feedError.value = t('listCard.feed.failed')
@@ -760,6 +835,7 @@ export const useListDetail = (
     contentsFailure,
     contentsState,
     curating,
+    writing,
     dismissalBlocked,
     effectiveSources,
     enabledCount,
@@ -784,12 +860,15 @@ export const useListDetail = (
     onRemove,
     onRemoveSource,
     onRenameCustom,
+    onRetryImport,
     onRetryRefresh,
+    onRetrySourceRead,
     onSourcesOpenChange,
     onToggleRow,
     onToggleSource,
     openContents,
     originLabel,
+    pendingImport,
     refreshError,
     refreshing,
     refreshSkipped,
@@ -798,6 +877,7 @@ export const useListDetail = (
     saving,
     sourceCount,
     sourceError,
+    sourceReadFailed,
     sourceLabel,
     sourceMutations,
     sources,

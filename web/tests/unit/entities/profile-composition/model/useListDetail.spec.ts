@@ -125,6 +125,110 @@ it('accepts exactly 1 MiB and sends parsed entries through the normal endpoint',
   expect(model.saving.value).toBe(false)
 })
 
+it('keeps the confirmed batch and retries only the unconfirmed entries', async () => {
+  const entries = Array.from(
+    { length: 1025 },
+    (_, index) => `entry-${index}.test`,
+  )
+  const snapshot = (size: number) =>
+    json({
+      ...contents(),
+      rows: entries.slice(0, size).map((value) => ({
+        value,
+        enabled: true,
+        kind: 'domain',
+        origin: 'manual',
+      })),
+    })
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(json(contents()))
+    .mockResolvedValueOnce(snapshot(1024))
+    .mockResolvedValueOnce(json({}, 503))
+    .mockResolvedValueOnce(snapshot(1025))
+  vi.stubGlobal('fetch', fetchMock)
+  const { model } = await mount()
+  await vi.waitFor(() => expect(model.contentsState.value).toBe('ready'))
+  model.onAddValuesOpen(true)
+  model.addValuesDraft.value = 'typed.example.test'
+  await model.onImportFile(new File([entries.join('\n')], 'routes.txt'))
+
+  expect(model.enabledCount.value).toBe(1024)
+  expect(model.addValuesOpen.value).toBe(true)
+  expect(model.addValuesDraft.value).toBe('typed.example.test')
+  expect(model.importStatus.value).toBe(
+    'Confirmed 1024 of 1025 entries. Retry the remaining 1.',
+  )
+  await model.onRetryImport()
+
+  expect(fetchMock).toHaveBeenCalledTimes(4)
+  expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toEqual({
+    values: ['entry-1024.test'],
+    verdict: 'include',
+  })
+  expect(model.enabledCount.value).toBe(1025)
+  expect(model.addValuesOpen.value).toBe(false)
+  expect(model.importStatus.value).toBe('')
+})
+
+it('retries only the contents read after adding a source', async () => {
+  const url = 'https://example.test/entries.txt'
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(json(contents()))
+    .mockResolvedValueOnce(json({}))
+    .mockResolvedValueOnce(json({}, 503))
+    .mockResolvedValueOnce(
+      json({
+        ...contents(),
+        sources: [
+          { id: 'feed-1', type: 'http', url, enabled: true, custom: true },
+        ],
+      }),
+    )
+  vi.stubGlobal('fetch', fetchMock)
+  const { model } = await mount()
+  await vi.waitFor(() => expect(model.contentsState.value).toBe('ready'))
+  model.onSourcesOpenChange(true)
+  model.feedOpen.value = true
+  model.feedURL.value = url
+  await model.onAddFeed()
+
+  expect(model.feedOpen.value).toBe(false)
+  expect(model.feedURL.value).toBe('')
+  expect(model.feedError.value).toBe('')
+  expect(model.sourceReadFailed.value).toBe(true)
+  expect(model.sourceSummary.value).toBeNull()
+  await model.onRetrySourceRead()
+  expect(model.sourceReadFailed.value).toBe(false)
+  expect(model.sourceCount.value).toBe(1)
+  expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+    '/v1/lists/discord/contents',
+    '/v1/lists/discord/sources',
+    '/v1/lists/discord/contents',
+    '/v1/lists/discord/contents',
+  ])
+})
+
+it('keeps the feed address for correction if the write itself fails', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(json(contents()))
+    .mockResolvedValueOnce(json({}, 422))
+  vi.stubGlobal('fetch', fetchMock)
+  const { model } = await mount()
+  await vi.waitFor(() => expect(model.contentsState.value).toBe('ready'))
+  model.feedOpen.value = true
+  model.feedURL.value = 'https://example.test/entries.txt'
+  await model.onAddFeed()
+
+  expect(model.feedOpen.value).toBe(true)
+  expect(model.feedURL.value).toBe('https://example.test/entries.txt')
+  expect(model.feedError.value).toBe(useLocale().t('listCard.feed.failed'))
+  expect(model.sourceReadFailed.value).toBe(false)
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
 it('keeps the draft and panel after a file read failure so another file can be chosen', async () => {
   const fetchMock = vi.fn(async () => json(contents()))
   vi.stubGlobal('fetch', fetchMock)

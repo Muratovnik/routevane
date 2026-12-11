@@ -118,9 +118,9 @@ export const setCompositionCategoryReference = (
   selected: boolean,
 ): ProfileComposition => {
   const next = cloneComposition(composition)
-  const members =
-    categories.find((category) => category.id === categoryID)?.lists ?? []
-  if (members.length === 0) return normalizeComposition(next, categories)
+  const category = categories.find((entry) => entry.id === categoryID)
+  if (!category && selected) return normalizeComposition(next, categories)
+  const members = category?.lists ?? []
 
   if (selected) {
     if (!next.categories.includes(categoryID)) next.categories.push(categoryID)

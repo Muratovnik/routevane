@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { useEventListener } from '@vueuse/core'
+import { onBeforeRouteUpdate } from 'vue-router'
+import { usePageGuard } from '@/shared/model/usePageGuard'
 import AddFormat from '@/features/view-profile/ui/AddFormat.vue'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 
 import DiagnosticsPanel from '@/features/view-profile/ui/DiagnosticsPanel.vue'
 import { useDeviceCleanup } from '@/entities/device-cleanup/model/useDeviceCleanup'
@@ -14,6 +14,7 @@ import OutputsPanel from '@/features/view-profile/ui/OutputsPanel.vue'
 import { useProfileView } from '@/features/view-profile/model/useProfileView'
 import type { SendContext } from '@/features/view-profile/model/sendContext'
 import { useLocale } from '@/shared/i18n/useLocale'
+import type { OutputAttempt } from '@/shared/api/outputs'
 import type { ExportFormat } from '@/shared/api/exports'
 import { legacyImportedOrdinal } from '@/shared/lib/legacyProfile'
 import { targetIcon } from '@/shared/lib/targetIcon'
@@ -53,6 +54,7 @@ defineSlots<{
   send(props: {
     context: SendContext
     applied: () => void
+    deviceBound: (outputID: string, deviceID: string) => void
     busy: (busy: boolean) => void
   }): unknown
 }>()
@@ -88,6 +90,11 @@ const tabs = computed<TabItem[]>(() => [
 const published = computed(() =>
   view.outputs.value.some((output) => output.latest !== null),
 )
+const noFileTitle = computed(() =>
+  published.value
+    ? t('profile.file.unpublishedFormat')
+    : t('profile.diagnostics.none'),
+)
 const hasBuildFailure = computed(() => view.failedOutputs.value.length > 0)
 const buildFailure = computed(
   () =>
@@ -106,6 +113,32 @@ const firstBuildFailed = computed(
         output.lastAttempt === buildFailure.value && output.latest !== null,
     ),
 )
+
+const publicationFailureSummary = computed(() => {
+  if (view.work.value === 'saved-unpublished')
+    return t('profile.notice.savedUnpublished')
+  if (view.work.value === 'added-unpublished')
+    return t('profile.notice.addedUnpublished')
+  if (buildFailure.value !== null)
+    return firstBuildFailed.value
+      ? t('profiles.buildFailed')
+      : t('profile.notice.build.failed')
+  return view.work.value === 'failed'
+    ? t('profile.notice.rebuildIncomplete')
+    : ''
+})
+
+const publicationFailureTitle = computed(() => {
+  const title = publicationFailureSummary.value
+  const affected = view.affectedOutputs.value
+  if (affected.length > 1)
+    return view.work.value === 'saved-unpublished'
+      ? title
+      : t('profile.notice.rebuildIncomplete')
+  if (title === '' || view.outputs.value.length < 2 || !affected.length)
+    return title
+  return [title, affected.map(view.outputTitle).join(', ')].join(' — ')
+})
 
 // The header states the files' condition only while something is wrong or
 // missing. Every other state — archived, behind the catalog, partly covered,
@@ -155,15 +188,9 @@ const onLinkToggle = (open: boolean): void => {
 
 // The lists a coverage refusal names. An attempt recorded before the service
 // named them has none, and reads as the sentence alone.
-const uncoveredLists = computed(() =>
-  buildFailure.value?.code === 'partial_coverage'
-    ? buildFailure.value.uncoveredLists
-    : [],
-)
-
-const buildFailureBody = computed(() => {
-  const failure = buildFailure.value
-  if (failure === null || uncoveredLists.value.length > 0) return ''
+const failureBody = (failure: OutputAttempt | null): string => {
+  if (failure?.status !== 'failed')
+    return t('profile.notice.rebuildIncomplete.body')
   if (
     failure.code === 'rule_limit' &&
     failure.projectedRules > 0 &&
@@ -178,7 +205,19 @@ const buildFailureBody = computed(() => {
     `profile.notice.build.${failure.code}.body`,
     t('profile.notice.build.unknown.body'),
   )
-})
+}
+
+const failureDetails = computed(() =>
+  view.affectedOutputs.value.map((output) => ({
+    id: output.id,
+    name: view.outputTitle(output),
+    lists:
+      output.lastAttempt?.code === 'partial_coverage'
+        ? output.lastAttempt.uncoveredLists
+        : [],
+    reason: failureBody(output.lastAttempt),
+  })),
+)
 
 const facts = computed<Fact[]>(() => {
   const profile = view.profile.value
@@ -258,11 +297,12 @@ const technicalFacts = computed<Fact[]>(() => {
       mono: true,
       value: latest.id,
     })
-    items.push({
-      key: 'size',
-      label: t('profile.technical.size'),
-      value: formatBytes(latest.sizeBytes),
-    })
+    if (latest.sizeBytes !== null)
+      items.push({
+        key: 'size',
+        label: t('profile.technical.size'),
+        value: formatBytes(latest.sizeBytes),
+      })
     if (latest.contentType !== '') {
       items.push({
         key: 'contentType',
@@ -312,11 +352,8 @@ const outputScope = computed<string>({
   get: () => view.selectedOutputID.value,
   set: (value) => view.selectOutput(value),
 })
-const diagnosticsShown = computed(
-  () => view.snapshotID.value !== '' && view.diagnosticsState.value === 'ready',
-)
 const setupTargetTitle = computed(() =>
-  view.targetTitle(pageLocation.value.setup),
+  view.targetTitle(view.addingTargetID.value),
 )
 // The editor asks the server what the draft weighs in the formats this profile
 // already publishes, so it takes them already named for this reader.
@@ -374,10 +411,21 @@ watch(
   },
 )
 
-onMounted(async () => {
+let disposed = false
+onScopeDispose(() => {
+  disposed = true
+})
+const initializeProfile = async (): Promise<void> => {
+  const id = props.profileId
   await view.initialize()
+  if (disposed || id !== props.profileId) return
   const setupTarget = pageLocation.value.setup
-  if (view.state.value === 'ready' && setupTarget !== '') {
+  if (
+    view.state.value === 'ready' &&
+    setupTarget !== '' &&
+    !view.archived.value &&
+    view.catalog.value !== null
+  ) {
     tab.value = 'outputs'
     const existing = view.outputs.value.find(
       (output) => output.targetID === setupTarget,
@@ -389,16 +437,28 @@ onMounted(async () => {
     ) {
       if (await view.bind(setupTarget)) emit('changed')
     }
+    if (
+      disposed ||
+      id !== props.profileId ||
+      pageLocation.value.setup !== setupTarget
+    )
+      return
     await router.replace({ hash: profilePageHash({ tab: tab.value }) })
   }
   if (arrived) heading.value?.focus()
-})
+}
+onMounted(initializeProfile)
 
 // Sending a format opens over the page rather than leaving it, and the address
 // names it, so a reload or a link reopens the same send.
 const sendContext = computed<SendContext | null>(() => {
   const id = pageLocation.value.send
-  if (id === '' || view.state.value !== 'ready' || view.archived.value)
+  if (
+    id === '' ||
+    view.state.value !== 'ready' ||
+    view.archived.value ||
+    view.busy.value
+  )
     return null
   const output = view.outputs.value.find((candidate) => candidate.id === id)
   if (output === undefined || output.latest === null) return null
@@ -424,14 +484,16 @@ const sendContext = computed<SendContext | null>(() => {
 // or in an archived profile — says so once and leaves the address, so the
 // sheet does not open by itself later.
 const editor = ref<InstanceType<typeof ProfileEditor> | null>(null)
-const confirmDeparture = (): boolean =>
-  !editor.value?.dirty || window.confirm(t('profile.unsaved'))
-onBeforeRouteLeave(confirmDeparture)
-onBeforeRouteUpdate((to, from) => to.path === from.path || confirmDeparture())
-useEventListener('beforeunload', (event) => {
-  if (!editor.value?.dirty) return
-  event.preventDefault()
-  event.returnValue = true
+const sendBusy = ref(false)
+const confirmDeparture = usePageGuard(
+  () =>
+    sendBusy.value || view.busy.value || view.scheduleState.value === 'saving',
+  () => (editor.value?.dirty ? t('profile.unsaved') : ''),
+)
+onBeforeRouteUpdate((to, from) => {
+  const nextSend = parseProfilePageHash(to.hash).send
+  if (view.busy.value && nextSend !== '') return false
+  return !sendBusy.value || nextSend === parseProfilePageHash(from.hash).send
 })
 const { notify } = useNotify()
 const unsendableKey = (outputID: string): string => {
@@ -443,7 +505,8 @@ const unsendableKey = (outputID: string): string => {
 watch(
   () => [pageLocation.value.send, view.state.value, sendContext.value] as const,
   ([send, state, context]) => {
-    if (send === '' || state !== 'ready' || context !== null) return
+    if (send === '' || state !== 'ready' || context !== null || view.busy.value)
+      return
     notify({ title: t(unsendableKey(send)), tone: 'waiting' })
     void router.replace({ hash: profilePageHash({ tab: tab.value }) })
   },
@@ -451,23 +514,23 @@ watch(
 
 // An apply under way holds the sheet open: closing it would drop the answer
 // the row behind it waits for.
-const sendBusy = ref(false)
 const onSendBusy = (busy: boolean): void => {
   sendBusy.value = busy
 }
 
 const openSend = (outputID: string): void => {
+  if (view.busy.value || view.archived.value) return
   void router.push({
     hash: profilePageHash({ send: outputID, tab: tab.value }),
   })
 }
 
 const closeSend = (): void => {
-  sendBusy.value = false
+  if (sendBusy.value) return
   void router.push({ hash: profilePageHash({ tab: tab.value }) })
 }
 
-// A file the device accepted changes what the formats report about delivery.
+// The latest confirmed attempt changes the format’s delivery status.
 const onSendApplied = (): void => {
   void view.initialize()
 }
@@ -499,6 +562,7 @@ const onBind = async (targetID: string): Promise<void> => {
 }
 
 const onArchive = async (next: boolean): Promise<void> => {
+  if (next && !confirmDeparture()) return
   if (await view.setArchived(next)) emit('changed')
 }
 
@@ -509,8 +573,9 @@ const exportLabel = (format: ExportFormat): string =>
 // export, sending each format, adding one, rebuilding, and the archive. An
 // archived profile is read and exported, or brought back, and nothing else.
 const profileMenuItems = computed<MenuItem[]>(() => {
-  const items: MenuItem[] = [
-    {
+  const items: MenuItem[] = []
+  if (view.exportFormats.value.length > 0) {
+    items.push({
       children: view.exportFormats.value.map((format) => ({
         disabled: view.exporting.value !== '',
         icon: 'download' as const,
@@ -520,15 +585,15 @@ const profileMenuItems = computed<MenuItem[]>(() => {
       icon: 'download',
       key: 'export',
       label: t('profiles.menu.export'),
-    },
-  ]
+    })
+  }
   if (view.archived.value) {
     items.push({
       disabled: view.busy.value,
       icon: 'archive',
       key: 'restore',
       label: t('profiles.restore'),
-      separatorBefore: true,
+      separatorBefore: items.length > 0,
     })
     return items
   }
@@ -542,7 +607,7 @@ const profileMenuItems = computed<MenuItem[]>(() => {
       return {
         icon: targetIcon(output.targetID),
         key: `send:${output.id}`,
-        disabled: output.latest === null,
+        disabled: view.busy.value || output.latest === null,
         label:
           device === undefined
             ? format
@@ -552,6 +617,7 @@ const profileMenuItems = computed<MenuItem[]>(() => {
   if (sendItems.length > 0) {
     items.push({
       children: sendItems,
+      disabled: view.busy.value,
       icon: 'send',
       key: 'send',
       label: t('profiles.menu.send'),
@@ -642,6 +708,9 @@ const {
 // The removal stopped at a router after asking to clean them: what is left
 // there is read again and the question says the format stayed.
 const cleanupStopped = ref(false)
+const confirmationBlocked = computed(
+  () => confirming.value?.kind === 'remove' && cleanupState.value === 'loading',
+)
 
 const askConfirmation = (
   kind: 'reissue' | 'remove',
@@ -656,7 +725,7 @@ const askConfirmation = (
 
 const onConfirm = async (): Promise<void> => {
   const request = confirming.value
-  if (request === null) return
+  if (request === null || confirmationBlocked.value) return
   confirmError.value = null
   cleanupStopped.value = false
   const cleaning = request.kind === 'remove' && cleanupRequested.value
@@ -685,10 +754,38 @@ const announcedLinks = new Set<string>()
 </script>
 
 <template>
-  <section
-    :aria-labelledby="view.state.value === 'ready' ? titleID : undefined"
-    class="profile"
-  >
+  <section :aria-labelledby="titleID" class="profile">
+    <header
+      class="profile__header"
+      :class="{ 'rv-visually-hidden': view.state.value === 'loading' }"
+    >
+      <nav
+        v-if="view.state.value !== 'loading'"
+        :aria-label="t('profile.breadcrumb')"
+        class="profile__breadcrumb"
+      >
+        <NuxtLink class="profile__breadcrumb-link" to="/">
+          {{ t('profiles.title') }}
+        </NuxtLink>
+      </nav>
+      <h1 :id="titleID" ref="heading" class="profile__title" tabindex="-1">
+        {{
+          view.state.value === 'ready' ? displayName : t('profiles.column.name')
+        }}
+      </h1>
+      <div v-if="view.state.value === 'ready'" class="profile__header-tools">
+        <RvStatus
+          v-if="status !== null"
+          :label="status.label"
+          :tone="status.tone"
+        />
+        <RvMenu
+          :items="profileMenuItems"
+          :label="t('profiles.menu', { name: displayName })"
+          @select="onProfileMenu"
+        />
+      </div>
+    </header>
     <div
       v-if="view.state.value === 'loading'"
       :aria-label="t('profile.loading')"
@@ -722,11 +819,7 @@ const announcedLinks = new Set<string>()
       live
       :title="t('profile.missing')"
       tone="failed"
-    >
-      <template #action>
-        <RvButton to="/" variant="secondary">{{ t('action.back') }}</RvButton>
-      </template>
-    </RvStateNotice>
+    />
     <RvStateNotice
       v-else-if="view.state.value === 'failed'"
       :body="t(`failure.${view.failure.value}.body`)"
@@ -735,13 +828,25 @@ const announcedLinks = new Set<string>()
       tone="failed"
     >
       <template #action>
-        <RvButton @click="view.initialize">{{ t('action.retry') }}</RvButton>
+        <RvButton @click="initializeProfile">{{ t('action.retry') }}</RvButton>
       </template>
     </RvStateNotice>
 
     <template v-else>
       <RvStateNotice
-        v-if="view.catalogRefresh.state.value === 'stale'"
+        v-if="view.catalog.value === null && !view.archived.value"
+        live
+        :title="t('create.catalog.failed')"
+        tone="warning"
+      >
+        <template #action>
+          <RvButton :disabled="view.busy.value" @click="initializeProfile">{{
+            t('action.retry')
+          }}</RvButton>
+        </template>
+      </RvStateNotice>
+      <RvStateNotice
+        v-else-if="view.catalogRefresh.state.value === 'stale'"
         live
         :title="t('catalog.stale')"
         :body="t('catalog.stale.body')"
@@ -753,29 +858,6 @@ const announcedLinks = new Set<string>()
           }}</RvButton>
         </template>
       </RvStateNotice>
-
-      <header class="profile__header">
-        <nav :aria-label="t('profile.breadcrumb')" class="profile__breadcrumb">
-          <NuxtLink class="profile__breadcrumb-link" to="/">
-            {{ t('profiles.title') }}
-          </NuxtLink>
-        </nav>
-        <h1 :id="titleID" ref="heading" class="profile__title" tabindex="-1">
-          {{ displayName }}
-        </h1>
-        <div class="profile__header-tools">
-          <RvStatus
-            v-if="status !== null"
-            :label="status.label"
-            :tone="status.tone"
-          />
-          <RvMenu
-            :items="profileMenuItems"
-            :label="t('profiles.menu', { name: displayName })"
-            @select="onProfileMenu"
-          />
-        </div>
-      </header>
 
       <RvStateNotice
         v-if="importedOrdinal !== null"
@@ -808,7 +890,7 @@ const announcedLinks = new Set<string>()
         tone="busy"
       />
       <RvStateNotice
-        v-if="view.work.value === 'failed' && buildFailure === null"
+        v-if="view.work.value === 'write-failed'"
         :body="t('profile.notice.action.failed.body')"
         live
         :title="t('profile.notice.action.failed')"
@@ -837,20 +919,34 @@ const announcedLinks = new Set<string>()
         tone="warning"
       />
       <RvStateNotice
-        v-if="buildFailure !== null"
-        :body="buildFailureBody"
+        v-if="publicationFailureTitle !== ''"
         live
-        :title="
-          firstBuildFailed
-            ? t('profiles.buildFailed')
-            : t('profile.notice.build.failed')
-        "
+        :title="publicationFailureTitle"
         tone="failed"
       >
-        <template v-if="uncoveredLists.length > 0" #default>
-          <UncoveredLists :lists="uncoveredLists" />
+        <template #default>
+          <ul v-if="failureDetails.length > 1" class="profile__failures">
+            <li v-for="detail in failureDetails" :key="detail.id">
+              <strong>{{ detail.name }}</strong>
+              <UncoveredLists
+                v-if="detail.lists.length"
+                :lists="detail.lists"
+              />
+              <p v-else>{{ detail.reason }}</p>
+            </li>
+          </ul>
+          <UncoveredLists
+            v-else-if="failureDetails[0]?.lists.length"
+            :lists="failureDetails[0].lists"
+          />
+          <template v-else>{{
+            failureDetails[0]?.reason ?? failureBody(null)
+          }}</template>
         </template>
-        <template v-if="!view.archived.value" #action>
+        <template
+          v-if="!view.archived.value && view.outputs.value.length > 0"
+          #action
+        >
           <RvButton
             :disabled="view.busy.value"
             :loading="view.work.value === 'rebuilding'"
@@ -934,10 +1030,14 @@ const announcedLinks = new Set<string>()
             }"
           >
             <ProfileEditor
-              v-if="!view.archived.value && view.profile.value !== null"
+              v-if="
+                !view.archived.value &&
+                view.profile.value !== null &&
+                view.catalog.value !== null
+              "
               ref="editor"
               :busy="view.busy.value"
-              :categories="view.catalog.value?.categories ?? []"
+              :categories="view.catalog.value.categories"
               :exclusions="view.profile.value.exclusions"
               :list-domains="view.profile.value.listDomains"
               :name="displayName"
@@ -945,7 +1045,7 @@ const announcedLinks = new Set<string>()
               :priority="view.profile.value.priority"
               :selected="view.profile.value.lists"
               :selected-categories="view.profile.value.categories"
-              :lists="view.catalog.value?.listDetails ?? []"
+              :lists="view.catalog.value.listDetails"
               @remove="askConfirmation('remove', $event)"
               @save="onSave"
             >
@@ -975,6 +1075,29 @@ const announcedLinks = new Set<string>()
 
         <template #outputs>
           <div class="profile__panel">
+            <RvStateNotice
+              v-if="
+                view.requirementsUnavailable.value ||
+                view.registryUnavailable.value
+              "
+              :title="
+                t(
+                  view.requirementsUnavailable.value
+                    ? 'devices.requirements.failed'
+                    : 'send.connection.failed',
+                )
+              "
+              live
+              tone="warning"
+            >
+              <template #action>
+                <RvButton
+                  :disabled="view.busy.value"
+                  @click="view.initialize"
+                  >{{ t('action.retry') }}</RvButton
+                >
+              </template>
+            </RvStateNotice>
             <OutputsPanel
               ref="outputsPanel"
               :archived="view.archived.value"
@@ -982,6 +1105,8 @@ const announcedLinks = new Set<string>()
               :busy="view.busy.value"
               :deployable="view.deployable"
               :devices="view.devices.value"
+              :registry-unavailable="view.registryUnavailable.value"
+              :requirements-unavailable="view.requirementsUnavailable.value"
               :hidden-target-count="view.hiddenTargetCount.value"
               :lists="
                 view.resolved.value.map((id) => ({
@@ -1002,10 +1127,12 @@ const announcedLinks = new Set<string>()
               @remove="askConfirmation('remove', $event)"
               @send="openSend"
               @set-schedule="view.setSchedule"
-              @settings-saved="view.initialize"
+              @settings-saved="view.settingsSaved"
             />
             <RvStateNotice
-              v-if="view.scheduleState.value === 'failed'"
+              v-if="
+                !view.archived.value && view.scheduleState.value === 'failed'
+              "
               live
               :title="t('profile.schedule.failed')"
               :body="t('profile.schedule.failed.body')"
@@ -1043,7 +1170,7 @@ const announcedLinks = new Set<string>()
             </div>
             <RvStateNotice
               v-if="view.latest.value === null"
-              :title="t('profile.diagnostics.none')"
+              :title="noFileTitle"
               tone="waiting"
             />
             <RvStateNotice
@@ -1087,7 +1214,7 @@ const announcedLinks = new Set<string>()
         <template #diagnostics>
           <div class="profile__panel">
             <div
-              v-if="view.outputs.value.length > 1 && !diagnosticsShown"
+              v-if="view.outputs.value.length > 1"
               class="profile__panel-scope"
             >
               <label
@@ -1107,7 +1234,7 @@ const announcedLinks = new Set<string>()
             </div>
             <RvStateNotice
               v-if="view.snapshotID.value === ''"
-              :title="t('profile.diagnostics.none')"
+              :title="noFileTitle"
               tone="waiting"
             />
             <RvStateNotice
@@ -1135,26 +1262,7 @@ const announcedLinks = new Set<string>()
               :list-title="view.listTitle"
               :reason-label="reasonLabel"
               :rules="view.diagnostics.value"
-            >
-              <template v-if="view.outputs.value.length > 1" #scope>
-                <div class="profile__panel-scope">
-                  <label
-                    id="profile-diagnostics-scope-label"
-                    class="profile__panel-scope-label"
-                    for="profile-diagnostics-scope"
-                  >
-                    {{ t('profile.panel.scope') }}
-                  </label>
-                  <RvSelect
-                    v-model="outputScope"
-                    input-id="profile-diagnostics-scope"
-                    labelled-by="profile-diagnostics-scope-label"
-                    :options="outputChoices"
-                    :placeholder="t('outputs.column.target')"
-                  />
-                </div>
-              </template>
-            </DiagnosticsPanel>
+            />
           </div>
         </template>
       </RvTabs>
@@ -1162,6 +1270,7 @@ const announcedLinks = new Set<string>()
       <OutputConfirmDialog
         v-if="confirming !== null"
         v-model:open="confirmOpen"
+        :blocked="confirmationBlocked"
         :busy="
           view.work.value === 'reissuing' || view.work.value === 'removing'
         "
@@ -1194,6 +1303,7 @@ const announcedLinks = new Set<string>()
         <slot
           v-if="sendContext !== null"
           :applied="onSendApplied"
+          :device-bound="view.deviceBound"
           :busy="onSendBusy"
           :context="sendContext"
           name="send"
@@ -1204,6 +1314,18 @@ const announcedLinks = new Set<string>()
 </template>
 
 <style scoped>
+.profile__failures {
+  display: grid;
+  gap: var(--rv-space-3);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.profile__failures p {
+  margin: 0;
+}
+
 .profile {
   container: route / inline-size;
   display: flex;
@@ -1382,12 +1504,13 @@ const announcedLinks = new Set<string>()
 }
 
 @container (width <= 40rem) {
-  .profile__header {
+  .profile__header:has(.profile__header-tools > :not(:only-child)) {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .profile__header-tools {
-    margin-inline-start: 0;
+  .profile__header-tools:has(> :not(:only-child)) {
+    width: 100%;
+    justify-content: space-between;
   }
 }
 

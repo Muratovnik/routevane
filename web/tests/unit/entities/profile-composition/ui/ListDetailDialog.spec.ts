@@ -353,6 +353,25 @@ describe('ListDetailDialog', () => {
     expect(screen.emitted('include')).toBeUndefined()
   })
 
+  it('only opens source settings after the failed contents read recovers', async () => {
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(json({ error: 'offline' }, 503))
+      .mockReturnValueOnce(contentsResponse())
+    stubAPI({ 'GET /v1/lists/discord/contents': read })
+    const screen = await renderCard({ mode: 'library' })
+    const configure = screen.getByRole('button', { name: CONFIGURE })
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    await expect.element(retry).toBeVisible()
+    await expect.element(configure).toBeDisabled()
+    await retry.click()
+    await expect.element(configure).toBeEnabled()
+    await configure.click()
+    await expect
+      .element(screen.getByRole('dialog', { name: 'Automatic sources' }))
+      .toBeVisible()
+  })
+
   it('keeps manual refresh pending and does not claim a read for source-less lists', async () => {
     const held = Promise.withResolvers<Response>()
     const { keys } = stubAPI({
@@ -704,17 +723,22 @@ describe('ListDetailDialog', () => {
   // same field, so a refusal is stated under both rather than under the input
   // alone.
   it('renames a custom list from a button beside the name, with the refusal under both', async () => {
-    stubAPI({ 'GET /v1/lists/discord/contents': () => contentsResponse() })
+    const held = Promise.withResolvers<Response>()
+    stubAPI({ 'GET /v1/lists/discord/contents': () => held.promise })
     const screen = await renderCard({
       list: { ...DISCORD, custom: true },
       mode: 'library',
     })
-    await expect.element(entries(screen).first()).toBeVisible()
 
     const name = screen.getByRole('textbox', { name: 'Name' })
     const rename = screen.getByRole('button', { name: 'Rename' })
     await expect.element(rename.getByTestId('rv-icon')).toBeVisible()
 
+    await name.fill('Another name')
+    await expect.element(rename).toBeDisabled()
+    held.resolve(contentsResponse())
+    await expect.element(entries(screen).first()).toBeVisible()
+    await expect.element(rename).toBeEnabled()
     await name.fill('')
     await rename.click()
     await expect.element(screen.getByText('Name the list.')).toBeVisible()

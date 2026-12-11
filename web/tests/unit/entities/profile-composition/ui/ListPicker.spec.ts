@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import { render, type RenderResult } from 'vitest-browser-vue'
 
 import { invalidateCatalogCache } from '@/shared/api/catalog'
@@ -307,6 +307,99 @@ describe('ListPicker', () => {
     expect(screen.emitted('reorder')).toHaveLength(1)
   })
 
+  it('moves a list by clicking its handle even when its neighbour is filtered out', async () => {
+    const modelValue = {
+      ...EMPTY_COMPOSITION,
+      lists: ['discord', 'telegram', 'youtube'],
+      priority: ['discord', 'telegram', 'youtube'],
+    }
+    const screen = await renderPicker({ modelValue })
+    await screen.getByLabelText(FIND_A_LIST).fill('telegram')
+    const handle = screen.getByRole('button', {
+      name: /^Change priority of list Telegram/,
+    })
+    await handle.click()
+    await screen.getByRole('menuitem', { name: 'Move down' }).click()
+    const priority = ['discord', 'youtube', 'telegram']
+    expect(screen.emitted('reorder')).toEqual([[priority]])
+    expect(screen.emitted('update:modelValue')).toBeUndefined()
+    await screen.rerender({ modelValue: { ...modelValue, priority } })
+    await expect.element(handle).toHaveFocus()
+    await handle.click()
+    await expect
+      .element(screen.getByRole('menuitem', { name: 'Move down' }))
+      .toHaveAttribute('aria-disabled', 'true')
+    await userEvent.keyboard('{Escape}')
+    await expect.element(handle).toHaveFocus()
+    expect(screen.emitted('reorder')).toHaveLength(1)
+  })
+
+  it('drags a filtered row without opening the menu or shuffling other rows', async () => {
+    const modelValue = {
+      ...EMPTY_COMPOSITION,
+      lists: ['discord', 'telegram', 'youtube'],
+      priority: ['discord', 'youtube', 'telegram'],
+    }
+    const screen = await renderPicker({
+      modelValue,
+    })
+    await screen.getByRole('button', { name: /^Communication/ }).click()
+    const source = screen.getByRole('button', {
+      name: 'Change priority of list Discord, position 1',
+    })
+    const target = screen.getByRole('button', {
+      name: 'Change priority of list Telegram, position 3',
+    })
+    const box = target.element().getBoundingClientRect()
+    await source.dropTo(target, {
+      steps: 24,
+      targetPosition: { x: box.width / 2, y: box.height - 1 },
+    })
+
+    const priority = ['youtube', 'telegram', 'discord']
+    expect(screen.emitted('reorder')).toEqual([[priority]])
+    await expect.element(screen.getByRole('menu')).not.toBeInTheDocument()
+    await screen.rerender({ modelValue: { ...modelValue, priority } })
+    await screen.getByRole('button', { name: 'All categories' }).click()
+    expect(rowIDs(screen)).toEqual([...priority, 'steam'])
+  })
+
+  it.each(['en', 'ru'] as const)(
+    'keeps unbroken labels inside their columns in %s',
+    async (locale) => {
+      useLocale().setLocale(locale)
+      const title = 'Маршрутизация'.repeat(6)
+      const category = 'Ш'.repeat(120)
+      const screen = await renderPicker({
+        lists: [{ id: 'custom-long', title, categories: ['custom-video'] }],
+        categories: [
+          {
+            id: 'custom-video',
+            title: category,
+            lists: ['custom-long'],
+            custom: true,
+          },
+        ],
+      })
+      try {
+        for (const width of [1024, 1280, 1440]) {
+          await page.viewport(width, 640)
+          const cell = screen.getByRole('rowheader', { name: title }).element()
+          const chip = screen
+            .getByRole('button', { name: new RegExp(category) })
+            .element()
+          expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth + 1)
+          expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1)
+        }
+        await screen.getByRole('searchbox').fill('x'.repeat(200))
+        const frame = screen.getByTestId('rv-list-picker-frame').element()
+        expect(frame.scrollWidth).toBeLessThanOrEqual(frame.clientWidth + 1)
+      } finally {
+        await page.viewport(1024, 640)
+      }
+    },
+  )
+
   it('disambiguates repeated list titles in rows and overlap tags', async () => {
     const repeated = [
       { categories: [], id: 'custom-alpha', title: 'Shared' },
@@ -368,6 +461,72 @@ describe('ListPicker', () => {
     expect(rowIDs(screen)).toHaveLength(4)
   })
 
+  it('can follow an empty category and stop following it before it gains lists', async () => {
+    const screen = await renderPicker({
+      categories: [{ ...CATEGORIES[0]!, lists: [] }],
+      modelValue: { ...EMPTY_COMPOSITION, lists: ['steam'] },
+    })
+    await screen.getByRole('button', { name: /^Communication/ }).click()
+    const follow = screen.getByRole('button', {
+      name: /^New lists: (?:automatic|manual) · Follow “Communication”$/,
+    })
+    await follow.click()
+    await screen
+      .getByRole('menuitem', {
+        name: 'Include all current and future lists',
+      })
+      .click()
+    expect(lastModel(screen)).toMatchObject({
+      categories: ['communication'],
+      lists: ['steam'],
+    })
+    await screen.rerender({ modelValue: lastModel(screen) })
+    await expect
+      .element(follow)
+      .toHaveAccessibleName('New lists: automatic · Follow “Communication”')
+    await follow.click()
+    await screen
+      .getByRole('menuitem', {
+        name: 'Clear this category and select lists manually',
+      })
+      .click()
+    expect(lastModel(screen)).toMatchObject({
+      categories: [],
+      lists: ['steam'],
+    })
+  })
+
+  it('asks before dropping a category removed during editing and keeps unrelated selections', async () => {
+    const screen = await renderPicker({
+      modelValue: {
+        ...EMPTY_COMPOSITION,
+        lists: ['steam'],
+        categories: ['communication', 'video'],
+        exclusions: ['telegram'],
+        priority: ['steam', 'discord', 'youtube'],
+      },
+    })
+    await screen.getByRole('button', { name: /^Communication/ }).click()
+    await screen.rerender({
+      categories: CATEGORIES.filter(({ id }) => id !== 'communication'),
+    })
+    await expect
+      .element(screen.getByText(/Communication.*no longer in the library/))
+      .toBeVisible()
+    expect(screen.emitted('update:modelValue')).toBeUndefined()
+    const remove = screen.getByRole('button', { name: 'Remove from draft' })
+    await remove.click()
+    expect(lastModel(screen)).toMatchObject({
+      categories: ['video'],
+      exclusions: [],
+      lists: ['steam'],
+      priority: ['steam', 'youtube'],
+    })
+    await screen.rerender({ modelValue: lastModel(screen) })
+    await expect.element(remove).not.toBeInTheDocument()
+    expect(chosenCount(screen)).toBe(2)
+  })
+
   it('filters by category and exposes a separate live category reference', async () => {
     const screen = await renderPicker()
 
@@ -377,14 +536,14 @@ describe('ListPicker', () => {
     // Following the category is a standing instruction, stated on its own
     // control rather than mixed into the rows.
     const follow = screen.getByRole('button', {
-      name: 'Follow “Communication”',
+      name: /^New lists: (?:automatic|manual) · Follow “Communication”$/,
     })
     await expect.element(follow).toMatchTextContent('New lists: manual')
 
     await follow.click()
     await screen
       .getByRole('menuitem', {
-        name: 'Automatically include new lists in this category',
+        name: 'Include all current and future lists',
       })
       .click()
 
@@ -394,18 +553,53 @@ describe('ListPicker', () => {
     })
   })
 
+  it.each([
+    {
+      choice: 'New lists: manual',
+      composition: { ...EMPTY_COMPOSITION, lists: ['discord'] },
+    },
+    {
+      choice: 'New lists: automatic',
+      composition: {
+        ...EMPTY_COMPOSITION,
+        categories: ['communication'],
+        exclusions: ['telegram'],
+      },
+    },
+  ])(
+    'keeps individual picks when choosing "$choice" again',
+    async ({ choice, composition }) => {
+      const screen = await renderPicker({ modelValue: composition })
+      await screen.getByRole('button', { name: /^Communication/ }).click()
+      await screen
+        .getByRole('button', {
+          name: /^New lists: (?:automatic|manual) · Follow “Communication”$/,
+        })
+        .click()
+      const current = screen.getByRole('menuitem', { name: choice })
+      await current.click()
+
+      await expect.element(current).not.toBeInTheDocument()
+      expect(screen.emitted('update:modelValue')).toBeUndefined()
+    },
+  )
+
   // The two answers of the live reference are both named in the menu, with a
   // mark on the one in force, so the names start on one line.
   it('marks the answer in force in the new-lists menu', async () => {
     const screen = await renderPicker()
     await screen.getByRole('button', { name: /^Communication/ }).click()
 
-    await screen.getByRole('button', { name: 'Follow “Communication”' }).click()
+    await screen
+      .getByRole('button', {
+        name: /^New lists: (?:automatic|manual) · Follow “Communication”$/,
+      })
+      .click()
     const automatic = screen.getByRole('menuitem', {
-      name: 'Automatically include new lists in this category',
+      name: 'Include all current and future lists',
     })
     const manual = screen.getByRole('menuitem', {
-      name: 'Select new lists manually',
+      name: 'New lists: manual',
     })
     await expect.element(manual.getByTestId('rv-icon')).toBeVisible()
     await expect
@@ -414,15 +608,41 @@ describe('ListPicker', () => {
     expect(
       Math.abs(
         automatic
-          .getByText('Automatically', { exact: false })
+          .getByText('Include all current', { exact: false })
           .element()
           .getBoundingClientRect().left -
           manual
-            .getByText('Select new lists manually')
+            .getByText('New lists: manual')
             .element()
             .getBoundingClientRect().left,
       ),
     ).toBeLessThanOrEqual(1)
+  })
+
+  it('distinguishes hidden selections from an empty profile and clears only the filters', async () => {
+    const screen = await renderPicker({
+      modelValue: { ...EMPTY_COMPOSITION, lists: ['youtube'] },
+    })
+    await screen.getByRole('button', { name: /^In profile/ }).click()
+    await screen.getByRole('button', { name: /^Communication/ }).click()
+
+    expect(screen.getByText('No list is selected yet.').all()).toHaveLength(0)
+    await expect
+      .element(
+        screen.getByText(
+          'No lists in this profile match the selected categories.',
+        ),
+      )
+      .toBeVisible()
+    await screen.getByRole('button', { name: 'Show all lists' }).click()
+    expect(rowIDs(screen)).toHaveLength(4)
+    expect(chosenCount(screen)).toBe(1)
+    expect(screen.emitted('update:modelValue')).toBeUndefined()
+    await expect
+      .element(
+        screen.getByRole('checkbox', { name: 'Add Discord to the profile' }),
+      )
+      .toHaveFocus()
   })
 
   // What a table with no row says depends on what hides the rows. The empty

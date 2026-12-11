@@ -9,6 +9,7 @@ import {
   useListDetail,
   type ListDetailProps,
 } from '@/entities/profile-composition/model/useListDetail'
+import { usePageGuard } from '@/shared/model/usePageGuard'
 import { libraryPageHash } from '@/shared/lib/listsHash'
 import { useLocale } from '@/shared/i18n/useLocale'
 import RvButton from '@/shared/ui/RvButton.vue'
@@ -64,6 +65,7 @@ const {
   contentsFailure,
   contentsState,
   curating,
+  writing,
   dismissalBlocked,
   effectiveSources,
   enabledCount,
@@ -87,12 +89,15 @@ const {
   onRemove,
   onRemoveSource,
   onRenameCustom,
+  onRetryImport,
   onRetryRefresh,
+  onRetrySourceRead,
   onSourcesOpenChange,
   onToggleRow,
   onToggleSource,
   openContents,
   originLabel,
+  pendingImport,
   refreshError,
   refreshing,
   refreshSkipped,
@@ -100,6 +105,7 @@ const {
   saving,
   sourceCount,
   sourceError,
+  sourceReadFailed,
   sourceLabel,
   sourceMutations,
   sources,
@@ -115,6 +121,8 @@ const {
   remove: (detail) => emit('remove', detail),
   updated: (detail) => emit('updated', detail),
 })
+
+usePageGuard(() => active.value && writing.value)
 
 const filterInput = ref<InstanceType<typeof RvTextInput> | null>(null)
 
@@ -204,7 +212,7 @@ watch(contentsState, async (state) => {
                 maxlength="120"
               />
               <RvButton
-                :disabled="saving || titleDraft.trim() === list.title"
+                :disabled="interactionBusy || titleDraft.trim() === list.title"
                 :loading="saving"
                 variant="secondary"
                 @click="onRenameCustom"
@@ -333,7 +341,7 @@ watch(contentsState, async (state) => {
             </RvButton>
             <RvButton
               class="list-card__sources-button"
-              :disabled="interactionBusy"
+              :disabled="interactionBusy || contentsState !== 'ready'"
               size="compact"
               type="button"
               variant="secondary"
@@ -341,7 +349,7 @@ watch(contentsState, async (state) => {
             >
               <RvIcon name="settings" />
               <span>{{
-                sourceCount === 0
+                sourceReadFailed || sourceCount === 0
                   ? t('listCard.sources.manage')
                   : t('listCard.sources.open', { count: sourceCount })
               }}</span>
@@ -444,6 +452,7 @@ watch(contentsState, async (state) => {
                   "
                   class="list-card__row-action"
                   type="button"
+                  :disabled="toggleBlocked"
                   @click="entryMutations.retry(row.value)"
                 >
                   {{ t('listCard.mutation.retry') }}
@@ -467,7 +476,18 @@ watch(contentsState, async (state) => {
           {{ t('listCard.filter.empty') }}
         </p>
 
-        <p v-if="importStatus !== ''" class="list-card__muted" role="status">
+        <p
+          v-if="sourceReadFailed && !sourcesOpen"
+          class="list-card__error"
+          role="status"
+        >
+          {{ t('listCard.feed.readFailed') }}
+        </p>
+        <p
+          v-if="importStatus !== '' && !addValuesOpen"
+          class="list-card__muted"
+          role="status"
+        >
           {{ importStatus }}
         </p>
         <p v-if="refreshSkipped > 0" class="list-card__muted" role="status">
@@ -545,6 +565,16 @@ watch(contentsState, async (state) => {
           :label="t('listCard.import')"
           @select="onImportFile"
         />
+        <template v-if="pendingImport">
+          <p class="list-card__error" role="alert">{{ importStatus }}</p>
+          <RvButton
+            :disabled="interactionBusy"
+            size="compact"
+            @click="onRetryImport"
+          >
+            {{ t('listCard.import.retry') }}
+          </RvButton>
+        </template>
       </div>
     </form>
     <template #footer>
@@ -578,7 +608,20 @@ watch(contentsState, async (state) => {
     variant="panel"
     @update:open="onSourcesOpenChange"
   >
-    <section class="list-card__sources">
+    <section v-if="sourceReadFailed" class="list-card__sources">
+      <p class="list-card__error" role="alert">
+        {{ t('listCard.feed.readFailed') }}
+      </p>
+      <RvButton
+        :disabled="interactionBusy"
+        :loading="saving"
+        size="compact"
+        @click="onRetrySourceRead"
+      >
+        {{ t('action.retry') }}
+      </RvButton>
+    </section>
+    <section v-else class="list-card__sources">
       <p v-if="sourceError !== ''" class="list-card__error" role="alert">
         {{ sourceError }}
       </p>
@@ -628,6 +671,7 @@ watch(contentsState, async (state) => {
               "
               class="list-card__row-action"
               type="button"
+              :disabled="toggleBlocked"
               @click="sourceMutations.retry(source.id)"
             >
               {{ t('listCard.mutation.retry') }}
@@ -1104,6 +1148,10 @@ watch(contentsState, async (state) => {
      the filter to nothing. */
   .list-card__toolbar {
     flex-wrap: wrap;
+  }
+
+  .list-card__filter {
+    flex-basis: min(100%, var(--rv-composer-field-width));
   }
 
   .list-card__rename {

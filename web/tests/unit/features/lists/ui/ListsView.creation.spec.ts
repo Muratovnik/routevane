@@ -67,6 +67,30 @@ describe('creating categories and lists', () => {
 
   // The server works the overlay out itself, so an edit states the whole
   // membership the operator wants rather than the one list that moved.
+  it('allows creation but disables adding an existing list when every list is already included', async () => {
+    const full = { ...CATEGORIES[0]!, lists: LISTS.map((item) => item.id) }
+    const { keys } = stubAPI({
+      ...catalogRoutes(),
+      'GET /v1/lists': () => catalogResponse([full]),
+    })
+    const screen = await renderLibrary('#category=communication')
+    await screen.getByRole('button', { name: NEW_LIST }).click()
+    await screen.getByText('Existing list').click()
+    await expect
+      .element(screen.getByText('Every list is already in this category.'))
+      .toBeVisible()
+    const dialog = screen.getByRole('dialog')
+    await expect
+      .element(dialog.getByRole('button', { name: 'Add', exact: true }))
+      .toBeDisabled()
+    await dialog.getByText('New list', { exact: true }).click()
+    await expect
+      .element(dialog.getByRole('button', { name: 'Create', exact: true }))
+      .toBeEnabled()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    expect(keys().filter((key) => key.startsWith('POST'))).toEqual([])
+  })
+
   it('adds a list to a category from the whole catalog', async () => {
     const widened = CATEGORIES.map((category) =>
       category.id === 'video'
@@ -96,9 +120,15 @@ describe('creating categories and lists', () => {
     await expect
       .element(screen.getByRole('dialog', { name: NEW_LIST }))
       .not.toBeInTheDocument()
-    await existing.getByRole('button', { name: 'List Choose a list' }).click()
+    await existing.getByRole('button', { name: 'Add', exact: true }).click()
+    const picker = existing.getByRole('button', { name: 'List Choose a list' })
+    await expect.element(picker).toHaveAttribute('aria-invalid', 'true')
+    await picker.click()
     await screen.getByLabelText('Search').fill('Steam')
     await screen.getByRole('option', { name: /^Steam/ }).click()
+    await expect
+      .element(existing.getByRole('button', { name: 'List Steam' }))
+      .not.toHaveAttribute('aria-invalid')
     await existing.getByRole('button', { name: 'Add' }).click()
 
     await vi.waitFor(() => {
@@ -107,6 +137,32 @@ describe('creating categories and lists', () => {
       )
       expect(write?.body).toBe(JSON.stringify({ lists: ['youtube', 'steam'] }))
     })
+  })
+
+  it('clears the missing entry error when a source supplies the list', async () => {
+    stubAPI({
+      ...catalogRoutes(),
+      'POST /v1/lists/inspect': () =>
+        json({
+          values: ['example.org'],
+          skipped: 0,
+          duplicates: 0,
+          refused: {},
+        }),
+    })
+    const screen = await renderLibrary()
+    await screen.getByRole('button', { name: NEW_LIST }).click()
+    const sheet = screen.getByRole('dialog', { name: NEW_LIST })
+    await fillField(sheet, CATEGORY_NAME_FIELD, 'Checked source')
+    await sheet.getByRole('button', { name: 'Create' }).click()
+    const error = sheet.getByText('List at least one entry.')
+    await expect.element(error).toBeVisible()
+    await fillField(sheet, 'Source URLs', 'https://example.org/hosts.txt')
+    await sheet.getByRole('button', { name: 'Check sources' }).click()
+    await expect
+      .element(sheet.getByText(/Before build — 1 unique/))
+      .toBeVisible()
+    await expect.element(error).not.toBeInTheDocument()
   })
 
   it('creates a new list in the same sheet and opens its card', async () => {
@@ -286,13 +342,20 @@ describe('creating categories and lists', () => {
 
     await screen.getByRole('button', { name: 'Try adding again' }).click()
 
-    await expect.element(screen.getByRole('dialog')).not.toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('dialog', { name: created.title }))
+      .toBeVisible()
     expect(calls.filter((call) => call.key === 'POST /v1/lists')).toHaveLength(
       1,
     )
     expect(
       calls.filter((call) => call.key === 'POST /v1/categories/video/update'),
     ).toHaveLength(2)
+    await screen
+      .getByRole('dialog', { name: created.title })
+      .getByRole('button', { name: 'Close', exact: true })
+      .click()
+    await expect.element(screen.getByRole('dialog')).not.toBeInTheDocument()
     expect(rowNames(screen)).toContain(created.title)
   })
 })

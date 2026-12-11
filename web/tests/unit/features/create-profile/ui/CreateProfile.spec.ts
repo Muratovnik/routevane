@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { render, type RenderResult } from 'vitest-browser-vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 
 import { forgetForecastObservations } from '@/entities/profile-composition/model/forecast'
 import { invalidateCatalogCache } from '@/shared/api/catalog'
 import { useLocale } from '@/shared/i18n/useLocale'
+import { useSurfacePreferences } from '@/shared/model/useSurfacePreferences'
 
 import CreateProfile from '@/features/create-profile/ui/CreateProfile.vue'
 
@@ -90,6 +92,7 @@ const unobserved = (): Response =>
 
 type Network = {
   catalog?: () => Promise<Response> | Response
+  create?: () => Promise<Response>
   preview?: () => Promise<Response>
   refresh?: () => Promise<Response>
 }
@@ -97,6 +100,7 @@ type Network = {
 const stubNetwork = (overrides: Network = {}) => {
   const fetchMock = vi.fn((input: unknown) => {
     const path = String(input)
+    if (path === '/v1/profiles' && overrides.create) return overrides.create()
     if (path === '/v1/lists')
       return Promise.resolve(overrides.catalog?.() ?? json(CATALOG_PAYLOAD))
     if (path === '/v1/targets') return Promise.resolve(json(TARGETS_PAYLOAD))
@@ -195,6 +199,95 @@ describe('CreateProfile forecast', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+
+  it('offers Settings instead of an unusable format field when every format is hidden', async () => {
+    stubNetwork()
+    const preferences = useSurfacePreferences()
+    const formats = ['keenetic', 'limited-fixture', 'singbox']
+    try {
+      formats.forEach((id) => preferences.setTargetHidden(id, true))
+      const screen = await renderComposer()
+      await settle()
+      await expect
+        .element(screen.getByText('No formats available'))
+        .toBeVisible()
+      await expect
+        .element(screen.getByRole('link', { name: 'Settings' }))
+        .toHaveAttribute('href', '/settings')
+      const submit = screen.getByRole('button', { name: SUBMIT })
+      await expect.element(submit).toBeDisabled()
+      preferences.setTargetHidden('keenetic', false)
+      await expect.element(submit).toBeEnabled()
+      await expect.element(screen.getByLabelText(TARGET_FIELD)).toBeVisible()
+    } finally {
+      formats.forEach((id) => preferences.setTargetHidden(id, false))
+    }
+  })
+
+  it('lets an untouched list handoff leave, protects the draft and waits for creation before routing', async () => {
+    vi.useRealTimers()
+    const stored = Promise.withResolvers<Response>()
+    const create = vi.fn(() => stored.promise)
+    stubNetwork({ create })
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        {
+          path: '/new',
+          component: CreateProfile,
+          props: {
+            initialList: 'discord',
+            onCreated: (profile: string, targetID: string) => {
+              void router.push('/' + profile + '#setup=' + targetID)
+            },
+          },
+        },
+        { path: '/:page', component: { render: () => null } },
+      ],
+    })
+    await router.push('/new')
+    const screen = await render(RouterView, { global: { plugins: [router] } })
+    const name = screen.getByLabelText('Name')
+    await expect.element(name).toHaveValue('Discord')
+    await router.push('/lists')
+    expect(router.currentRoute.value.path).toBe('/lists')
+    expect(confirm).not.toHaveBeenCalled()
+    await router.push('/new')
+    await expect.element(name).toHaveValue('Discord')
+    await name.fill('Unsaved')
+    await router.push('/lists')
+    expect(router.currentRoute.value.path).toBe('/new')
+    expect(confirm).toHaveBeenCalledOnce()
+    await expect.element(name).toHaveValue('Unsaved')
+    await chooseTarget(screen, 'Keenetic')
+    await screen.getByRole('button', { name: SUBMIT }).click()
+    expect(create).toHaveBeenCalledOnce()
+    await router.push('/lists')
+    expect(router.currentRoute.value.path).toBe('/new')
+    expect(confirm).toHaveBeenCalledOnce()
+    const unload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(unload)
+    expect(unload.defaultPrevented).toBe(true)
+    stored.resolve(
+      json({
+        profile: {
+          id: 'stored',
+          name: 'Unsaved',
+          lists: ['discord'],
+          categories: [],
+          exclusions: [],
+          created_at: '2026-09-12T12:00:00Z',
+          updated_at: '2026-09-12T12:00:00Z',
+        },
+      }),
+    )
+    await expect
+      .poll(() => router.currentRoute.value.fullPath)
+      .toBe('/stored#setup=keenetic')
+    expect(confirm).toHaveBeenCalledOnce()
   })
 
   it('asks once the draft settles and states each format against its bound', async () => {
@@ -346,6 +439,25 @@ describe('CreateProfile forecast', () => {
     ])
   })
 
+  it('does not use a previous overflow to block a smaller pending draft', async () => {
+    stubNetwork()
+    const screen = await renderComposer()
+    await settle()
+    await chooseList(screen, 'Discord')
+    await chooseList(screen, 'Limit fixture')
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    await chooseTarget(screen, 'Limited fixture')
+    const submit = screen.getByRole('button', { name: SUBMIT })
+    await expect.element(submit).toBeDisabled()
+    await dropList(screen, 'Discord')
+    await settle()
+    expect(submit.element()).not.toBeDisabled()
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    await expect.element(submit).toBeDisabled()
+  })
+
   it('refuses the overflowing pair and offers one that fits', async () => {
     stubNetwork()
     const screen = await renderComposer()
@@ -479,21 +591,10 @@ describe('CreateProfile forecast', () => {
     expect(previewCalls(fetchMock)).toHaveLength(1)
   })
 
-  // The forecast is a guard, not a gate on availability: a refused preview
-  // leaves the screen saying nothing and creating still possible.
-  it('says nothing and blocks nothing when the forecast is refused', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: unknown) => {
-        const path = String(input)
-        if (path === '/v1/lists') return Promise.resolve(json(CATALOG_PAYLOAD))
-        if (path === '/v1/targets')
-          return Promise.resolve(json(TARGETS_PAYLOAD))
-        if (path === '/v1/deployments/targets')
-          return Promise.resolve(json({ targets: [] }))
-        return Promise.reject(new Error('offline'))
-      }),
-    )
+  it('lets one list retry a refused forecast without blocking creation', async () => {
+    const fetchMock = stubNetwork({
+      preview: () => Promise.resolve(json({ error: 'offline' }, 503)),
+    })
     const screen = await renderComposer()
     await settle()
 
@@ -508,6 +609,11 @@ describe('CreateProfile forecast', () => {
     await expect
       .element(screen.getByRole('button', { name: SUBMIT }))
       .toBeEnabled()
+    expect(previewCalls(fetchMock)).toHaveLength(1)
+    await screen.getByRole('button', { name: 'Recalculate' }).click()
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    expect(previewCalls(fetchMock)).toHaveLength(2)
   })
   it('shows a stale library read, retries in place, and keeps the chosen draft', async () => {
     const catalogRead = vi

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
+import { defineComponent, h } from 'vue'
 
 import SendPanel from '@/features/send-artifact/ui/SendPanel.vue'
 import { useLocale } from '@/shared/i18n/useLocale'
@@ -9,7 +10,7 @@ const json = (payload: unknown, status = 200): Response =>
 
 const outcome = (
   attemptID: string,
-  status: 'succeeded' | 'outcome_unknown',
+  status: 'succeeded' | 'outcome_unknown' | 'failed',
 ) => ({
   attempt_id: attemptID,
   artifact_id: 'artifact',
@@ -24,7 +25,7 @@ const outcome = (
 
 const scenario = (
   stored = true,
-  status: 'succeeded' | 'outcome_unknown' = 'succeeded',
+  status: 'succeeded' | 'outcome_unknown' | 'failed' = 'succeeded',
 ) => {
   const selected = {
     id: 'd'.repeat(32),
@@ -324,6 +325,31 @@ it('keeps a typed password in the connection only when asked, once the send succ
   expect(JSON.parse(String(saved()[0]?.[1]?.body))).toEqual({ credential })
 })
 
+it('reports a confirmed delivery failure to the profile only after apply', async () => {
+  const { setLocale, t } = useLocale()
+  setLocale('en')
+  const { props, fetchMock } = scenario(true, 'failed')
+  vi.stubGlobal('fetch', fetchMock)
+  const failed = vi.fn()
+  const applied = vi.fn()
+  const screen = await render(SendPanel, {
+    props: { ...props, onDeliveryFailed: failed, onApplied: applied },
+    ...links,
+  })
+  await screen
+    .getByRole('button', { name: t('send.review'), exact: true })
+    .click()
+  const apply = screen.getByRole('button', {
+    name: t('send.apply'),
+    exact: true,
+  })
+  await expect.element(apply).toBeVisible()
+  expect(failed).not.toHaveBeenCalled()
+  await apply.click()
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1))
+  expect(applied).not.toHaveBeenCalled()
+})
+
 it('does not keep a password whose send failed', async () => {
   const { setLocale, t } = useLocale()
   setLocale('en')
@@ -364,10 +390,7 @@ it('says the saved password was not accepted and takes a new one in its place', 
       }
       if (String(input).endsWith('/deploy') && body.password === '') {
         refusals += 1
-        return json(
-          { error: 'connection_invalid', attempt_started: false },
-          400,
-        )
+        return json({ error: 'device_auth_rejected', field: 'credential' }, 422)
       }
       return fetchMock(input, init)
     }),
@@ -409,6 +432,80 @@ it('says the saved password was not accepted and takes a new one in its place', 
   ])
   expect(JSON.parse(String(saves[0]?.[1]?.body))).toEqual({ credential })
 })
+
+it.each(['changed', 'removed'])(
+  'refreshes a %s connection without blaming its password or selecting a different router',
+  async (change) => {
+    const { setLocale, t } = useLocale()
+    setLocale('en')
+    const { selected, alternate, fetchMock, props } = scenario(true)
+    const updated = {
+      ...selected,
+      address: 'http://10.255.0.3',
+      credential_stored: false,
+    }
+    let refused = false
+    vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
+      if (!refused && String(input).endsWith('/deploy')) {
+        refused = true
+        return json({ error: 'connection_invalid' }, 400)
+      }
+      if (refused && input === '/v1/devices')
+        return json({
+          devices: change === 'removed' ? [alternate] : [alternate, updated],
+          secret_store_available: true,
+        })
+      return fetchMock(input, init)
+    })
+    const screen = await render(SendPanel, { props, ...links })
+    const connection = screen.getByRole('combobox', {
+      name: t('send.connection.label'),
+    })
+    const review = screen.getByRole('button', {
+      name: t('send.review'),
+      exact: true,
+    })
+    await expect.element(connection).toHaveTextContent(selected.name)
+    await review.click()
+    await expect
+      .element(screen.getByText(t('error.connection_invalid')))
+      .toBeVisible()
+    await expect
+      .element(screen.getByText(t('send.password.rejected')))
+      .not.toBeInTheDocument()
+    await screen
+      .getByRole('button', { name: t('send.connection.refresh') })
+      .click()
+    await expect
+      .element(screen.getByText(t('error.connection_invalid')))
+      .not.toBeInTheDocument()
+    const removed = change === 'removed'
+    await expect
+      .element(connection)
+      .toHaveTextContent(removed ? t('send.connection.manual') : selected.name)
+    await expect
+      .poll(
+        () =>
+          screen.getByText(t('send.connection.unavailable')).query() !== null,
+      )
+      .toBe(removed)
+    if (removed) return
+    const secret = crypto.randomUUID()
+    await screen
+      .getByLabelText(t('deploy.field.password.keenetic'))
+      .fill(secret)
+    await review.click()
+    await expect
+      .element(screen.getByText(updated.address, { exact: true }))
+      .toBeVisible()
+    const writes = fetchMock.mock.calls.filter(([path]) =>
+      String(path).endsWith('/deploy'),
+    )
+    expect(
+      writes.map(([, init]) => JSON.parse(String(init?.body)) as unknown),
+    ).toEqual([expectedPreview(updated, secret)])
+  },
+)
 
 it('keeps the plain refusal for a password typed for this send', async () => {
   const { setLocale, t } = useLocale()
@@ -471,6 +568,60 @@ it('takes another password for one send without saving it', async () => {
       String(input).endsWith('/credential'),
     ),
   ).toBe(false)
+  await screen
+    .getByRole('button', { name: t('send.apply'), exact: true })
+    .click()
+  await expect
+    .element(screen.getByText(t('send.applied'), { exact: true }))
+    .toBeVisible()
+  await expect.element(password).not.toBeInTheDocument()
+  await expect
+    .element(screen.getByRole('button', { name: t('send.password.override') }))
+    .toBeVisible()
+  expect(
+    fetchMock.mock.calls.some(([input]) =>
+      String(input).endsWith('/credential'),
+    ),
+  ).toBe(false)
+})
+
+it('discards a saved-access preview before the first character of a replacement', async () => {
+  const { screen, t } = await openBound('en', true)
+  const apply = screen.getByRole('button', {
+    name: t('send.apply'),
+    exact: true,
+  })
+  await screen
+    .getByRole('button', { name: t('send.review'), exact: true })
+    .click()
+  await expect.element(apply).toBeVisible()
+  await screen
+    .getByRole('button', { name: t('send.password.override') })
+    .click()
+  await expect.element(apply).not.toBeInTheDocument()
+  await expect
+    .element(screen.getByLabelText(t('deploy.field.password.keenetic')))
+    .toHaveFocus()
+})
+
+it('can abandon a one-time token and use the saved password without reselecting the connection', async () => {
+  const opened = await openBound('en', true)
+  const { screen, t } = opened
+  await screen
+    .getByRole('button', { name: t('send.password.override') })
+    .click()
+  await screen.getByRole('switch', { name: t('auth.token.use') }).click()
+  const token = screen.getByLabelText(t('auth.token.label'))
+  await token.fill('temporary')
+  await screen.getByRole('switch', { name: t('auth.token.save') }).click()
+  await screen.getByRole('button', { name: 'Use saved password' }).click()
+  await expect.element(token).not.toBeInTheDocument()
+  const calls = await applyAndRead(opened, 'temporary')
+  expect(calls).toHaveLength(2)
+  for (const call of calls) {
+    expect(call.password).toBe('')
+    expect(call).not.toHaveProperty('token')
+  }
 })
 
 it('offers only compatible connections and discards the prior preview and password on selection', async () => {
@@ -775,5 +926,150 @@ it.each(['en', 'ru'] as const)(
     await screen.getByRole('switch', { name: t('auth.token.use') }).click()
     await expect.element(password).toHaveValue('')
     expect(JSON.stringify(sessionStorage)).not.toContain(token)
+  },
+)
+
+it.each(['en', 'ru'] as const)(
+  'rejects a typed token at the field, then drops the error on a connection change (%s)',
+  async (language) => {
+    const { t, setLocale } = useLocale()
+    setLocale(language)
+    const { props, fetchMock } = scenario(false)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: unknown, init?: RequestInit) =>
+        String(input).endsWith('/deploy')
+          ? json({ error: 'device_auth_rejected', attempt_started: false }, 422)
+          : fetchMock(input, init),
+      ),
+    )
+    const screen = await render(SendPanel, { props, ...links })
+    await screen.getByRole('switch', { name: t('auth.token.use') }).click()
+    const token = screen.getByLabelText(t('auth.token.label'))
+    await token.fill('refused')
+    await screen
+      .getByRole('button', { name: t('send.review'), exact: true })
+      .click()
+    await expect
+      .element(screen.getByText(t('auth.token.rejected')))
+      .toBeVisible()
+    await expect.element(token).toHaveValue('')
+    await expect.element(token).toHaveFocus()
+    await screen
+      .getByRole('combobox', { name: t('send.connection.label') })
+      .click()
+    await screen.getByRole('option', { name: /^Office router/ }).click()
+    await expect
+      .element(screen.getByText(t('auth.token.rejected')))
+      .not.toBeInTheDocument()
+    await expect
+      .element(screen.getByText(t('send.status.reviewFailed')))
+      .not.toBeInTheDocument()
+  },
+)
+
+it('does not present a remembered login as part of a manual token preview', async () => {
+  const { t, screen, review } = await openBound('en', false)
+  await screen
+    .getByRole('combobox', { name: t('send.connection.label') })
+    .click()
+  await screen
+    .getByRole('option', { name: t('send.connection.manual'), exact: true })
+    .click()
+  await screen
+    .getByLabelText(t('deploy.field.address.keenetic'), { exact: true })
+    .fill('https://192.0.2.1')
+  await screen
+    .getByLabelText(t('deploy.field.account.keenetic'), { exact: true })
+    .fill('old-admin')
+  await screen
+    .getByLabelText(t('deploy.field.interface.keenetic'), { exact: true })
+    .fill('Wireguard1')
+  await screen.getByRole('switch', { name: t('auth.token.use') }).click()
+  await screen.getByLabelText(t('auth.token.label')).fill('one-use-token')
+  await review.click()
+  const plan = screen.getByRole('region', { name: t('send.plan') })
+  await expect.element(plan.getByText('Wireguard1')).toBeVisible()
+  await expect.element(plan.getByText('old-admin')).not.toBeInTheDocument()
+})
+
+it.each(['bound', 'manual', 'gone'])(
+  'invalidates the original plan before registry retry after binding (%s)',
+  async (result) => {
+    const { setLocale, t } = useLocale()
+    setLocale('en')
+    const { props, selected, alternate, fetchMock } = scenario()
+    const pending = Promise.withResolvers<Response>()
+    const onBound = vi.fn()
+    let reads = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path !== '/v1/devices') return fetchMock(path, init)
+        reads += 1
+        if (reads === 2) return pending.promise
+        const afterRetry = result === 'gone' ? [] : [selected, alternate]
+        return json({
+          devices: reads === 1 ? [selected] : afterRetry,
+          secret_store_available: true,
+        })
+      }),
+    )
+    const host = defineComponent(
+      () => () =>
+        h(
+          SendPanel,
+          { ...props, onBound },
+          {
+            connection: ({ bound }: { bound: (id: string) => void }) =>
+              h(
+                'button',
+                { onClick: () => bound(alternate.id) },
+                'Confirm binding',
+              ),
+          },
+        ),
+    )
+    const screen = await render(host, links)
+    const connection = screen.getByRole('combobox', {
+      name: t('send.connection.label'),
+    })
+    const apply = screen.getByRole('button', {
+      name: t('send.apply'),
+      exact: true,
+    })
+    await expect.element(connection).toHaveTextContent(selected.name)
+    await screen
+      .getByRole('button', { name: t('send.review'), exact: true })
+      .click()
+    await expect.element(apply).toBeVisible()
+    await screen.getByRole('button', { name: t('send.connection.add') }).click()
+    await screen.getByRole('button', { name: 'Confirm binding' }).click()
+    expect(onBound).toHaveBeenCalledWith(alternate.id)
+    pending.resolve(json({ error: 'unavailable' }, 503))
+    await expect
+      .element(screen.getByText(t('send.connection.failed')))
+      .toBeVisible()
+    await expect.element(apply).not.toBeInTheDocument()
+    if (result === 'manual') {
+      await connection.click()
+      await screen
+        .getByRole('option', { name: t('send.connection.manual'), exact: true })
+        .click()
+    }
+    await screen.getByRole('button', { name: t('action.retry') }).click()
+    await expect
+      .element(screen.getByText(t('send.connection.failed')))
+      .not.toBeInTheDocument()
+    const manualAddress = screen.getByRole('textbox', {
+      name: t('deploy.field.address.keenetic'),
+    })
+    const expected =
+      result === 'manual' ? t('send.connection.manual') : alternate.name
+    const recipient =
+      result === 'gone' ? manualAddress : connection.getByText(expected)
+    await expect.element(recipient).toBeVisible()
+    await expect.element(apply).not.toBeInTheDocument()
+    expect(reads).toBe(3)
   },
 )

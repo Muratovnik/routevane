@@ -38,6 +38,22 @@ import { test } from './support/served-product'
 // again when the suite ends.
 test.use({ locale: 'en-US', productData: 'lists-library' })
 
+test('skip navigation keeps bookmarked filters and removes expired IDs', async ({
+  page,
+  origin,
+}) => {
+  await page.goto(
+    `${origin}/lists#category=missing-category&category=communication&list=gone`,
+  )
+  await expect(page).toHaveURL(`${origin}/lists#category=communication`)
+  await expect(libraryRow(libraryRegion(page), 'Discord')).toBeVisible()
+  const skip = page.getByRole('link', { name: 'Skip to content' })
+  await skip.focus()
+  await skip.press('Enter')
+  await expect(page.getByRole('main')).toBeFocused()
+  await expect(page).toHaveURL(`${origin}/lists#category=communication`)
+})
+
 test('the visible library order seeds new profiles without rewriting saved profiles', async ({
   page,
   origin,
@@ -75,6 +91,20 @@ test('the visible library order seeds new profiles without rewriting saved profi
       { steps: 12 },
     )
     await page.mouse.up()
+    await expect(first.getByRole('rowheader')).toHaveText(
+      rowTitle(original[1]!),
+    )
+    // Rejecting the leave prompt retains the draft and its row order.
+    const prompt = page.waitForEvent('dialog')
+    page.once('dialog', (dialog) => dialog.dismiss())
+    await page
+      .getByRole('navigation')
+      .getByRole('link', { name: 'Settings' })
+      .click()
+    expect((await prompt).message()).toBe(
+      'Leave without saving the list order?',
+    )
+    await expect(page).toHaveURL(`${origin}/lists`)
     await expect(first.getByRole('rowheader')).toHaveText(
       rowTitle(original[1]!),
     )
@@ -196,7 +226,7 @@ test('an operator category carries its lists into a profile and is kept while a 
   await page.getByRole('button', { name: 'Follow “Домашние”' }).click()
   await page
     .getByRole('menuitem', {
-      name: 'Automatically include new lists in this category',
+      name: 'Include all current and future lists',
     })
     .click()
   await categoryFilter.click()
@@ -274,7 +304,9 @@ test('an operator category carries its lists into a profile and is kept while a 
   await page.getByRole('option', { name: 'Домашние' }).click()
   await page.getByRole('button', { name: 'Follow “Домашние”' }).click()
   await page
-    .getByRole('menuitem', { name: 'Select new lists manually' })
+    .getByRole('menuitem', {
+      name: 'Clear this category and select lists manually',
+    })
     .click()
   // Saving reads the stored profile again while the editor stays mounted, so
   // the category filter survives it. Wait for that read instead of accepting

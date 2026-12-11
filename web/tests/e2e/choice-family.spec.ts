@@ -157,6 +157,7 @@ test('a searchable field choice searches, chooses and returns the keyboard', asy
   const placeholder = englishCopy('devices.field.target.pick')
   await expect(target).toHaveAccessibleName(`${caption} ${placeholder}`)
   await expect(target).not.toHaveAttribute('aria-label')
+  await expect(target).toHaveAttribute('id', 'device-target')
   const targetBox = await box(target)
   expect(targetBox.height).toBe(CONTROL_DEFAULT)
 
@@ -169,6 +170,16 @@ test('a searchable field choice searches, chooses and returns the keyboard', asy
   await expectAnchored(panel, targetBox)
   const search = choiceSearch(page)
   await expect(search).toBeFocused()
+  await expect(search).not.toHaveAttribute('id', 'device-target')
+  const danglingLabels = await panel.evaluate((element) => {
+    const named = [element, ...element.querySelectorAll('[aria-labelledby]')]
+    return named.flatMap((node) =>
+      (node.getAttribute('aria-labelledby') ?? '')
+        .split(' ')
+        .filter((id) => id && !document.getElementById(id)),
+    )
+  })
+  expect(danglingLabels).toEqual([])
   await expect(search).toHaveAttribute(
     'placeholder',
     englishCopy('choice.search'),

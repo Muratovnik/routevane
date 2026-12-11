@@ -50,6 +50,13 @@ test('a short window keeps the create action on screen, above the table', async 
   await listMembership(page, 'Discord').check()
   await chooseFormat(page, /Keenetic/)
 
+  // The pending forecast removes its status row on completion. Wait for the
+  // final band before comparing two coordinates from separate frames.
+  await expect(
+    page.getByText('≈ 1 of 1,024 rules', { exact: true }),
+  ).toBeVisible()
+  await settleAnimations(page)
+
   const submit = page.getByRole('button', { name: 'Create and prepare' })
   await withinWindow(page, submit)
   expect(await page.getByRole('main').evaluate((main) => main.scrollTop)).toBe(

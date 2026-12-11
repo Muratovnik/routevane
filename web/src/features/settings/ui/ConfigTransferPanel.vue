@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 
 import { useConfigTransfer } from '@/features/settings/model/useConfigTransfer'
 import { useLocale } from '@/shared/i18n/useLocale'
+import { usePageGuard } from '@/shared/model/usePageGuard'
 import RvButton from '@/shared/ui/RvButton.vue'
 import RvDialog from '@/shared/ui/RvDialog.vue'
 import RvFilePicker from '@/shared/ui/RvFilePicker.vue'
@@ -10,11 +11,17 @@ import RvIcon from '@/shared/ui/RvIcon.vue'
 import RvSection from '@/shared/ui/RvSection.vue'
 import RvStateNotice from '@/shared/ui/RvStateNotice.vue'
 
+const props = defineProps<{ savingSchedule?: boolean }>()
 const emit = defineEmits<{ applied: [] }>()
 
 const { t, tc } = useLocale()
 const transfer = useConfigTransfer()
 const confirming = ref(false)
+// Saving the schedule blocks navigation to the imported profiles.
+const canApply = computed(
+  () => !props.savingSchedule && transfer.canApply.value,
+)
+usePageGuard(() => transfer.applyState.value === 'applying')
 const FILE_INPUT_ID = 'config-transfer-file'
 
 const countRows = computed(() => {
@@ -59,11 +66,11 @@ const onFileSelected = (file: File): void => {
 }
 
 const requestConfirmation = (): void => {
-  if (transfer.canApply.value) confirming.value = true
+  if (canApply.value) confirming.value = true
 }
 
 const apply = async (): Promise<void> => {
-  if (!(await transfer.apply())) return
+  if (!canApply.value || !(await transfer.apply())) return
   confirming.value = false
   emit('applied')
 }
@@ -193,7 +200,7 @@ const apply = async (): Promise<void> => {
             </li>
           </ul>
           <RvButton
-            :disabled="!transfer.canApply.value"
+            :disabled="!canApply"
             variant="primary"
             @click="requestConfirmation"
           >
@@ -216,13 +223,7 @@ const apply = async (): Promise<void> => {
           live
           :title="t('configTransfer.apply.failed')"
           tone="failed"
-        >
-          <template #action>
-            <RvButton :disabled="!transfer.canApply.value" @click="apply">
-              {{ t('configTransfer.apply') }}
-            </RvButton>
-          </template>
-        </RvStateNotice>
+        />
         <p>
           {{ t('configTransfer.confirm.body') }}
         </p>
@@ -235,7 +236,7 @@ const apply = async (): Promise<void> => {
           {{ t('action.cancel') }}
         </RvButton>
         <RvButton
-          :disabled="!transfer.canApply.value"
+          :disabled="!canApply"
           :loading="transfer.applyState.value === 'applying'"
           :loading-label="t('configTransfer.apply.busy')"
           variant="primary"

@@ -168,11 +168,14 @@ describe('useConfigTransfer', () => {
 
     fetchMock.mockResolvedValueOnce(previewResponse())
 
+    const replacement = Promise.withResolvers<Response>()
+    fetchMock.mockReturnValueOnce(replacement.promise)
     const transfer = useConfigTransfer()
     await transfer.choose(file('first.json'))
     expect(transfer.canApply.value).toBe(true)
     const apply = transfer.apply()
     await transfer.choose(file('second.json'))
+    const secondApply = transfer.apply()
     release(
       json({
         applied: true,
@@ -190,5 +193,11 @@ describe('useConfigTransfer', () => {
     await expect(apply).resolves.toBe(false)
     expect(transfer.applied.value).toBeNull()
     expect(transfer.fileName.value).toBe('second.json')
+    expect(transfer.applyState.value).toBe('applying')
+    expect(transfer.canApply.value).toBe(false)
+    replacement.resolve(refusedPreview())
+    await expect(secondApply).resolves.toBe(false)
+    expect(transfer.applyState.value).toBe('failed')
+    expect(transfer.canApply.value).toBe(true)
   })
 })

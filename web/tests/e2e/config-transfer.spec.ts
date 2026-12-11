@@ -6,6 +6,7 @@ import { analyze } from './support/axe'
 import { expect } from '@playwright/test'
 
 import { test } from './support/content-policy'
+import { pressSegment } from './support/flows'
 import {
   assertPortBindable,
   createOwnedProductData,
@@ -296,13 +297,58 @@ test('configuration transfer moves a reviewed profile into a fresh installation'
   }
   await page.setViewportSize(DESKTOP_VIEWPORT)
 
-  await preview.getByRole('button', { exact: true, name: 'Import' }).click()
+  // A pending schedule write guards the route. An import that finishes
+  // before that guard clears would lose its transition to the profile shelf.
+  // Refuse the schedule change so the destination stays empty for the import.
+  const startImport = preview.getByRole('button', {
+    exact: true,
+    name: 'Import',
+  })
+  await expect(startImport).toBeEnabled()
+  const schedule = Promise.withResolvers<undefined>()
+  await page.route(
+    `${destinationOrigin}/v1/settings/update`,
+    async (route) => {
+      await schedule.promise
+      await route.fulfill({ status: 503, json: { error: 'unavailable' } })
+    },
+    { times: 1 },
+  )
+  try {
+    await pressSegment(page, 'Daily')
+    await expect(page.getByText('Saving the schedule…')).toBeVisible()
+    await expect(startImport).toBeDisabled()
+  } finally {
+    schedule.resolve(undefined)
+  }
+  await expect(page.getByText('The schedule could not be saved.')).toBeVisible()
+  await expect(startImport).toBeEnabled()
+  await startImport.click()
   const confirmation = page.getByRole('dialog', {
     name: 'Add the reviewed configuration to this empty installation?',
   })
   await expect(confirmation).toContainText(
     'Passwords, tokens, and history will not be imported.',
   )
+  // A refused write leaves one unambiguous retry in the same dialog.
+  await page.route(
+    `${destinationOrigin}/v1/config-transfer/apply`,
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { error: 'temporarily unavailable' },
+      }),
+    { times: 1 },
+  )
+  const importButton = confirmation.getByRole('button', {
+    exact: true,
+    name: 'Import',
+  })
+  await importButton.click()
+  await expect(confirmation).toContainText(
+    'The configuration could not be imported.',
+  )
+  await expect(importButton).toHaveCount(1)
   const [, applyRequest] = await Promise.all([
     page.waitForURL(`${destinationOrigin}/`),
     page.waitForRequest(

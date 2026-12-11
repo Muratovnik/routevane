@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { userEvent } from 'vitest/browser'
 import { render, type RenderResult } from 'vitest-browser-vue'
 
 import type { DiagnosticRule } from '@/shared/api/artifacts'
@@ -41,6 +42,22 @@ const bodyRows = (screen: RenderResult<unknown>): string[][] =>
     .map((cells) => cells.slice(0, -1))
 
 describe('DiagnosticsPanel', () => {
+  it('lets the keyboard reach and scroll long rules on both axes', async () => {
+    const screen = await renderPanel(
+      Array.from({ length: 60 }, (_, i) =>
+        rule('a', `${i}.${'long.'.repeat(45)}example`),
+      ),
+    )
+    await screen.getByRole('searchbox', { name: 'Find a rule' }).click()
+    await userEvent.tab()
+    const frame = screen.getByRole('group', { name: 'Rules' })
+    await expect.element(frame).toHaveFocus()
+    await userEvent.keyboard('{ArrowRight}')
+    await expect.poll(() => frame.element().scrollLeft).toBeGreaterThan(0)
+    await userEvent.keyboard('{PageDown}')
+    await expect.poll(() => frame.element().scrollTop).toBeGreaterThan(0)
+  })
+
   it('reads addresses as numbers, names after them, and the list as the tie-break', async () => {
     // The build's own order: by kind, then by value as text.
     const screen = await renderPanel([

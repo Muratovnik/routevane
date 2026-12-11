@@ -8,6 +8,7 @@ import ConfigTransferPanel from '@/features/settings/ui/ConfigTransferPanel.vue'
 import FormatVisibility from '@/features/settings/ui/FormatVisibility.vue'
 import { servingOrigin } from '@/shared/api/desktop'
 import type { RefreshInterval } from '@/shared/api/profiles'
+import { usePageGuard } from '@/shared/model/usePageGuard'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { localeNames, type Locale } from '@/shared/i18n/messages'
 import {
@@ -25,6 +26,7 @@ import RvStateNotice from '@/shared/ui/RvStateNotice.vue'
 const { locale, setLocale, t } = useLocale()
 const preferences = useSurfacePreferences()
 const settings = useSettings()
+usePageGuard(() => settings.writeState.value === 'saving')
 const runtime = useRuntimeVersion()
 const router = useRouter()
 
@@ -179,7 +181,10 @@ const onConfigTransferApplied = (): void => {
         </div>
       </RvSection>
 
-      <ConfigTransferPanel @applied="onConfigTransferApplied" />
+      <ConfigTransferPanel
+        :saving-schedule="settings.writeState.value === 'saving'"
+        @applied="onConfigTransferApplied"
+      />
       <RvSection layout="beside" :title="t('settings.runtime')">
         <p class="settings__runtime">
           {{ t('settings.runtime.address') }} ·

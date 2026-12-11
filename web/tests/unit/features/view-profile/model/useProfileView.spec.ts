@@ -63,7 +63,7 @@ const buildPayload = (id: string, artifactID: string) => ({
   },
 })
 
-const profileDetailPayload = (): unknown => ({
+const profileDetailPayload = () => ({
   profile: {
     id: PROFILE_ID,
     name: 'Список для проверки',
@@ -177,7 +177,202 @@ describe('initialize', () => {
   })
 })
 
+describe('confirmed writes during a failed profile refresh', () => {
+  const loaded = async () => {
+    const view = useProfileView(() => PROFILE_ID)
+    queueInitializeFetches(json(profileDetailPayload()))
+    await view.initialize()
+    fetchMock.mockImplementation(async () => json({}, 503))
+    return view
+  }
+
+  it('keeps both archiving and restoring when each subsequent read fails', async () => {
+    const view = await loaded()
+    const { profile } = profileDetailPayload()
+    fetchMock.mockResolvedValueOnce(
+      json({ profile: { ...profile, archived_at: profile.updated_at } }),
+    )
+    expect(await view.setArchived(true)).toBe(true)
+    expect(view.archived.value).toBe(true)
+    expect(view.rereadFailed.value).toBe(true)
+    fetchMock.mockResolvedValueOnce(json({ profile }))
+    expect(await view.setArchived(false)).toBe(true)
+    expect(view.archived.value).toBe(false)
+    expect(view.rereadFailed.value).toBe(true)
+  })
+
+  it('uses the newly built file and snapshot before another profile read succeeds', async () => {
+    const view = await loaded()
+    fetchMock.mockResolvedValueOnce(json({ refresh: [] }))
+    fetchMock.mockResolvedValueOnce(
+      json(buildPayload(OUTPUT_A, 'artifact-next')),
+    )
+    expect(await view.rebuildOutput(OUTPUT_A)).toBe(true)
+    expect(view.latest.value?.id).toBe('artifact-next')
+    expect(view.latest.value?.sizeBytes).toBeNull()
+    expect(view.snapshotID.value).toBe('snapshot-output-a')
+    expect(view.rereadFailed.value).toBe(true)
+    fetchMock.mockResolvedValueOnce(new Response('fresh'))
+    await view.openContent()
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('/v1/artifacts/artifact-next')
+    expect(view.content.value?.text).toBe('fresh')
+  })
+
+  it('preserves the publication date and size when republishing the same file', async () => {
+    const view = await loaded()
+    const publishedAt = '2026-09-01T00:00:00Z'
+    view.latest.value!.builtAt = publishedAt
+    fetchMock.mockResolvedValueOnce(json({ refresh: [] }))
+    fetchMock.mockResolvedValueOnce(json(buildPayload(OUTPUT_A, ARTIFACT_A)))
+    expect(await view.rebuildOutput(OUTPUT_A)).toBe(true)
+    expect(view.latest.value?.builtAt).toBe(publishedAt)
+    expect(view.latest.value?.sizeBytes).toBe(10)
+  })
+
+  it('retains each confirmed setting on its own format through failed reads', async () => {
+    const view = await loaded()
+    const first = view.outputs.value[0]!
+    const second = view.outputs.value[1]!
+    const original = { ...second }
+    await view.settingsSaved({ id: OUTPUT_A, fqdnGroupPrefix: 'home' })
+    expect(first.fqdnGroupPrefix).toBe('home')
+    expect(first.keepAddresses).toBe(false)
+    await view.settingsSaved({
+      id: OUTPUT_A,
+      keepAddresses: true,
+      fqdnRejectLists: ['one'],
+    })
+    expect(view.rereadFailed.value).toBe(true)
+    expect(view.outputs.value).toEqual([
+      expect.objectContaining({
+        id: OUTPUT_A,
+        fqdnGroupPrefix: 'home',
+        keepAddresses: true,
+        fqdnRejectLists: ['one'],
+      }),
+      original,
+    ])
+    await view.settingsSaved({
+      id: OUTPUT_A,
+      keepAddresses: false,
+      fqdnRejectLists: [],
+    })
+    expect(view.outputs.value[0]).toMatchObject({
+      fqdnGroupPrefix: 'home',
+      keepAddresses: false,
+      fqdnRejectLists: [],
+    })
+  })
+
+  it('retains a new format and its confirmed file even without a detail response', async () => {
+    const view = await loaded()
+    const built = buildPayload('third', 'artifact-third')
+    fetchMock.mockResolvedValueOnce(json({ output: built.output }))
+    fetchMock.mockResolvedValueOnce(json({ refresh: [] }))
+    fetchMock.mockResolvedValueOnce(json(built))
+    expect(await view.bind('third-target')).toBe(true)
+    expect(view.selectedOutput.value?.targetID).toBe('third-target')
+    expect(view.latest.value?.id).toBe('artifact-third')
+    expect(view.outputs.value).toHaveLength(3)
+    expect(view.rereadFailed.value).toBe(true)
+  })
+
+  it('retires the selected format and leaves the next file available', async () => {
+    const view = await loaded()
+    fetchMock.mockResolvedValueOnce(
+      json({ id: OUTPUT_A, removed_at: '2026-10-01T00:00:00Z' }),
+    )
+    expect(await view.remove(OUTPUT_A)).toBeNull()
+    expect(view.outputs.value.map((item) => item.id)).toEqual([OUTPUT_B])
+    expect(view.latest.value?.id).toBe(ARTIFACT_B)
+    expect(view.rereadFailed.value).toBe(true)
+  })
+
+  it('uses the confirmed destination on the affected format alone', async () => {
+    const view = await loaded()
+    fetchMock.mockResolvedValueOnce(
+      json({
+        output: {
+          id: OUTPUT_A,
+          list_id: PROFILE_ID,
+          target_id: OUTPUT_A + '-target',
+          device_id: 'router',
+        },
+      }),
+    )
+    expect(await view.bindDevice(OUTPUT_A, 'router')).toBe(true)
+    expect(view.outputs.value.map((item) => item.deviceID)).toEqual([
+      'router',
+      '',
+    ])
+    expect(view.rereadFailed.value).toBe(true)
+  })
+
+  it('remembers the saved composition and name even if publication also fails', async () => {
+    const view = await loaded()
+    const { profile } = profileDetailPayload()
+    fetchMock.mockResolvedValueOnce(
+      json({ profile: { ...profile, name: 'Changed', lists: ['youtube'] } }),
+    )
+    expect(
+      await view.save('Changed', {
+        lists: ['youtube'],
+        categories: [],
+        exclusions: [],
+        priority: [],
+        listDomains: {},
+      }),
+    ).toBe(true)
+    expect(view.profile.value?.name).toBe('Changed')
+    expect(view.profile.value?.lists).toEqual(['youtube'])
+    expect(view.rereadFailed.value).toBe(true)
+  })
+})
+
 describe('openContent race with output selection', () => {
+  it('uses the current snapshot and file after another tab publishes the same output', async () => {
+    const published = usePublishedProfile()
+    published.clear()
+    const scope = effectScope()
+    const view = scope.run(() => useProfileView(() => PROFILE_ID))!
+    const first = profileDetailPayload()
+    first.outputs[0]!.latest.snapshot_id = 'snapshot-output-a'
+    queueInitializeFetches(json(first))
+    await view.initialize()
+    const subscription =
+      window.location.origin + '/v1/subscriptions/rv1.fixture'
+    fetchMock.mockResolvedValueOnce(json({ refresh: [] }))
+    fetchMock.mockResolvedValueOnce(
+      json({
+        ...buildPayload(OUTPUT_A, ARTIFACT_A),
+        subscription_url: subscription,
+      }),
+    )
+    queueInitializeFetches(json(first))
+    expect(await view.rebuildOutput(OUTPUT_A)).toBe(true)
+    fetchMock.mockResolvedValueOnce(new Response('old bytes'))
+    await view.openContent()
+    expect(view.content.value?.text).toBe('old bytes')
+    const changed = profileDetailPayload()
+    changed.outputs[0] = outputCard(OUTPUT_A, 'artifact-new', 'snapshot-new')
+    queueInitializeFetches(json(changed))
+    await view.initialize()
+    expect(view.snapshotID.value).toBe('snapshot-new')
+    expect(view.subscriptionURL.value).toBe(subscription)
+    fetchMock.mockResolvedValueOnce(new Response('new bytes'))
+    await view.openContent()
+    expect(view.content.value?.text).toBe('new bytes')
+    fetchMock.mockResolvedValueOnce(
+      json({ routing_plan: { rules: [], excluded: [] } }),
+    )
+    await view.openDiagnostics()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toContain(
+      '/v1/snapshots/snapshot-new',
+    )
+    scope.stop()
+    published.clear()
+  })
+
   // openContent() and selectOutput() both touch content/contentState.
   // A response that lands after the operator has already moved on to a
   // different output must be dropped, not written over the newly selected
@@ -258,7 +453,13 @@ describe('rebuild', () => {
     expect(requested).toContain(`/v1/outputs/${OUTPUT_A}/build`)
     expect(requested).toContain(`/v1/outputs/${OUTPUT_B}/build`)
     expect(view.rebuildFailed.value).toBe(true)
+    expect(view.affectedOutputs.value.map((output) => output.id)).toEqual([
+      OUTPUT_A,
+    ])
     expect(view.work.value).toBe('failed')
+    expect(view.stale.value).toBe(true)
+    view.selectOutput(OUTPUT_B)
+    expect(view.stale.value).toBe(false)
   })
 })
 

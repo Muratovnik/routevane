@@ -12,6 +12,7 @@ import RvConfirmDialog from '@/shared/ui/RvConfirmDialog.vue'
  * format itself, so both confirm with the destructive button.
  */
 const props = defineProps<{
+  blocked?: boolean
   busy: boolean
   /** A message key for the last refusal, or null. */
   error: string | null
@@ -38,6 +39,7 @@ const body = computed(() =>
 
 <template>
   <RvConfirmDialog
+    :confirmable="!blocked"
     :busy="busy"
     :cancel-label="t('action.cancel')"
     :close-label="t('action.close')"

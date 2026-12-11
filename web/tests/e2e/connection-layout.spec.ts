@@ -77,9 +77,21 @@ for (const locale of ['en', 'ru'] as const) {
         fullPage: true,
       })
 
+      await page.setViewportSize({ width: 320, height: 740 })
       await page
         .getByRole('button', { name: copy('devices.add'), exact: true })
         .click()
+      await expect(
+        page.getByRole('heading', {
+          level: 2,
+          name: copy('devices.add'),
+          exact: true,
+        }),
+      ).toBeFocused()
+      await expect(
+        deviceField(page, 'devices.field.target', copy),
+      ).toBeInViewport({ ratio: 1 })
+      await page.setViewportSize({ width: 1920, height: 1080 })
       await deviceField(page, 'devices.field.target', copy).click()
       await formatOption(page, BAT_TITLE[locale]).click()
       await expectAlignedFields(page, copy)

@@ -202,6 +202,33 @@ describe('ProfilesView rows', () => {
       return writeText
     }
 
+    it('copies the newly built file even if reading the refreshed profile fails', async () => {
+      const service = installShelfService({
+        profiles: [
+          fakeProfile(SOLO, 'Solo', [fakeOutput('solo-output', 'Keenetic')]),
+        ],
+        profileReadFails: true,
+      })
+      const writeText = installClipboard()
+      const screen = await renderShelf()
+      await menuOf(screen, 'Solo').click()
+      await screen.getByRole('menuitem', { name: 'Rebuild files' }).click()
+      await expect
+        .element(screen.getByText('The files of profile Solo were rebuilt'))
+        .toBeVisible()
+      expect(
+        service.calls.some((call) => call.path === `/v1/profiles/${SOLO}`),
+      ).toBe(true)
+      await menuOf(screen, 'Solo').click()
+      await screen
+        .getByRole('menuitem', { name: 'Copy contents · Keenetic' })
+        .click()
+      await expect.element(screen.getByText('Contents copied')).toBeVisible()
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(
+        'bytes of rebuilt-solo-output',
+      )
+    })
+
     // The old row copied the first published format whatever the operator
     // meant. With two formats the choice is theirs, and the second one is what
     // proves it.
@@ -242,6 +269,50 @@ describe('ProfilesView rows', () => {
   })
 
   describe('rebuild', () => {
+    it('holds the active shelf from refresh through publication and releases it after both builds', async () => {
+      const refresh = Promise.withResolvers<undefined>()
+      const service = installShelfService({
+        profiles: [mixed()],
+        archivedElsewhere: 1,
+        holdRefresh: refresh.promise,
+      })
+      const screen = await renderShelf()
+      const actions = menuOf(screen, 'Mixed')
+      const archive = screen.getByRole('button', { name: 'Archive 1' })
+      const canLeave = () =>
+        window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+      await actions.click()
+      await screen.getByRole('menuitem', { name: 'Rebuild files' }).click()
+      try {
+        await expect
+          .element(screen.getByText('Rebuilding the files of profile Mixed…'))
+          .toBeVisible()
+        expect(service.posts()).toEqual([`/v1/profiles/${MIXED}/refresh`])
+        await expect.element(archive).toBeDisabled()
+        await expect.element(actions).toBeDisabled()
+        await expect
+          .element(screen.getByRole('link', { name: 'Mixed', exact: true }))
+          .toHaveAttribute('aria-disabled', 'true')
+        expect(canLeave()).toBe(false)
+      } finally {
+        refresh.resolve(undefined)
+      }
+      await expect
+        .element(screen.getByText('The files of profile Mixed were rebuilt'))
+        .toBeVisible()
+      expect(service.posts()).toEqual([
+        `/v1/profiles/${MIXED}/refresh`,
+        '/v1/outputs/keenetic-output/build',
+        '/v1/outputs/singbox-output/build',
+      ])
+      expect(canLeave()).toBe(true)
+      await expect.element(actions).toBeEnabled()
+      await expect.element(archive).toBeEnabled()
+      await expect
+        .element(screen.getByRole('link', { name: 'Mixed', exact: true }))
+        .toHaveAttribute('href', `/profiles/${MIXED}`)
+    })
+
     it('refreshes the profile once and rebuilds each format, then says so', async () => {
       const service = installShelfService({
         profiles: [
@@ -265,6 +336,55 @@ describe('ProfilesView rows', () => {
       ])
     })
 
+    it.each([
+      { failed: ['singbox-output'], formats: 'sing-box' },
+      { failed: ['keenetic-output', 'third'], formats: 'Keenetic, Third' },
+    ])(
+      'names only failed formats ($formats) after a partial rebuild',
+      async ({ failed, formats }) => {
+        const profile = mixed()
+        profile.outputs.push(fakeOutput('third', 'Third'))
+        const service = installShelfService({
+          profiles: [profile],
+          buildFails: failed,
+        })
+        const screen = await renderShelf()
+        await menuOf(screen, 'Mixed').click()
+        await screen.getByRole('menuitem', { name: 'Rebuild files' }).click()
+        await expect
+          .element(
+            screen.getByText(
+              `Could not rebuild ${formats} for profile Mixed. Any earlier files for those formats are unchanged.`,
+            ),
+          )
+          .toBeVisible()
+        expect(service.posts()).toEqual([
+          `/v1/profiles/${MIXED}/refresh`,
+          '/v1/outputs/keenetic-output/build',
+          '/v1/outputs/singbox-output/build',
+          '/v1/outputs/third/build',
+        ])
+      },
+    )
+
+    it('names every format if refresh fails before the first build', async () => {
+      const service = installShelfService({
+        profiles: [mixed()],
+        refreshFails: true,
+      })
+      const screen = await renderShelf()
+      await menuOf(screen, 'Mixed').click()
+      await screen.getByRole('menuitem', { name: 'Rebuild files' }).click()
+      await expect
+        .element(
+          screen.getByText(
+            'Could not rebuild Keenetic, sing-box for profile Mixed. Any earlier files for those formats are unchanged.',
+          ),
+        )
+        .toBeVisible()
+      expect(service.posts()).toEqual([`/v1/profiles/${MIXED}/refresh`])
+    })
+
     it('says that earlier files were left as they were when a build fails', async () => {
       installShelfService({
         buildFails: true,
@@ -279,14 +399,67 @@ describe('ProfilesView rows', () => {
       await expect
         .element(
           screen.getByText(
-            'The files of profile Solo were not rebuilt. Files published earlier are unchanged.',
+            'Could not rebuild Keenetic for profile Solo. Any earlier files for those formats are unchanged.',
           ),
         )
         .toBeVisible()
+      await expect.element(menuOf(screen, 'Solo')).toBeEnabled()
+      expect(
+        window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+      ).toBe(true)
     })
   })
 
   describe('row state', () => {
+    it('does not call the whole shelf archived while another page is available', async () => {
+      installShelfService({ profiles: [mixed()], nextCursor: SOLO })
+      const screen = await renderShelf()
+      await menuOf(screen, 'Mixed').click()
+      await screen.getByRole('menuitem', { name: 'Archive' }).click()
+      await expect
+        .element(screen.getByRole('button', { name: 'Archive 1' }))
+        .toBeVisible()
+      await expect
+        .element(screen.getByRole('link', { name: 'Mixed', exact: true }))
+        .not.toBeInTheDocument()
+      await expect
+        .element(screen.getByRole('button', { name: 'Load more' }))
+        .toBeEnabled()
+      await expect
+        .element(screen.getByText('Every profile is archived'))
+        .not.toBeInTheDocument()
+    })
+
+    it('keeps the continuation reachable even if the first page contains no remaining rows', async () => {
+      installShelfService({ profiles: [], nextCursor: SOLO })
+      const screen = await renderShelf()
+      await expect
+        .element(screen.getByRole('button', { name: 'Load more' }))
+        .toBeEnabled()
+      await expect
+        .element(screen.getByText('No profiles yet'))
+        .not.toBeInTheDocument()
+      await expect
+        .element(screen.getByText('Every profile is archived'))
+        .not.toBeInTheDocument()
+    })
+
+    it('shows the latest publication time even for unchanged file contents', async () => {
+      const builtAt = '2026-09-17T12:00:00Z'
+      installShelfService({
+        profiles: [
+          fakeProfile(MIXED, 'Mixed', [
+            fakeOutput('first', 'Keenetic'),
+            fakeOutput('second', 'sing-box', { builtAt }),
+          ]),
+        ],
+      })
+      const screen = await renderShelf()
+      await expect
+        .element(screen.getByText(useLocale().formatMoment(builtAt)))
+        .toBeVisible()
+    })
+
     // A first build that failed left no file and one failed attempt. The row
     // used to say only that no file was published, in grey.
     it('marks a profile whose last build failed instead of calling it unpublished', async () => {

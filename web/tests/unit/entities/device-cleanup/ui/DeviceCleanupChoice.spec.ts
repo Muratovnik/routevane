@@ -67,7 +67,7 @@ describe('DeviceCleanupChoice', () => {
       )
       .toBeDisabled()
     await expect
-      .element(screen.getByText('the connection has no saved password'))
+      .element(screen.getByText('the connection has no saved sign-in details'))
       .toBeVisible()
   })
 

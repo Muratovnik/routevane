@@ -20,11 +20,15 @@ export const passwordRefused = (failure: DeviceFailure | null): boolean =>
     failure?.code === 'device_auth_rejected') &&
   failure.field === 'credential'
 
-/** The words at the password field for a refusal `passwordRefused` admits. */
-export const passwordRefusalKey = (failure: DeviceFailure | null): string =>
-  failure?.code === 'device_auth_rejected'
-    ? 'devices.credential.rejected'
-    : 'devices.credential.invalid'
+/** The service names the credential field. The form knows its type. */
+export const credentialRefusalKey = (
+  failure: DeviceFailure | null,
+  token: boolean,
+): string => {
+  const rejected = failure?.code === 'device_auth_rejected'
+  if (token) return rejected ? 'auth.token.rejected' : 'auth.token.invalid'
+  return rejected ? 'devices.credential.rejected' : 'devices.credential.invalid'
+}
 
 /**
  * The words under the failure notice for a refusal that belongs to no field.

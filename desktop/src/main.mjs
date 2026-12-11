@@ -73,8 +73,8 @@ function confirmDiscard() {
       type: 'question',
       title: 'Routevane',
       message: ru
-        ? 'Уйти без сохранения изменений состава?'
-        : 'Leave without saving changes to the composition?',
+        ? 'Выйти из Routevane? Несохранённые изменения могут быть потеряны.'
+        : 'Leave Routevane? Unsaved changes may be lost.',
       buttons: ru ? ['Остаться', 'Уйти'] : ['Stay', 'Leave'],
       defaultId: 0,
       cancelId: 0,

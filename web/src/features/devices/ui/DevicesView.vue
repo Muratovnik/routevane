@@ -13,6 +13,7 @@ import ConnectionFields from '@/features/devices/ui/ConnectionFields.vue'
 import ConnectionList from '@/features/devices/ui/ConnectionList.vue'
 import type { DeviceCard } from '@/shared/api/devices'
 import { useNotify } from '@/shared/model/useNotify'
+import { usePageGuard } from '@/shared/model/usePageGuard'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { targetIcon } from '@/shared/lib/targetIcon'
 import RvButton from '@/shared/ui/RvButton.vue'
@@ -32,6 +33,7 @@ const emit = defineEmits<{ select: [id: string] }>()
 
 const { formatConsumers, locale, t } = useLocale()
 const devices = useDevices()
+usePageGuard(() => devices.busy.value)
 
 // A registered device carries the title it was registered under; the catalog
 // is what can say that title in the reader's language today.
@@ -136,6 +138,11 @@ const startComposing = async (): Promise<void> => {
   selectedID.value = ''
   await nextTick()
   createSection.value?.focusHeading()
+  // In the stacked layout the heading alone can fit below the registry.
+  // Reveal the format picker before the operator needs to interact with it.
+  const editor: unknown = createSection.value?.$el
+  if (editor instanceof HTMLElement)
+    editor.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 // The model changes this array only after a confirmed write or registry read.
@@ -144,6 +151,7 @@ const startComposing = async (): Promise<void> => {
 watch(devices.devices, () => {
   if (selectedID.value === '' || selectedDevice.value !== null) return
   selectedID.value = devices.devices.value[0]?.id ?? ''
+  emit('select', selectedID.value)
   void focusSelection()
 })
 
@@ -202,8 +210,9 @@ const canSubmit = computed(
   () =>
     !devices.busy.value &&
     devices.state.value !== 'stale' &&
+    devices.catalogAvailable.value &&
     devices.requirementsState.value === 'ready' &&
-    targetID.value !== '',
+    devices.targets.value.some((target) => target.id === targetID.value),
 )
 
 const addDisabled = computed(
@@ -233,7 +242,11 @@ onMounted(async () => {
 
 const retryRead = async (): Promise<void> => {
   await devices.initialize()
-  if (devices.state.value !== 'failed' && selectedID.value === '')
+  if (
+    !composing.value &&
+    devices.state.value !== 'failed' &&
+    selectedID.value === ''
+  )
     await selectInitial()
 }
 
@@ -293,7 +306,9 @@ const submit = async (): Promise<void> => {
   )
     messageKey = 'devices.registered.manual'
   else if (requirements.needsCredential)
-    messageKey = 'devices.registered.credential'
+    messageKey = requirements.supportsToken
+      ? 'devices.registered.access'
+      : 'devices.registered.credential'
   await openConnection(devices.registeredID.value)
   notify({ title: t(messageKey) })
   clearDraft()
@@ -340,7 +355,7 @@ const submit = async (): Promise<void> => {
         tone="warning"
       >
         <template #action>
-          <RvButton @click="devices.initialize"
+          <RvButton :disabled="devices.busy.value" @click="devices.initialize"
             ><RvIcon name="refresh" />{{ t('action.retry') }}</RvButton
           >
         </template>

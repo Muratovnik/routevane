@@ -739,3 +739,100 @@ it.each([
     expect(deployment.passwordSaveFailure.value).toBe(shown)
   },
 )
+
+it('holds the send until the requested credential save finishes and discards the override', async () => {
+  const pending = Promise.withResolvers<Response>()
+  const started = Promise.withResolvers<null>()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: unknown, init?: RequestInit) => {
+      const path = String(input)
+      if (path === '/v1/devices') return json(devicesPayload())
+      if (path === '/v1/deployments/targets') return json(targetsPayload())
+      if (path.endsWith('/credential')) {
+        started.resolve(null)
+        return pending.promise
+      }
+      const body = JSON.parse(String(init?.body)) as {
+        attempt_id: string
+        confirm: boolean
+      }
+      return body.confirm
+        ? json(outcomePayload(body.attempt_id, 'succeeded'))
+        : json(planPayload())
+    }),
+  )
+  const { deployment } = harness()
+  await deployment.initialize()
+  deployment.overridePassword.value = true
+  deployment.password.value = 'replacement'
+  deployment.savePassword.value = true
+  await deployment.review()
+  const operation = deployment.apply()
+  await started.promise
+  const whileSaving = {
+    busy: deployment.busy.value,
+    canReview: deployment.available.value,
+  }
+  pending.resolve(json({ device: { id: 'saved', credential_stored: true } }))
+  await operation
+  expect(whileSaving).toEqual({ busy: true, canReview: false })
+  expect(deployment.state.value).toBe('applied')
+  expect(deployment.password.value).toBe('')
+  expect(deployment.passwordNeeded.value).toBe(false)
+})
+
+it.each(['device', 'username'] as const)(
+  'clears manual access before reviewing a different %s',
+  async (field) => {
+    const request = refusingAddress()
+    vi.stubGlobal('fetch', request)
+    const { deployment } = harness()
+    await deployment.initialize()
+    deployment.connections.selectedID.value = 'manual'
+    deployment.device.value = 'http://192.0.2.1'
+    deployment.username.value = 'admin'
+    deployment.interfaceName.value = 'Wireguard0'
+    deployment.password.value = 'temporary'
+    deployment[field].value = field === 'device' ? 'http://192.0.2.2' : 'other'
+    expect(deployment.password.value).toBe('')
+    await expect(deployment.review()).resolves.toBe('password')
+    expect(
+      request.mock.calls.some(([path]) => String(path).endsWith('/deploy')),
+    ).toBe(false)
+  },
+)
+
+it('reports a skipped credential save when recovery confirms the send', async () => {
+  const recovering = Promise.withResolvers<string>()
+  const checked = Promise.withResolvers<Response>()
+  const request = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/v1/devices') return json(unsavedPayload())
+    if (path === '/v1/deployments/targets') return json(targetsPayload())
+    if (path.startsWith('/v1/deployment-attempts/')) {
+      recovering.resolve(path.split('/').at(-1)!)
+      return checked.promise
+    }
+    if (JSON.parse(String(init?.body)).confirm)
+      throw new TypeError('response lost')
+    return json(planPayload())
+  })
+  vi.stubGlobal('fetch', request)
+  const { deployment } = harness()
+  await deployment.initialize()
+  deployment.password.value = 'temporary'
+  deployment.savePassword.value = true
+  await deployment.review()
+  const sending = deployment.apply()
+  const id = await recovering.promise
+  expect(deployment.password.value).toBe('')
+  deployment.password.value = 'next-send'
+  checked.resolve(json(outcomePayload(id, 'succeeded')))
+  await sending
+  expect(deployment.state.value).toBe('applied')
+  expect(deployment.password.value).toBe('next-send')
+  expect(deployment.passwordSaveFailure.value).toBe('send.password.save.failed')
+  expect(
+    request.mock.calls.some(([path]) => path.endsWith('/credential')),
+  ).toBe(false)
+})

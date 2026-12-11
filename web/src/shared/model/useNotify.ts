@@ -14,7 +14,7 @@ export type Notice = {
   title: string
   body?: string
   tone?: 'ready' | 'waiting'
-  action?: { label: string; run: () => void }
+  action?: { label: string; run: () => void; disabled?: boolean }
 }
 
 export type ShownNotice = Notice & { id: number }

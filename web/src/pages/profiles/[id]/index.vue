@@ -27,7 +27,7 @@ useHead({
     <!-- The profile is where a format is sent from: the send panel opens over
          it, and a new connection can be bound without leaving it. -->
     <ProfileView :profile-id="profileId">
-      <template #send="{ context, applied, busy }">
+      <template #send="{ context, applied, busy, deviceBound }">
         <SendPanel
           :key="`${context.outputID}:${context.artifactID}`"
           :artifact-id="context.artifactID"
@@ -40,8 +40,9 @@ useHead({
           :target-id="context.targetID"
           @imported="applied"
           @applied="applied"
+          @delivery-failed="applied"
           @busy="busy"
-          @bound="applied"
+          @bound="deviceBound(context.outputID, $event)"
         >
           <template
             #connection="{ requirements, storeAvailable, closed, bound }"
@@ -51,6 +52,7 @@ useHead({
               :target-id="context.targetID"
               :requirements="requirements"
               :store-available="storeAvailable"
+              @busy="busy"
               @close="closed"
               @bound="bound"
             />

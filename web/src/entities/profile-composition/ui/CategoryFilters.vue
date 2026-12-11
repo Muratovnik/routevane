@@ -210,6 +210,7 @@ const toggle = (id: string): void => {
   gap: var(--rv-space-2);
   align-items: start;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* How many lists a category holds belongs to that category's name, so it reads

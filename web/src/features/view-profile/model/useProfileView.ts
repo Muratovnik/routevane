@@ -1,7 +1,11 @@
 import { computed, ref, watch, type Ref } from 'vue'
 
 import { cleanupRefusalKey } from '@/entities/device-cleanup/model/useDeviceCleanup'
-import { usePublishedProfile } from '@/entities/profile-build/model/publishedProfile'
+import type { SavedFormatSettings } from '@/features/view-profile/model/useFormatSettings'
+import {
+  applyBuildResult,
+  usePublishedProfile,
+} from '@/entities/profile-build/model/publishedProfile'
 import { useFreshCatalog } from '@/shared/model/useFreshCatalog'
 import { useSurfacePreferences } from '@/shared/model/useSurfacePreferences'
 import {
@@ -70,6 +74,9 @@ export type WorkState =
   | 'archiving'
   | 'reissuing'
   | 'removing'
+  | 'write-failed'
+  | 'saved-unpublished'
+  | 'added-unpublished'
   | 'failed'
 
 // Links reissued in this tab, keyed by output. A reissue answers with a link
@@ -126,6 +133,7 @@ export const useProfileView = (profileID: () => string) => {
   const outputs = ref<OutputCard[]>([])
   const catalog = ref<Catalog | null>(null)
   const deployableIDs = ref<Set<string>>(new Set())
+  const requirementsUnavailable = ref(false)
   const connectionRequirements = ref(new Map<string, ConnectionRequirements>())
   const secretStoreAvailable = ref<boolean | null>(null)
   const devices = ref<DeviceCard[]>([])
@@ -141,7 +149,9 @@ export const useProfileView = (profileID: () => string) => {
   const diagnosticsState = ref<LoadState>('idle')
   const revealed = ref(false)
   const work = ref<WorkState>('idle')
-  const rebuildFailed = ref(false)
+  const addingTargetID = ref('')
+  const failedBuildIDs = ref<string[]>([])
+  const rebuildFailed = computed(() => failedBuildIDs.value.length > 0)
   const exportFormats = ref<ExportFormat[]>([])
   const exporting = ref('')
   const exportFailed = ref(false)
@@ -178,18 +188,31 @@ export const useProfileView = (profileID: () => string) => {
   const failedOutputs = computed(() =>
     outputs.value.filter((output) => output.lastAttempt?.status === 'failed'),
   )
-  const fresh = computed(() =>
+  const affectedOutputs = computed(() =>
+    outputs.value.filter(
+      (output) =>
+        failedBuildIDs.value.includes(output.id) ||
+        output.lastAttempt?.status === 'failed',
+    ),
+  )
+  const sessionBuild = computed(() =>
     selectedOutputID.value === ''
       ? null
       : publishedProfile.forOutput(selectedOutputID.value),
   )
-  const snapshotID = computed(
-    () => fresh.value?.snapshotID ?? latest.value?.snapshotID ?? '',
+  // The link belongs to the format. A build summary only describes the
+  // specific file the server still identifies as current.
+  const fresh = computed(() =>
+    sessionBuild.value?.artifactID === latest.value?.id &&
+    sessionBuild.value?.snapshotID === latest.value?.snapshotID
+      ? sessionBuild.value
+      : null,
   )
+  const snapshotID = computed(() => latest.value?.snapshotID ?? '')
   const subscriptionURL = computed(
     () =>
       reissuedLinks.value[selectedOutputID.value] ??
-      fresh.value?.subscriptionURL ??
+      sessionBuild.value?.subscriptionURL ??
       '',
   )
   watch(
@@ -286,8 +309,9 @@ export const useProfileView = (profileID: () => string) => {
   const stale = computed(
     () =>
       fresh.value?.stale === true ||
-      rebuildFailed.value ||
-      (latest.value !== null && selectedAttempt.value?.status === 'failed'),
+      (latest.value !== null &&
+        (failedBuildIDs.value.includes(selectedOutputID.value) ||
+          selectedAttempt.value?.status === 'failed')),
   )
 
   // The link is masked until asked for, so a screen left open on a desk does
@@ -341,6 +365,7 @@ export const useProfileView = (profileID: () => string) => {
     deployables: PromiseSettledResult<DeployableTarget[]>,
     registry: PromiseSettledResult<DeviceRegistry>,
   ): void => {
+    requirementsUnavailable.value = deployables.status === 'rejected'
     if (deployables.status === 'fulfilled') {
       deployableIDs.value = new Set(
         deployables.value.map((entry) => entry.targetID),
@@ -349,6 +374,7 @@ export const useProfileView = (profileID: () => string) => {
         deployables.value.map((entry) => [entry.targetID, entry.requirements]),
       )
     } else {
+      deployableIDs.value = new Set()
       connectionRequirements.value = new Map()
     }
     if (registry.status === 'fulfilled') {
@@ -366,14 +392,18 @@ export const useProfileView = (profileID: () => string) => {
     missingCategories.value = detail.missingCategories
     if (revision === scheduleRevision && scheduleState.value !== 'saving')
       schedule.value = detail.schedule
-    outputs.value = detail.outputs
+    replaceOutputs(detail.outputs)
+    state.value = 'ready'
+  }
+
+  const replaceOutputs = (next: OutputCard[]): void => {
+    outputs.value = next
     if (!outputs.value.some((output) => output.id === selectedOutputID.value)) {
       selectedOutputID.value =
         outputs.value.find((output) => output.latest !== null)?.id ??
         outputs.value[0]?.id ??
         ''
     }
-    state.value = 'ready'
   }
 
   /**
@@ -432,7 +462,6 @@ export const useProfileView = (profileID: () => string) => {
   const selectOutput = (id: string): void => {
     if (id === selectedOutputID.value) return
     selectedOutputID.value = id
-    forgetLoadedDetail()
   }
 
   const forgetLoadedDetail = (): void => {
@@ -442,6 +471,12 @@ export const useProfileView = (profileID: () => string) => {
     diagnostics.value = []
     diagnosticsState.value = 'idle'
   }
+
+  watch(
+    [selectedOutputID, () => latest.value?.id, snapshotID],
+    forgetLoadedDetail,
+    { flush: 'sync' },
+  )
 
   // The one loading automaton both content and diagnostics run: guard while
   // already loading or loaded, mark loading, fetch, and land on 'ready' or
@@ -499,13 +534,16 @@ export const useProfileView = (profileID: () => string) => {
     try {
       await refreshProfile(profileID())
     } catch {
-      rebuildFailed.value = true
+      failedBuildIDs.value = ids
       return false
     }
-    let complete = true
+    const failed: string[] = []
     for (const id of ids) {
       try {
         const built = await buildOutput(id)
+        initializeRequest++
+        const output = outputs.value.find((entry) => entry.id === id)
+        if (output) applyBuildResult(output, built)
         publishedProfile.publish({
           ...built,
           stale: false,
@@ -515,17 +553,17 @@ export const useProfileView = (profileID: () => string) => {
             '',
         })
       } catch {
-        complete = false
+        failed.push(id)
       }
     }
-    rebuildFailed.value = !complete
-    return complete
+    failedBuildIDs.value = failed
+    return failed.length === 0
   }
 
   const rebuild = async (): Promise<void> => {
     if (busy.value || outputs.value.length === 0) return
     work.value = 'rebuilding'
-    rebuildFailed.value = false
+    failedBuildIDs.value = []
     const done = await publish(outputs.value.map((output) => output.id))
     forgetLoadedDetail()
     await initialize()
@@ -536,7 +574,7 @@ export const useProfileView = (profileID: () => string) => {
   const rebuildOutput = async (outputID: string): Promise<boolean> => {
     if (busy.value || archived.value) return false
     work.value = 'rebuilding'
-    rebuildFailed.value = false
+    failedBuildIDs.value = []
     const done = await publish([outputID])
     forgetLoadedDetail()
     await initialize()
@@ -580,6 +618,8 @@ export const useProfileView = (profileID: () => string) => {
       work.value = 'idle'
       return outputActionError(error)
     }
+    failedBuildIDs.value = failedBuildIDs.value.filter((id) => id !== outputID)
+    replaceOutputs(outputs.value.filter((output) => output.id !== outputID))
     reissuedLinks.value = Object.fromEntries(
       Object.entries(reissuedLinks.value).filter(([id]) => id !== outputID),
     )
@@ -599,17 +639,19 @@ export const useProfileView = (profileID: () => string) => {
   ): Promise<boolean> => {
     if (busy.value || profile.value === null) return false
     work.value = 'saving'
-    rebuildFailed.value = false
+    failedBuildIDs.value = []
     try {
-      await updateProfile(profileID(), name, composition)
+      const saved = await updateProfile(profileID(), name, composition)
+      initializeRequest++
+      profile.value = saved
     } catch {
-      work.value = 'failed'
+      work.value = 'write-failed'
       return false
     }
     const done = await publish(outputs.value.map((output) => output.id))
     forgetLoadedDetail()
     await initialize()
-    work.value = done ? 'idle' : 'failed'
+    work.value = done ? 'idle' : 'saved-unpublished'
     return true
   }
 
@@ -648,12 +690,15 @@ export const useProfileView = (profileID: () => string) => {
     if (busy.value || profile.value === null) return false
     work.value = 'archiving'
     try {
-      await (next ? archiveProfile(profileID()) : restoreProfile(profileID()))
+      profile.value = await (next
+        ? archiveProfile(profileID())
+        : restoreProfile(profileID()))
+      if (next) scheduleState.value = 'idle'
       await initialize()
       work.value = 'idle'
       return true
     } catch {
-      work.value = 'failed'
+      work.value = 'write-failed'
       await initialize()
       return false
     }
@@ -665,28 +710,65 @@ export const useProfileView = (profileID: () => string) => {
    * returns is shown once and never read back.
    */
   const bind = async (targetID: string): Promise<boolean> => {
-    if (busy.value) return false
+    if (busy.value || archived.value) return false
+    addingTargetID.value = targetID
     work.value = 'adding'
-    rebuildFailed.value = false
+    failedBuildIDs.value = []
+    let outputID: string
     try {
       const created = await addOutput(profileID(), targetID)
-      await refreshProfile(profileID())
-      const built = await buildOutput(created.output.id)
-      publishedProfile.publish({
-        ...built,
-        stale: false,
-        subscriptionURL: built.subscriptionURL,
-      })
-      selectedOutputID.value = created.output.id
-      forgetLoadedDetail()
-      await initialize()
-      work.value = 'idle'
-      return true
+      outputID = created.output.id
+      // The new format exists even if publication or the follow-up read
+      // fails. Keep it selectable and exclude it from the add menu.
+      initializeRequest++
+      const target = targetOption(targetID)
+      if (!outputs.value.some((entry) => entry.id === outputID))
+        outputs.value.push({
+          ...created.output,
+          targetTitle: target?.title ?? '',
+          targetKind: target?.kind ?? '',
+          fileExtension: target?.fileExtension ?? '',
+          createdAt: '',
+          deviceName: '',
+          keepAddressesAvailable: false,
+          latest: null,
+          lastAttempt: null,
+          lastDelivery: null,
+          latestDelivery: null,
+          latestFailure: null,
+        })
     } catch {
-      work.value = 'failed'
       await initialize()
+      work.value = 'write-failed'
       return false
     }
+    const done = await publish([outputID])
+    await initialize()
+    if (outputs.value.some((output) => output.id === outputID))
+      selectOutput(outputID)
+    work.value = done ? 'idle' : 'added-unpublished'
+    return true
+  }
+
+  const settingsSaved = ({
+    id,
+    ...settings
+  }: SavedFormatSettings): Promise<void> => {
+    const output = outputs.value.find((entry) => entry.id === id)
+    if (output) Object.assign(output, settings)
+    return initialize()
+  }
+
+  // A confirmed binding is authoritative even when the following profile
+  // read stalls or fails. Reopening Send must never restore the old recipient.
+  const deviceBound = (outputID: string, deviceID: string): Promise<void> => {
+    const output = outputs.value.find((entry) => entry.id === outputID)
+    if (output) {
+      output.deviceID = deviceID
+      output.deviceName =
+        devices.value.find((device) => device.id === deviceID)?.name ?? ''
+    }
+    return initialize()
   }
 
   const bindDevice = async (
@@ -697,11 +779,11 @@ export const useProfileView = (profileID: () => string) => {
     work.value = 'binding'
     try {
       await setOutputDevice(outputID, deviceID)
-      await initialize()
+      await deviceBound(outputID, deviceID)
       work.value = 'idle'
       return true
     } catch {
-      work.value = 'failed'
+      work.value = 'write-failed'
       return false
     }
   }
@@ -747,6 +829,8 @@ export const useProfileView = (profileID: () => string) => {
 
   return {
     catalogRefresh,
+    addingTargetID,
+    affectedOutputs,
     archived,
     automaticDelivery,
     availableTargets,
@@ -758,7 +842,10 @@ export const useProfileView = (profileID: () => string) => {
     contentState,
     degradedSources,
     deployable,
+    deviceBound,
     devices,
+    requirementsUnavailable,
+    registryUnavailable: computed(() => secretStoreAvailable.value === null),
     diagnostics,
     diagnosticsState,
     download,
@@ -778,6 +865,7 @@ export const useProfileView = (profileID: () => string) => {
     scheduleState,
     retrySchedule,
     setSchedule,
+    settingsSaved,
     openContent,
     openDiagnostics,
     outputs,

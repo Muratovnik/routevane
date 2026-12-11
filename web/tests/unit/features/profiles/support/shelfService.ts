@@ -16,6 +16,8 @@ export type FakeOutput = {
   /** The last attempt failed. */
   failed?: boolean
   deviceID?: string
+  builtAt?: string
+  artifactID?: string
 }
 
 export type FakeProfile = {
@@ -34,12 +36,18 @@ type ServiceOptions = {
   deployable?: string[]
   /** What the delete route answers instead of agreeing. */
   deleteRefusal?: { status: number; body: unknown }
-  /** Builds answer with a failure instead of a published file. */
-  buildFails?: boolean
+  /** Fail all builds or just the named outputs. */
+  buildFails?: boolean | string[]
+  refreshFails?: boolean
+  profileReadFails?: boolean
+  nextCursor?: string
+  holdRefresh?: Promise<void>
   /** Archived profiles beyond the ones listed, which the server counts. */
   archivedElsewhere?: number
   /** What a profile's formats left on routers (ADR 0060). */
   deviceObjects?: unknown
+  holdDeviceReread?: Promise<void>
+  restoreFails?: boolean
 }
 
 const TIMESTAMP = '2026-09-12T12:00:00Z'
@@ -63,7 +71,8 @@ export const fakeProfile = (
   archived = false,
 ): FakeProfile => ({ archived, id, name, outputs })
 
-const artifactOf = (output: FakeOutput): string => `artifact-${output.id}`
+const artifactOf = (output: FakeOutput): string =>
+  output.artifactID ?? `artifact-${output.id}`
 
 const outputCard = (output: FakeOutput): Record<string, unknown> => ({
   id: output.id,
@@ -78,6 +87,7 @@ const outputCard = (output: FakeOutput): Record<string, unknown> => ({
         size_bytes: 14,
         content_type: 'text/plain',
         content_created_at: TIMESTAMP,
+        built_at: output.builtAt,
       }
     : null,
   last_attempt: output.failed
@@ -113,13 +123,12 @@ const json = (payload: unknown, status = 200): Response =>
     status,
   })
 
-const buildPayload = (profile: FakeProfile, outputID: string): unknown => {
-  const output = profile.outputs.find((candidate) => candidate.id === outputID)
+const buildPayload = (profile: FakeProfile, output: FakeOutput): unknown => {
   return {
-    output: { id: outputID, list_id: profile.id, target_id: output?.target },
-    snapshot: { id: `snapshot-${outputID}` },
+    output: { id: output.id, list_id: profile.id, target_id: output.target },
+    snapshot: { id: `snapshot-${output.id}` },
     artifact: {
-      id: `artifact-${outputID}`,
+      id: artifactOf(output),
       artifact_hash: 'd'.repeat(64),
       content_created_at: '2026-09-14T12:00:00Z',
       validation_status: 'valid',
@@ -140,7 +149,7 @@ const buildPayload = (profile: FakeProfile, outputID: string): unknown => {
 }
 
 export const installShelfService = (options: ServiceOptions) => {
-  const library = options.profiles.map((profile) => ({ ...profile }))
+  const library = structuredClone(options.profiles)
   let deleted = 0
   const calls: ShelfCall[] = []
   const find = (id: string): FakeProfile | undefined =>
@@ -157,7 +166,7 @@ export const installShelfService = (options: ServiceOptions) => {
         profiles: library
           .filter((profile) => profile.archived === wanted)
           .map(card),
-        next: '',
+        next: options.nextCursor ?? '',
         archived_count: archivedCount(),
       })
     }
@@ -166,7 +175,8 @@ export const installShelfService = (options: ServiceOptions) => {
     if (write !== null && method === 'POST') {
       const profile = find(write[1] ?? '')
       if (profile === undefined) return json({ error: 'not found' }, 404)
-      if (write[2] === 'refresh') return json({ refresh: [] })
+      if (write[2] === 'refresh')
+        return options.refreshFails ? json({}, 503) : json({ refresh: [] })
       if (write[2] === 'delete') {
         if (options.deleteRefusal !== undefined)
           return json(options.deleteRefusal.body, options.deleteRefusal.status)
@@ -174,6 +184,8 @@ export const installShelfService = (options: ServiceOptions) => {
         deleted += 1
         return json({ id: profile.id, deleted_at: '2026-09-15T12:00:00Z' })
       }
+      if (write[2] === 'restore' && options.restoreFails)
+        return json({ error: 'restore failed' }, 503)
       profile.archived = write[2] === 'archive'
       return json({ profile: record(profile) })
     }
@@ -182,6 +194,7 @@ export const installShelfService = (options: ServiceOptions) => {
       return json(options.deviceObjects)
     const detail = /^\/v1\/profiles\/([^/]+)$/.exec(path)
     if (detail !== null) {
+      if (options.profileReadFails) return json({}, 503)
       const profile = find(detail[1] ?? '')
       if (profile === undefined) return json({ error: 'not found' }, 404)
       return json({
@@ -198,12 +211,21 @@ export const installShelfService = (options: ServiceOptions) => {
         candidate.outputs.some((output) => output.id === build[1]),
       )
       if (profile === undefined) return json({ error: 'not found' }, 404)
-      if (options.buildFails === true)
+      const output = profile.outputs.find(
+        (candidate) => candidate.id === build[1],
+      )
+      if (!output) return json({ error: 'not found' }, 404)
+      if (
+        options.buildFails === true ||
+        (Array.isArray(options.buildFails) &&
+          options.buildFails.includes(output.id))
+      )
         return json(
           { error: 'operation failed', code: 'source_unavailable' },
           422,
         )
-      return json(buildPayload(profile, build[1] ?? ''))
+      output.artifactID = `rebuilt-${output.id}`
+      return json(buildPayload(profile, output))
     }
     const artifact = /^\/v1\/artifacts\/(.+)$/.exec(path)
     if (artifact !== null) return new Response(`bytes of ${artifact[1]}`)
@@ -257,6 +279,15 @@ export const installShelfService = (options: ServiceOptions) => {
     const decoration = decorations[input]
     if (decoration !== undefined) return Promise.resolve(json(decoration))
     const answered = route(input, method)
+    if (answered !== null && input.endsWith('/refresh') && options.holdRefresh)
+      return options.holdRefresh.then(() => answered)
+    if (
+      answered !== null &&
+      input.endsWith('/device-objects') &&
+      options.holdDeviceReread &&
+      calls.some((call) => call.path.endsWith('/delete'))
+    )
+      return options.holdDeviceReread.then(() => answered)
     if (answered !== null) return Promise.resolve(answered)
     return Promise.reject(new Error(`unexpected request ${method} ${input}`))
   })

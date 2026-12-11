@@ -1,12 +1,5 @@
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onScopeDispose,
-  ref,
-  useTemplateRef,
-  watch,
-} from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 
 import {
   cloneComposition,
@@ -75,6 +68,9 @@ const draftComposition = ref<ProfileComposition>(storedComposition())
 const preferredPriority = ref(
   resolvedComposition(draftComposition.value, props.categories),
 )
+// Keep overrides for unchecked lists outside the forecast and save payload.
+// An explicit empty list of domains is also an override.
+const removedDomains = new Map<string, string[]>()
 
 const resolved = computed(() =>
   resolvedComposition(draftComposition.value, props.categories),
@@ -163,17 +159,13 @@ const dirty = computed(
 // missing states it beside what is missing and moves the keyboard there; the
 // button itself is withdrawn only while there is nothing to save.
 defineExpose({ dirty })
-watch(
-  dirty,
-  (value) => window.routevaneDesktop?.setUnsavedComposition?.(value),
-  { flush: 'sync' },
-)
-onScopeDispose(() => window.routevaneDesktop?.setUnsavedComposition?.(false))
 
 const nameMissing = computed(() => draftName.value.trim() === '')
 const listsMissing = computed(() => resolved.value.length === 0)
 const attempted = ref(false)
-const picker = useTemplateRef<{ focus: () => void }>('picker')
+const picker = useTemplateRef<{ focus: () => void; resetOrder: () => void }>(
+  'picker',
+)
 
 const setComposition = (composition: ProfileComposition): void => {
   const next = normalizeComposition(composition, props.categories)
@@ -183,6 +175,16 @@ const setComposition = (composition: ProfileComposition): void => {
   )
   preferredPriority.value = [...preferredPriority.value, ...newlySelected]
   const included = new Set(resolvedComposition(next, props.categories))
+  for (const id of resolved.value) {
+    if (included.has(id)) continue
+    const domains = draftComposition.value.listDomains[id]
+    if (domains !== undefined) removedDomains.set(id, [...domains])
+  }
+  for (const [id, domains] of removedDomains) {
+    if (!included.has(id)) continue
+    next.listDomains[id] ??= domains
+    removedDomains.delete(id)
+  }
   draftComposition.value = normalizeComposition(
     {
       ...next,
@@ -228,12 +230,14 @@ const submit = async (): Promise<void> => {
 // holds, and nothing leaves the page.
 const reset = (): void => {
   attempted.value = false
+  removedDomains.clear()
   draftName.value = props.name
   draftComposition.value = storedComposition()
   preferredPriority.value = resolvedComposition(
     draftComposition.value,
     props.categories,
   )
+  picker.value?.resetOrder()
 }
 
 // The page reads the stored profile again after a write on any of its facets

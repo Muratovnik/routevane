@@ -30,6 +30,23 @@ describe('the library pane', () => {
   beforeEach(resetLibrary)
   afterEach(restoreGlobals)
 
+  it('drops expired bookmark filters but retains any category that still exists', async () => {
+    stubAPI(catalogRoutes())
+    const screen = await renderLibrary('#category=expired&list=gone')
+    await expect.element(screen.getByRole('table')).toBeVisible()
+    await expect
+      .element(screen.getByRole('rowheader', { name: 'Steam' }))
+      .toBeVisible()
+    await screen.unmount()
+    const partial = await renderLibrary('#category=expired&category=video')
+    await expect
+      .element(partial.getByRole('rowheader', { name: 'YouTube' }))
+      .toBeVisible()
+    await expect
+      .element(partial.getByRole('rowheader', { name: 'Steam' }))
+      .not.toBeInTheDocument()
+  })
+
   // Every category, then the lists no category claims — the same column the
   // composer draws, without a checkbox, because nothing is being selected.
   it('lists every category and the lists none of them claims', async () => {

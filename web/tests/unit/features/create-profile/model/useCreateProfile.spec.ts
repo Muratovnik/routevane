@@ -14,14 +14,14 @@ const json = (payload: unknown, status = 200): Response =>
     headers: { 'Content-Type': 'application/json' },
   })
 
-const stubService = () => {
+const stubService = (lists = [{ id: 'discord', title: 'Discord' }]) => {
   const fetchMock = vi.fn((input: unknown, init?: RequestInit) => {
     const path = String(input)
     if (path === '/v1/lists')
       return Promise.resolve(
         json({
-          lists: ['discord'],
-          list_details: [{ id: 'discord', title: 'Discord', categories: [] }],
+          lists: lists.map((list) => list.id),
+          list_details: lists.map((list) => ({ ...list, categories: [] })),
           categories: [],
         }),
       )
@@ -83,6 +83,53 @@ describe('useCreateProfile', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
+  it('protects the first selection even before a format is chosen', async () => {
+    stubService()
+    const scope = effectScope()
+    const setup = scope.run(() => useCreateProfile())!
+    await setup.initialize()
+    expect(setup.dirty.value).toBe(false)
+    setup.composition.value = { ...setup.composition.value, lists: ['discord'] }
+    await nextTick()
+    expect(setup.dirty.value).toBe(true)
+    setup.removeList('discord')
+    await nextTick()
+    expect(setup.dirty.value).toBe(false)
+    setup.setTarget('keenetic')
+    expect(setup.dirty.value).toBe(true)
+    scope.stop()
+  })
+
+  it('submits a valid suggestion for a large selection without replacing a manual name', async () => {
+    const first = 'Я'.repeat(59)
+    const second = 'Б'.repeat(59)
+    const request = stubService([
+      { id: 'a', title: first },
+      { id: 'b', title: second },
+      { id: 'c', title: '🚲' },
+    ])
+    const scope = effectScope()
+    const setup = scope.run(() => useCreateProfile())!
+    await setup.initialize()
+    setup.setTarget('keenetic')
+    setup.composition.value = { ...setup.composition.value, lists: ['a', 'b'] }
+    await nextTick()
+    expect(setup.name.value).toBe(first + ', ' + second)
+    setup.composition.value = {
+      ...setup.composition.value,
+      lists: ['a', 'b', 'c'],
+    }
+    await nextTick()
+    await setup.create()
+    const posts = request.mock.calls.filter(([url]) => url === '/v1/profiles')
+    expect(posts).toHaveLength(1)
+    const body = JSON.parse(String(posts[0]![1]?.body))
+    expect(body.lists).toEqual(['a', 'b', 'c'])
+    expect(body.name).toContain(first)
+    expect([...body.name].length).toBeLessThanOrEqual(120)
+    scope.stop()
+  })
+
   // Creating hands the new profile to the caller, which navigates to it. Until
   // the screen is gone, a second activation must not store a second profile.
   it('stays busy after a profile is created so a repeated create stores nothing', async () => {
@@ -98,7 +145,9 @@ describe('useCreateProfile', () => {
       priority: ['discord'],
     }
     setup.setTarget('keenetic')
+    setup.setName('My own name')
     await nextTick()
+    expect(setup.name.value).toBe('My own name')
     expect(setup.canCreate.value).toBe(true)
 
     await expect(setup.create()).resolves.toEqual({

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 import RvIcon from '@/shared/ui/RvIcon.vue'
 import RvButton from '@/shared/ui/RvButton.vue'
@@ -20,10 +20,17 @@ const props = defineProps<{
   variant?: 'primary' | 'secondary' | 'quiet'
 }>()
 
-// The outcome stays until the next attempt: a confirmation that erases itself
-// leaves the operator unsure whether the secret reached the clipboard or was
-// never put there.
+// A reissued link can replace the value while the previous copy is pending.
 const outcome = ref<'idle' | 'copied' | 'failed'>('idle')
+let revision = 0
+watch(
+  () => props.value,
+  () => {
+    revision += 1
+    outcome.value = 'idle'
+  },
+  { flush: 'sync' },
+)
 
 /**
  * The write is made against the platform clipboard directly. VueUse's
@@ -34,6 +41,8 @@ const outcome = ref<'idle' | 'copied' | 'failed'>('idle')
  * refusal has to be the one the browser gave.
  */
 const copy = async (): Promise<void> => {
+  const request = ++revision
+  outcome.value = 'idle'
   // A browser with no clipboard to write to says so, instead of showing a
   // confirmation for something that did not happen.
   const target: Clipboard | undefined =
@@ -44,9 +53,9 @@ const copy = async (): Promise<void> => {
   }
   try {
     await target.writeText(props.value)
-    outcome.value = 'copied'
+    if (request === revision) outcome.value = 'copied'
   } catch {
-    outcome.value = 'failed'
+    if (request === revision) outcome.value = 'failed'
   }
 }
 </script>

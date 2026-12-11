@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { nextTick, useId, watch } from 'vue'
 
-import { useFormatSettings } from '@/features/view-profile/model/useFormatSettings'
+import {
+  useFormatSettings,
+  type SavedFormatSettings,
+} from '@/features/view-profile/model/useFormatSettings'
+import { usePageGuard } from '@/shared/model/usePageGuard'
 import { useLocale } from '@/shared/i18n/useLocale'
 import RvButton from '@/shared/ui/RvButton.vue'
 import RvDialog from '@/shared/ui/RvDialog.vue'
@@ -35,7 +39,7 @@ const emit = defineEmits<{
   'update:open': [open: boolean]
   rebuild: [outputID: string]
   // A setting reached the server, so the page should read the format again.
-  saved: []
+  saved: [settings: SavedFormatSettings]
 }>()
 
 const { t } = useLocale()
@@ -48,6 +52,7 @@ const settings = useFormatSettings(
   }),
 )
 const editor = settings.prefix
+usePageGuard(() => settings.saving.value)
 const inputID = `format-prefix-${useId()}`
 
 // Every opening starts from what is stored: a cancelled draft is gone.
@@ -63,24 +68,18 @@ const focusField = async (): Promise<void> => {
   document.getElementById(inputID)?.focus()
 }
 
-const save = async (): Promise<void> => {
+const save = async (rebuild = false): Promise<void> => {
+  if (settings.saving.value) return
   const outcome = await settings.save()
-  if (settings.takeWrote()) emit('saved')
-  if (outcome === 'invalid') await focusField()
-  else if (outcome === 'saved' || outcome === 'unchanged')
-    emit('update:open', false)
-}
-
-const rebuildNow = async (): Promise<void> => {
-  const outcome = await settings.save()
-  if (settings.takeWrote()) emit('saved')
+  const saved = settings.takeSaved()
+  if (saved) emit('saved', saved)
   if (outcome === 'invalid') {
     await focusField()
     return
   }
   if (outcome === 'failed') return
   emit('update:open', false)
-  emit('rebuild', props.outputId)
+  if (rebuild) emit('rebuild', props.outputId)
 }
 </script>
 
@@ -96,7 +95,7 @@ const rebuildNow = async (): Promise<void> => {
     <form
       id="format-settings-form"
       class="format-settings"
-      @submit.prevent="save"
+      @submit.prevent="save()"
     >
       <RvField
         v-if="prefixAvailable"
@@ -170,7 +169,7 @@ const rebuildNow = async (): Promise<void> => {
         <RvButton
           :disabled="busy || settings.saving.value"
           variant="secondary"
-          @click="rebuildNow"
+          @click="save(true)"
         >
           {{ t('outputs.settings.rebuild') }}
         </RvButton>

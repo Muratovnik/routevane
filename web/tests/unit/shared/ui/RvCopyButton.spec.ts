@@ -50,6 +50,29 @@ describe('RvCopyButton', () => {
     // operator guessing whether to press again.
     await vi.advanceTimersByTimeAsync(60_000)
     await expect.element(outcome).toHaveTextContent('Copied')
+    await screen.rerender({ value: LINK + '-reissued' })
+    await expect.element(outcome).toBeEmptyDOMElement()
+    expect(writeText).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores a late clipboard answer for the previous link', async () => {
+    const first = Promise.withResolvers<undefined>()
+    const writeText = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockRejectedValueOnce(new Error('Denied'))
+    stubClipboard({ writeText })
+    const screen = await renderButton()
+    const button = screen.getByRole('button', { name: 'Copy the link' })
+    const status = screen.getByRole('status')
+    await button.click()
+    await screen.rerender({ value: LINK + '-reissued' })
+    await button.click()
+    await expect.element(status).toHaveTextContent('Could not copy')
+    first.resolve(undefined)
+    await first.promise
+    await expect.element(status).toHaveTextContent('Could not copy')
+    expect(writeText).toHaveBeenLastCalledWith(LINK + '-reissued')
   })
 
   // A confirmation is a fact that happened. A clipboard that refused the write

@@ -22,6 +22,7 @@ const props = defineProps<{
   connection: DeviceCard
   /** The deployment catalog has a current answer for this connection's target. */
   deployerKnown: boolean
+  destinationChanged: boolean
   devices: DevicesModel
   needsCredential: boolean
   supportsToken?: boolean
@@ -38,7 +39,10 @@ const busy = computed(
 // switch can be missing; where the system has no store to hold one, it cannot
 // be met at all.
 const missingPassword = computed(
-  () => props.needsCredential && !props.connection.credentialStored,
+  () =>
+    props.needsCredential &&
+    (!props.connection.credentialStored ||
+      !props.devices.secretStoreAvailable.value),
 )
 // Turning delivery on needs this build to apply a file to this kind of device
 // and to know what its deployer needs; turning it off needs neither, so a
@@ -46,12 +50,15 @@ const missingPassword = computed(
 const canTurnOn = computed(
   () =>
     props.connection.deployable &&
+    !props.destinationChanged &&
     props.deployerKnown &&
     !missingPassword.value &&
     props.devices.requirementsState.value === 'ready',
 )
 const reason = computed(() => {
-  if (props.connection.autoDeliver || !missingPassword.value) return undefined
+  if (props.connection.autoDeliver) return undefined
+  if (props.destinationChanged) return t('devices.destination.pending')
+  if (!missingPassword.value) return undefined
   if (!props.devices.secretStoreAvailable.value)
     return t('devices.auto.noStore')
   return t(
@@ -62,7 +69,7 @@ const reason = computed(() => {
 })
 
 const onToggle = async (next: boolean): Promise<void> => {
-  if (busy.value) return
+  if (busy.value || (next && !canTurnOn.value)) return
   const done = await keepFocus(
     () =>
       next
@@ -85,7 +92,10 @@ const onToggle = async (next: boolean): Promise<void> => {
 
     <!-- A device this build cannot apply a file to is a download, not a broken
          switch. -->
-    <p v-if="!connection.deployable" class="delivery__note">
+    <p
+      v-if="!connection.deployable && !connection.autoDeliver"
+      class="delivery__note"
+    >
       {{ t('devices.manualOnly') }}
     </p>
     <RvSwitch

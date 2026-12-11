@@ -1371,6 +1371,17 @@ savedTest(
     savedTest.setTimeout(120000)
     const { applies, password, previews, review, saves } =
       await sendToSavedRouter(page, request, savedDestinations, false)
+    await page.setViewportSize({ width: 320, height: 740 })
+    await expect
+      .poll(() =>
+        page
+          .getByRole('main')
+          .evaluate((main) => main.scrollWidth - main.clientWidth),
+      )
+      .toBeLessThanOrEqual(1)
+    const field = await password.boundingBox()
+    expect(field!.x + field!.width).toBeLessThanOrEqual(320)
+    await page.setViewportSize(DESKTOP_VIEWPORT)
     const keep = page.getByRole('switch', {
       name: message('en', 'send.password.save'),
     })

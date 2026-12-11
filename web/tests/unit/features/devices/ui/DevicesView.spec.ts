@@ -96,6 +96,44 @@ describe('DevicesView router form labels', () => {
     vi.unstubAllGlobals()
   })
 
+  it.each(['ru', 'en'] as const)(
+    'keeps the page heading through loading, failure and retry to an empty registry (%s)',
+    async (language) => {
+      const { setLocale, t } = useLocale()
+      setLocale(language)
+      const initial = Promise.withResolvers<Response>()
+      let first = true
+      installFetch(async (input) => {
+        if (input === DEVICES && first) {
+          first = false
+          return initial.promise
+        }
+        if (input === DEVICES)
+          return json({ devices: [], secret_store_available: true })
+        if (input === LISTS) return json(CATALOG_PAYLOAD)
+        if (input === TARGETS) return json(TARGETS_PAYLOAD)
+        if (input === REQUIREMENTS) return json(REQUIREMENTS_PAYLOAD)
+        throw new Error('Unexpected request')
+      })
+      const screen = await render(DevicesView)
+      const title = screen.getByRole('heading', {
+        name: t('connections.title'),
+        exact: true,
+        level: 1,
+      })
+      await expect.element(screen.getByText(t('devices.loading'))).toBeVisible()
+      await expect.element(title).toBeVisible()
+      initial.resolve(json({ error: 'unavailable' }, 503))
+      await expect.element(screen.getByText(t('devices.failed'))).toBeVisible()
+      await expect.element(title).toBeVisible()
+      await screen.getByRole('button', { name: t('action.retry') }).click()
+      await expect
+        .element(screen.getByRole('heading', { name: t('devices.empty') }))
+        .toBeVisible()
+      await expect.element(title).toBeVisible()
+    },
+  )
+
   // One subject for what a router asks for, so the form does not read
   // «Address» above «Router login» (the saved password is «Router password»).
   it('names the address and the login of a router with the same subject', async () => {
@@ -641,6 +679,7 @@ it.each([
   'forgets the confirmed connection and opens $nextHeading while its registry read recovers',
   async ({ remaining, nextHeading }) => {
     useLocale().setLocale('en')
+    const selected = vi.fn()
     const fetchMock = installFetch(async (input, init) => {
       if (input === '/v1/devices/device-1/forget')
         return json({ forgotten: 'device-1' })
@@ -658,7 +697,7 @@ it.each([
       if (input === REQUIREMENTS) return json(REQUIREMENTS_PAYLOAD)
       throw new Error(`unexpected request ${input} ${init?.method}`)
     })
-    const screen = await render(DevicesView)
+    const screen = await render(DevicesView, { props: { onSelect: selected } })
     await screen
       .getByRole('button', { name: 'Add a connection', exact: true })
       .click()
@@ -698,6 +737,7 @@ it.each([
     await expect
       .element(screen.getByRole('heading', { name: nextHeading, exact: true }))
       .toBeVisible()
+    expect(selected).toHaveBeenLastCalledWith(remaining[0]?.id ?? '')
     await screen.getByRole('button', { name: 'Retry', exact: true }).click()
     await expect
       .element(screen.getByRole('heading', { name: 'Home router' }))
@@ -872,6 +912,50 @@ describe('confirmed automatic-delivery changes', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('suspends a reopened draft if the catalog is lost after a conflict', async () => {
+    const held = Promise.withResolvers<Response>()
+    const fetchMock = installFetch(async (input) => {
+      if (input === DEVICES)
+        return json({ devices: [AUTO_DEVICE], secret_store_available: true })
+      if (input === `${DEVICES}/device-1/auto-delivery`)
+        return json({ error: 'conflict' }, 409)
+      if (input === LISTS) return json(CATALOG_PAYLOAD)
+      if (input === TARGETS)
+        return callsTo(fetchMock, TARGETS).length === 2
+          ? held.promise
+          : json(TARGETS_PAYLOAD)
+      if (input === REQUIREMENTS) return json(REQUIREMENTS_PAYLOAD)
+      throw new Error(`unexpected request ${input}`)
+    })
+    const screen = await render(DevicesView)
+    const add = screen.getByRole('button', {
+      name: 'Add a connection',
+      exact: true,
+    })
+    await add.click()
+    await screen.getByLabelText('Format', { exact: true }).click()
+    await screen.getByRole('option', { name: /^Keenetic/ }).click()
+    await screen.getByLabelText('Connection name').fill('My draft')
+    await screen.getByRole('button', { name: /^Home router / }).click()
+    await screen
+      .getByRole('switch', { name: 'Send new versions automatically' })
+      .click()
+    await expect.poll(() => callsTo(fetchMock, TARGETS).length).toBe(2)
+    await add.click()
+    const save = screen.getByRole('button', { name: 'Save', exact: true })
+    await expect.element(save).toBeEnabled()
+    held.resolve(json({ error: 'offline' }, 503))
+    await expect
+      .element(screen.getByText('Format catalog unavailable'))
+      .toBeVisible()
+    await expect.element(save).toBeDisabled()
+    await screen.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect.element(save).toBeEnabled()
+    await expect
+      .element(screen.getByLabelText('Connection name'))
+      .toHaveValue('My draft')
   })
 
   it.each([{ enabled: true }, { enabled: false }])(

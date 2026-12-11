@@ -302,6 +302,44 @@ describe('a connection password', () => {
       .toBeDisabled()
   })
 
+  it('allows turning delivery off but not replacing saved access or turning it on without a store', async () => {
+    const registry = installRegistry(
+      [router({ credential_stored: true, auto_deliver: true })],
+      false,
+    )
+    const screen = await render(DevicesView)
+    const toggle = screen.getByRole('switch', {
+      name: 'Send new versions automatically',
+    })
+    await expect
+      .element(
+        screen.getByText(
+          'Credential store unavailable. Enter your sign-in details when sending.',
+        ),
+      )
+      .toBeVisible()
+    await expect
+      .element(screen.getByRole('button', { name: 'Replace' }))
+      .toBeDisabled()
+    await expect
+      .element(screen.getByRole('button', { name: 'Remove', exact: true }))
+      .toBeEnabled()
+    await expect.element(toggle).toHaveAttribute('aria-checked', 'true')
+    await toggle.click()
+    await expect.element(toggle).toHaveAttribute('aria-checked', 'false')
+    await expect.element(toggle).toBeDisabled()
+    await expect
+      .element(
+        screen.getByText('This system has no credential store', {
+          exact: true,
+        }),
+      )
+      .toBeVisible()
+    expect(registry.writes).toEqual([
+      { path: 'device-1/auto-delivery', body: { enabled: false } },
+    ])
+  })
+
   it('has no section at all for a format that takes none', async () => {
     installRegistry([localFile()])
     const screen = await render(DevicesView)
@@ -315,6 +353,26 @@ describe('a connection password', () => {
     await toggle.click()
     await expect.element(toggle).toHaveAttribute('aria-checked', 'true')
   })
+
+  it('lets the operator revoke automatic delivery after support for the format disappears', async () => {
+    const registry = installRegistry([
+      router({
+        auto_deliver: true,
+        credential_stored: true,
+        deployable: false,
+      }),
+    ])
+    const screen = await render(DevicesView)
+    const toggle = screen.getByRole('switch', {
+      name: 'Send new versions automatically',
+    })
+    await expect.element(toggle).toBeChecked()
+    await toggle.click()
+    await expect.element(toggle).not.toBeInTheDocument()
+    expect(registry.writes).toEqual([
+      { path: 'device-1/auto-delivery', body: { enabled: false } },
+    ])
+  })
 })
 
 describe('changing a saved connection', () => {
@@ -327,6 +385,8 @@ describe('changing a saved connection', () => {
 
   it('keeps the form mounted and focus in it while the registry is read again', async () => {
     const registry = installRegistry([router()])
+    const pending = Promise.withResolvers<null>()
+    registry.hold = pending.promise
     const screen = await render(DevicesView)
     const name = screen.getByLabelText('Connection name')
     await expect.element(name).toBeVisible()
@@ -334,6 +394,10 @@ describe('changing a saved connection', () => {
 
     await name.fill('Study router')
     await screen.getByRole('button', { name: 'Save', exact: true }).click()
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    pending.resolve(null)
+    expect(leaving.defaultPrevented).toBe(true)
     await expect
       .poll(() => useNotify().notices.value.at(-1)?.title)
       .toBe('Parameters saved.')
@@ -345,6 +409,9 @@ describe('changing a saved connection', () => {
     // nothing between the write and the confirmation rebuilt the card.
     expect(field.isConnected).toBe(true)
     expect(document.activeElement).toBe(field)
+    const finished = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(finished)
+    expect(finished.defaultPrevented).toBe(false)
   })
 
   it('says beside Save what saving a changed address ends, and only then', async () => {
@@ -379,6 +446,24 @@ describe('changing a saved connection', () => {
         ),
       )
       .toBeVisible()
+  })
+
+  it('cannot send a credential for an edited address to the old destination, or reuse a draft after saving', async () => {
+    const registry = installRegistry([router()])
+    const screen = await render(DevicesView)
+    const password = screen.getByLabelText('Router password')
+    await password.fill(TYPED)
+    await screen
+      .getByLabelText('Router address', { exact: true })
+      .fill('https://192.0.2.2')
+    await expect
+      .element(screen.getByRole('button', { name: 'Save password' }))
+      .toBeDisabled()
+    await screen.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.element(password).toHaveValue('')
+    expect(registry.writes.map((write) => write.path)).toEqual([
+      'device-1/update',
+    ])
   })
 
   // Saving signs in with the password first (ADR 0059): a password the router
@@ -737,5 +822,42 @@ describe('submitting an incomplete connection form', () => {
       .element(screen.getByLabelText('Connection name'))
       .toHaveAttribute('aria-required', 'true')
     expect(registry.writes).toEqual([])
+  })
+
+  it('names the saved token when editing, removing access or forgetting the connection', async () => {
+    installRegistry([
+      router({
+        credential_stored: true,
+        credential_kind: 'token',
+        auto_deliver: true,
+      }),
+    ])
+    const screen = await render(DevicesView)
+    await screen
+      .getByLabelText('Router address', { exact: true })
+      .fill('https://192.0.2.2')
+    await expect
+      .element(screen.getByText(/The saved token will be deleted/))
+      .toBeVisible()
+    await screen.getByRole('button', { name: 'Cancel' }).click()
+    await screen.getByRole('button', { name: 'Remove', exact: true }).click()
+    const modal = screen.getByRole('dialog')
+    await expect
+      .element(
+        modal.getByText(
+          'Removing the token also turns automatic delivery off.',
+        ),
+      )
+      .toBeVisible()
+    await modal.getByRole('button', { name: 'Cancel' }).click()
+    await screen
+      .getByRole('button', { name: 'Actions for connection Home router' })
+      .click()
+    await screen
+      .getByRole('menuitem', { name: useLocale().t('devices.forget') })
+      .click()
+    await expect
+      .element(modal.getByText('The saved token will be deleted.'))
+      .toBeVisible()
   })
 })

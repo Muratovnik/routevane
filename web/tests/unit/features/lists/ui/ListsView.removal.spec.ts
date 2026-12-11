@@ -1,7 +1,10 @@
 /** Deleting a category or a list, and taking a list out of one. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useNotify } from '@/shared/model/useNotify'
+
 import {
+  catalogResponse,
   categoryNames,
   catalogRoutes,
   CATEGORIES,
@@ -152,6 +155,50 @@ describe('deleting and detaching', () => {
       )
       expect(write?.body).toBe(JSON.stringify({ lists: ['telegram'] }))
     })
+  })
+
+  it('undo restores just its own list, even after another membership edit', async () => {
+    const { notices } = useNotify()
+    const endpoint = 'POST /v1/categories/communication/update'
+    const remaining = ['discord', 'telegram']
+    const snapshot = () => ({ ...CATEGORIES[0]!, lists: [...remaining] })
+    const { calls } = stubAPI({
+      ...catalogRoutes(),
+      'GET /v1/lists': () =>
+        catalogResponse([snapshot(), ...CATEGORIES.slice(1)]),
+      [endpoint]: () => {
+        remaining.shift()
+        return json({ category: snapshot() })
+      },
+    })
+    const screen = await renderLibrary('#category=communication')
+    await expect.element(screen.getByRole('table')).toBeVisible()
+    const detach = async (name: string) => {
+      await openMenu(screen, `Actions for list ${name}`)
+      await screen
+        .getByRole('menuitem', { name: 'Remove from the category' })
+        .click()
+      await vi.waitFor(() =>
+        expect(notices.value.at(-1)?.title).toContain(name),
+      )
+      return notices.value.at(-1)!
+    }
+    const first = await detach('Discord')
+    const second = await detach('Telegram')
+    first.action!.run()
+    await vi.waitFor(() =>
+      expect(
+        calls.filter((call) => call.key === endpoint).map((call) => call.body),
+      ).toEqual([
+        JSON.stringify({ lists: ['telegram'] }),
+        JSON.stringify({ lists: [] }),
+        JSON.stringify({ lists: ['discord'] }),
+      ]),
+    )
+    await screen.unmount()
+    expect(notices.value.some((entry) => entry.id === second.id)).toBe(false)
+    second.action!.run()
+    expect(calls.filter((call) => call.key === endpoint)).toHaveLength(3)
   })
 
   it('deletes a list, and keeps one a profile still holds', async () => {

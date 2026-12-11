@@ -17,6 +17,7 @@ import RvSwitch from '@/shared/ui/RvSwitch.vue'
  */
 const props = defineProps<{
   disabled?: boolean
+  profile?: boolean
   objects: DeviceObjects | null
   state: 'loading' | 'ready' | 'failed'
 }>()
@@ -48,12 +49,12 @@ const what = (surface: DeviceObjectsSurface): string => {
 <template>
   <RvStatus
     v-if="state === 'loading'"
-    :label="t('cleanup.loading')"
+    :label="t(profile ? 'cleanup.profile.loading' : 'cleanup.loading')"
     tone="busy"
   />
   <RvStatus
     v-else-if="state === 'failed'"
-    :label="t('cleanup.failed')"
+    :label="t(profile ? 'cleanup.profile.failed' : 'cleanup.failed')"
     tone="warning"
   />
   <div v-else-if="surfaces.length > 0" class="device-cleanup">
@@ -61,7 +62,7 @@ const what = (surface: DeviceObjectsSurface): string => {
       v-model="remove"
       :description="
         objects?.cleanable === true
-          ? t('cleanup.note')
+          ? t(profile ? 'cleanup.profile.note' : 'cleanup.note')
           : t('cleanup.unavailable')
       "
       :disabled="disabled || objects?.cleanable !== true"

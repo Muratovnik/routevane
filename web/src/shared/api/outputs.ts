@@ -67,7 +67,8 @@ export type OutputAttempt = {
 export type OutputArtifact = {
   id: string
   snapshotID: string
-  sizeBytes: number
+  // The build receipt identifies the new file before its size is read.
+  sizeBytes: number | null
   contentType: string
   contentCreatedAt: string
   // When this file became the format's current one; empty from a server that

@@ -138,7 +138,11 @@ const dirty = computed(
 // the operator's to remove (ADR 0040).
 const heldConsequences = computed(() => [
   ...(props.connection.credentialStored
-    ? ['devices.consequence.credential']
+    ? [
+        props.connection.credentialKind === 'token'
+          ? 'auth.token.willRemove'
+          : 'devices.consequence.credential',
+      ]
     : []),
   ...(props.connection.autoDeliver ? ['devices.consequence.autoDelivery'] : []),
 ])
@@ -211,8 +215,12 @@ const onSave = async (): Promise<void> => {
   }
   // Read before the write: the re-read that follows replaces this card with
   // the server's own, and the message depends on what was true beforehand.
-  const endedPassword =
+  const endedCredential =
     connectionChanged.value && props.connection.credentialStored
+  const removedKey =
+    props.connection.credentialKind === 'token'
+      ? 'auth.token.removed'
+      : 'devices.updated.credential'
   const endedDelivery = connectionChanged.value && props.connection.autoDeliver
   saving.value = true
   refusedAddress.value = false
@@ -250,7 +258,7 @@ const onSave = async (): Promise<void> => {
   notify({
     title: [
       t('devices.updated'),
-      ...(endedPassword ? [t('devices.updated.credential')] : []),
+      ...(endedCredential ? [t(removedKey)] : []),
       ...(endedDelivery ? [t('devices.updated.autoDelivery')] : []),
     ].join(' '),
   })
@@ -374,6 +382,7 @@ const onForget = async (): Promise<void> => {
     </section>
     <ConnectionCredential
       v-if="deployerKnown && needsAccount"
+      :destination-changed="connectionChanged"
       :connection="connection"
       :devices="devices"
       :supports-token="requirements?.supportsToken === true"
@@ -382,6 +391,7 @@ const onForget = async (): Promise<void> => {
 
     <ConnectionDelivery
       v-if="connection.autoDeliver || requirementsReady"
+      :destination-changed="connectionChanged"
       :connection="connection"
       :deployer-known="deployerKnown"
       :devices="devices"
