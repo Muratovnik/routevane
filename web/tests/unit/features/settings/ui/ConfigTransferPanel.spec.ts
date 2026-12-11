@@ -46,7 +46,7 @@ describe('ConfigTransferPanel', () => {
       )
       .toBeVisible()
     await expect
-      .element(screen.getByText('Не больше 64 МБ.', { exact: false }))
+      .element(screen.getByText('Не больше 96 МБ.', { exact: false }))
       .toBeVisible()
     expect(
       locale.t('configTransfer.warning.custom_sources_require_recreation'),

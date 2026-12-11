@@ -3,6 +3,7 @@ package sqlite
 import (
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -40,13 +41,17 @@ func scanProfile(row rowScanner) (application.Profile, error) {
 }
 func scanOutput(row rowScanner) (application.Output, error) {
 	var o application.Output
+	var reject []byte
 	var created int64
 	var profileID, latest, previous, device sql.NullString
-	if err := row.Scan(&o.ID, &profileID, &o.TargetID, &o.FormatKey, &o.RendererID, &o.RendererVersion, &o.TargetRevision, &created, &latest, &previous, &device, &o.FQDNGroupPrefix, &o.KeepAddresses); err != nil {
+	if err := row.Scan(&o.ID, &profileID, &o.TargetID, &o.FormatKey, &o.RendererID, &o.RendererVersion, &o.TargetRevision, &created, &latest, &previous, &device, &o.FQDNGroupPrefix, &o.KeepAddresses, &reject); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return o, application.ErrNotFound
 		}
 		return o, fmt.Errorf("read output: %w", err)
+	}
+	if err := json.Unmarshal(reject, &o.FQDNRejectLists); err != nil {
+		return o, err
 	}
 	o.ProfileID = profileID.String
 	o.CreatedAt = unixNanos(created)

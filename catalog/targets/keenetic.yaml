@@ -1,7 +1,9 @@
 id: keenetic
 format_key: keenetic-bat-ipv4-v1
-title: Keenetic
-title_en: Keenetic
+title: Статические IPv4-маршруты (BAT)
+title_en: Static IPv4 routes (BAT)
+consumers: Keenetic
+consumers_en: Keenetic
 kind: router
 renderer: keenetic-route-bat
 constraints:

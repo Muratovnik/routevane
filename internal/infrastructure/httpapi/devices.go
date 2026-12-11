@@ -76,12 +76,13 @@ func (h *handler) forgetDevice(w http.ResponseWriter, r *http.Request, id string
 // logged. A password the device refused answers 422 and is not kept.
 func (h *handler) saveDeviceCredential(w http.ResponseWriter, r *http.Request, id string) {
 	var request struct {
+		Kind       string `json:"credential_kind"`
 		Credential string `json:"credential"`
 	}
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	device, check, err := h.backend.SaveDeviceCredential(r.Context(), id, request.Credential)
+	device, check, err := h.backend.SaveTypedDeviceCredential(r.Context(), id, request.Credential, request.Kind)
 	if errors.Is(err, application.ErrDeviceAuthRejected) {
 		h.logCredentialCheck("rejected", "device_auth_rejected")
 	}

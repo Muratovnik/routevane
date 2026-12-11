@@ -42,9 +42,15 @@ export const useDeploymentConnections = (
   // The server confirmed a password saved for this connection. The card is
   // updated in place rather than read again, so the choice and any plan made
   // for it stay exactly as they are.
-  const markCredentialStored = (id: string): void => {
+  const markCredentialStored = (
+    id: string,
+    kind: 'password' | 'token' = 'password',
+  ): void => {
     const device = devices.value.find((candidate) => candidate.id === id)
-    if (device !== undefined) device.credentialStored = true
+    if (device !== undefined) {
+      device.credentialStored = true
+      device.credentialKind = kind
+    }
   }
   const preferredUnavailable = computed(
     () =>

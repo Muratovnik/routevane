@@ -12,6 +12,7 @@ import ConnectionCredential from '@/features/devices/ui/ConnectionCredential.vue
 import ConnectionDelivery from '@/features/devices/ui/ConnectionDelivery.vue'
 import ConnectionFields from '@/features/devices/ui/ConnectionFields.vue'
 import type { DeviceCard } from '@/shared/api/devices'
+import { useNotify } from '@/shared/model/useNotify'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { targetIcon } from '@/shared/lib/targetIcon'
 import RvButton from '@/shared/ui/RvButton.vue'
@@ -33,17 +34,13 @@ import type { Fact, MenuItem } from '@/shared/ui/types'
  * point somewhere the operator never approved.
  */
 const props = defineProps<{
-  confirmation: string
   connection: DeviceCard
   devices: DevicesModel
   /** The target's name in the reader's language, which the catalog owns. */
   targetTitle: string
 }>()
 
-const emit = defineEmits<{
-  'update:confirmation': [message: string]
-}>()
-
+const { notify } = useNotify()
 const { t } = useLocale()
 const section = useTemplateRef<InstanceType<typeof RvSection>>('section')
 const fields = useTemplateRef<InstanceType<typeof ConnectionFields>>('fields')
@@ -188,10 +185,20 @@ const facts = computed<Fact[]>(() => [
       ]),
 ])
 
+const usedProfiles = computed(() => [
+  ...new Map(
+    (props.connection.usedBy ?? []).map((use) => [use.profileID, use]),
+  ).values(),
+])
+
 const menuItems = computed<MenuItem[]>(() => [
   { icon: 'trash', key: 'forget', label: t('devices.forget') },
 ])
 
+let lastField: HTMLInputElement | null = null
+const rememberField = (event: FocusEvent): void => {
+  if (event.target instanceof HTMLInputElement) lastField = event.target
+}
 const onSave = async (): Promise<void> => {
   if (disabled.value || !dirty.value) return
   // Submitting is always possible. What would be refused is stated beside the
@@ -227,6 +234,7 @@ const onSave = async (): Promise<void> => {
       }
     },
     () => fields.value?.element('name'),
+    lastField,
   )
   if (!saved) {
     // The service names the field it refused, so the words go beside it; a
@@ -239,18 +247,16 @@ const onSave = async (): Promise<void> => {
     return
   }
   restore()
-  emit(
-    'update:confirmation',
-    [
+  notify({
+    title: [
       t('devices.updated'),
       ...(endedPassword ? [t('devices.updated.credential')] : []),
       ...(endedDelivery ? [t('devices.updated.autoDelivery')] : []),
     ].join(' '),
-  )
+  })
 }
 
 const onForget = async (): Promise<void> => {
-  emit('update:confirmation', '')
   await props.devices.forget(props.connection.id)
   forgetting.value = false
 }
@@ -305,19 +311,13 @@ const onForget = async (): Promise<void> => {
       </template>
     </RvStateNotice>
 
-    <RvStateNotice
-      v-if="confirmation !== ''"
-      live
-      :title="confirmation"
-      tone="ready"
-    />
-
     <section class="connection__part">
       <h3 class="connection__part-title">{{ t('devices.parameters') }}</h3>
       <form
         v-if="requirementsReady"
         class="connection__form"
         novalidate
+        @focusin="rememberField"
         @submit.prevent="onSave"
       >
         <ConnectionFields
@@ -340,7 +340,7 @@ const onForget = async (): Promise<void> => {
           :title="t('devices.revoke.title')"
           tone="warning"
         />
-        <div class="connection__actions">
+        <div v-if="dirty || saving" class="connection__actions">
           <RvButton :disabled="!dirty || disabled" @click="restore()">{{
             t('action.cancel')
           }}</RvButton>
@@ -357,10 +357,26 @@ const onForget = async (): Promise<void> => {
       <RvFacts v-else :items="facts" />
     </section>
 
+    <section class="connection__part">
+      <h3 class="connection__part-title">{{ t('devices.usedBy') }}</h3>
+      <ul v-if="usedProfiles.length">
+        <li v-for="profile in usedProfiles" :key="profile.profileID">
+          <NuxtLink
+            :to="`/profiles/${encodeURIComponent(profile.profileID)}#tab=outputs`"
+            >{{ profile.profileName }}</NuxtLink
+          >
+          <span v-if="profile.archived">
+            · {{ t('devices.usedBy.archived') }}</span
+          >
+        </li>
+      </ul>
+      <p v-else>{{ t('devices.usedBy.empty') }}</p>
+    </section>
     <ConnectionCredential
       v-if="deployerKnown && needsAccount"
       :connection="connection"
       :devices="devices"
+      :supports-token="requirements?.supportsToken === true"
       :label="passwordLabel"
     />
 
@@ -370,7 +386,7 @@ const onForget = async (): Promise<void> => {
       :deployer-known="deployerKnown"
       :devices="devices"
       :needs-credential="needsAccount"
-      @notice="emit('update:confirmation', $event)"
+      :supports-token="requirements?.supportsToken === true"
     />
 
     <RvStateNotice

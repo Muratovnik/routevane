@@ -36,6 +36,18 @@ describe('keepFocus', () => {
     expect(document.activeElement).toBe(action)
   })
 
+  it('keeps focus on Save after a refusal even with a remembered field', async () => {
+    const { action, fallback } = scenario()
+    fallback.focus()
+    action.focus()
+    await keepFocus(
+      async () => false,
+      () => null,
+      fallback,
+    )
+    expect(document.activeElement).toBe(action)
+  })
+
   it('moves focus to the fallback when the holder has nothing left to offer', async () => {
     const { action, fallback } = scenario()
     action.focus()
@@ -61,6 +73,20 @@ describe('keepFocus', () => {
       () => fallback,
     )
 
+    expect(document.activeElement).toBe(fallback)
+  })
+
+  it('returns to the last edited field when the pointer gives Save no focus', async () => {
+    const { action, fallback } = scenario()
+    fallback.focus()
+    fallback.blur()
+    await keepFocus(
+      async () => {
+        action.disabled = true
+      },
+      () => null,
+      fallback,
+    )
     expect(document.activeElement).toBe(fallback)
   })
 

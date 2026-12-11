@@ -105,7 +105,12 @@ test('a plain choice keeps the select keyboard contract inside a sheet', async (
   await assertPainted(panel, 'plain choice')
   await expectAnchored(panel, formatBox)
   const options = panel.getByRole('option')
-  await expect(options).toHaveCount(3)
+  await expect(options).toHaveText([
+    englishCopy('listCard.feed.format.rules'),
+    englishCopy('listCard.feed.format.text'),
+    englishCopy('listCard.feed.format.domainList'),
+    englishCopy('listCard.feed.format.json'),
+  ])
   await page.keyboard.press('End')
   await expect(options.last()).toHaveAttribute('data-highlighted', '')
   await page.keyboard.press('Home')

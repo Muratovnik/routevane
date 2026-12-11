@@ -51,6 +51,7 @@ func TestTargetRevisionFollowsArtifactFieldsOnly(t *testing.T) {
 	presentation := map[string]func(*TargetDefinition){
 		"id":            func(d *TargetDefinition) { d.ID = "router-alias" },
 		"title":         func(d *TargetDefinition) { d.Title = "Другой роутер" },
+		"consumers":     func(d *TargetDefinition) { d.Consumers, d.ConsumersEN = "Получатель", "Consumer" },
 		"english title": func(d *TargetDefinition) { d.TitleEN = "Another router" },
 		"kind":          func(d *TargetDefinition) { d.Kind = TargetKindApp },
 		"hint":          func(d *TargetDefinition) { d.ManualInstallationHint = "Откройте панель." },

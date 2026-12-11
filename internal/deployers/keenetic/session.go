@@ -28,6 +28,7 @@ import (
 
 // session is one authenticated RCI conversation.
 type session struct {
+	token   string
 	client  *http.Client
 	baseURL string
 }
@@ -59,6 +60,10 @@ func (d *Deployer) connect(ctx context.Context, connection application.Connectio
 	jar := &cookieJar{}
 	client := &http.Client{Transport: transport, Jar: jar, CheckRedirect: refuseRedirect, Timeout: requestTimeout}
 	current := &session{client: client, baseURL: strings.TrimSuffix(parsed.String(), "/")}
+	if connection.Token != "" {
+		current.token = connection.Token
+		return current, nil
+	}
 	if err := current.authenticate(ctx, connection.Username, connection.Password); err != nil {
 		current.close()
 		return nil, err
@@ -212,29 +217,56 @@ func deviceError(answer json.RawMessage) error {
 // ownedRoutes is the historical name for reading every usable static route on
 // one interface. The result is observation, not ownership: deletion authority
 // comes only from the persisted exact-route ledger in the application layer.
-func (s *session) ownedRoutes(ctx context.Context, deviceInterface string) (map[netip.Prefix]string, error) {
+type configuredRoute struct {
+	Network   string          `json:"network"`
+	Mask      string          `json:"mask"`
+	Interface string          `json:"interface"`
+	Host      string          `json:"host"`
+	Gateway   string          `json:"gateway"`
+	Metric    json.RawMessage `json:"metric"`
+	Reject    bool            `json:"reject"`
+	Auto      bool            `json:"auto"`
+	Comment   string          `json:"comment"`
+}
+
+func (s *session) ownedRoutes(ctx context.Context, deviceInterface string) (map[netip.Prefix]application.ManagedRouteSpec, error) {
 	var configured struct {
-		Route []struct {
-			Network   string `json:"network"`
-			Mask      string `json:"mask"`
-			Interface string `json:"interface"`
-			Host      string `json:"host"`
-			Comment   string `json:"comment"`
-		} `json:"route"`
+		Route []configuredRoute `json:"route"`
 	}
 	if err := s.command(ctx, "/rci/show/sc/ip/route", nil, &configured); err != nil {
 		return nil, err
 	}
-	routes := make(map[netip.Prefix]string, len(configured.Route))
-	for _, route := range configured.Route {
-		if route.Interface != deviceInterface || route.Host != "" {
+	routes := make(map[netip.Prefix]application.ManagedRouteSpec, len(configured.Route))
+	for _, r := range configured.Route {
+		if r.Interface != deviceInterface {
 			continue
 		}
-		prefix, ok := prefixOf(route.Network, route.Mask)
-		if !ok {
+		prefix, valid := prefixOf(r.Network, r.Mask)
+		destination := r.Network + " " + r.Mask
+		if r.Host != "" {
+			host, err := netip.ParseAddr(r.Host)
+			if err != nil || !host.Is4() || r.Network != "" || r.Mask != "" {
+				continue
+			}
+			prefix = netip.PrefixFrom(host, 32)
+			valid = true
+			destination = host.String()
+		}
+		if !valid {
 			continue
 		}
-		routes[prefix] = route.Comment
+		spec := application.ManagedRouteSpec{Prefix: prefix, Description: r.Comment}
+		// A gateway, an exclusive policy, a metric or another route with the
+		// same key makes a bare interface withdrawal unsafe to suggest.
+		_, duplicate := routes[prefix]
+		spec.Protected = duplicate || r.Gateway != "" || r.Reject || r.Auto || len(r.Metric) != 0
+		if !spec.Protected && validInterfaceWord(deviceInterface) {
+			if r.Host == "" {
+				destination = prefix.Addr().String() + " " + maskOf(prefix)
+			}
+			spec.RemovalCommand = "no ip route " + destination + " " + deviceInterface
+		}
+		routes[prefix] = spec
 	}
 	return routes, nil
 }
@@ -273,11 +305,17 @@ func (s *session) raw(ctx context.Context, method, path string, body []byte) ([]
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	if s.token != "" {
+		request.Header.Set("X-NDMA-TKN", s.token)
+	}
 	response, err := s.client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrDeviceUnreachable, path)
 	}
 	defer func() { _ = response.Body.Close() }()
+	if s.token != "" && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
+		return nil, application.ErrDeviceAuthRejected
+	}
 	payload, err := io.ReadAll(io.LimitReader(response.Body, MaxResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: read %s", ErrDeviceUnreachable, path)

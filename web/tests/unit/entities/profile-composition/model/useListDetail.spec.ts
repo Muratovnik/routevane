@@ -34,7 +34,6 @@ const mount = async (initial?: ListDetailProps) => {
   )
   const report = {
     close: vi.fn(),
-    created: vi.fn(),
     updated: vi.fn(),
     remove: vi.fn(),
   }
@@ -227,53 +226,6 @@ it('does not clear a new card draft when the previous card write completes', asy
   expect(model.addValuesOpen.value).toBe(true)
 })
 
-it('reports a newly created list and closes after the write has finished', async () => {
-  const fetchMock = vi.fn(async () =>
-    json({
-      list: { id: 'custom-list', title: 'My list', domains: ['example.test'] },
-    }),
-  )
-  vi.stubGlobal('fetch', fetchMock)
-  const { model, report } = await mount({
-    mode: 'library',
-    creating: true,
-    list: null,
-  })
-  model.titleDraft.value = 'My list'
-  model.domainsDraft.value = 'example.test'
-  await model.onCreate()
-  expect(report.created).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ id: 'custom-list', title: 'My list' }),
-  )
-  expect(report.close).toHaveBeenCalledOnce()
-  expect(model.saving.value).toBe(false)
-})
-
-it('does not emit a late creation result into an unmounted card', async () => {
-  const held = Promise.withResolvers<Response>()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => held.promise),
-  )
-  const { model, report, unmount } = await mount({
-    mode: 'library',
-    creating: true,
-    list: null,
-  })
-  model.titleDraft.value = 'My list'
-  model.domainsDraft.value = 'example.test'
-  const pending = model.onCreate()
-  await unmount()
-  held.resolve(
-    json({
-      list: { id: 'custom-list', title: 'My list', domains: ['example.test'] },
-    }),
-  )
-  await pending
-  expect(report.created).not.toHaveBeenCalled()
-  expect(report.close).not.toHaveBeenCalled()
-})
-
 // A write that did not land says what happened: the service answered with an
 // error, or nothing answered and the service is the thing to check.
 const NO_ANSWER =
@@ -285,29 +237,6 @@ const failedWrite = {
   'an error answer': () => Promise.resolve(json({ error: 'refused' }, 500)),
   'a lost request': () => Promise.reject(new TypeError('Failed to fetch')),
 } as const
-
-it.each([
-  ['an error answer', ERROR_ANSWER],
-  ['a lost request', NO_ANSWER],
-] as const)(
-  'words a failed creation by what happened: %s',
-  async (kind, words) => {
-    vi.stubGlobal('fetch', vi.fn(failedWrite[kind]))
-    const { model, report } = await mount({
-      mode: 'library',
-      creating: true,
-      list: null,
-    })
-    model.titleDraft.value = 'My list'
-    model.domainsDraft.value = 'example.test'
-
-    await model.onCreate()
-
-    expect(model.domainsError.value).toBe(words)
-    expect(report.created).not.toHaveBeenCalled()
-    expect(model.saving.value).toBe(false)
-  },
-)
 
 it.each([
   ['an error answer', ERROR_ANSWER],

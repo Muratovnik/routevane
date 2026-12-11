@@ -102,8 +102,6 @@ const NATIVE_CONTROL_WRAPPERS = [
 // wrappers, and nothing joins it: `tests/unit/eslint-config.spec.ts` fails for
 // a listed file that no longer draws one.
 const NATIVE_CONTROL_EXCEPTIONS = [
-  'src/entities/profile-composition/ui/CategoryFilters.vue',
-  'src/entities/profile-composition/ui/CompositionPriorityList.vue',
   'src/entities/profile-composition/ui/ListDetailDialog.vue',
   'src/entities/profile-composition/ui/ListPicker.vue',
   'src/features/devices/ui/ConnectionList.vue',

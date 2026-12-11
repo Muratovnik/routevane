@@ -227,6 +227,8 @@ func DeploymentFailureCode(err error) string {
 		return ""
 	case errors.Is(err, ErrRollbackFailed):
 		return "rollback_failed"
+	case errors.Is(err, ErrRouteOwnershipConflict):
+		return "route_ownership_conflict"
 	case errors.Is(err, ErrFQDNOwnershipConflict):
 		return "fqdn_ownership_conflict"
 	case errors.Is(err, ErrConnectionInvalid):

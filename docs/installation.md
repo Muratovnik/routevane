@@ -178,7 +178,10 @@ publication history, and generated files. Keep it private; it is not a cache.
 5. Start the new version and check your profiles. Keep the old folder and the
    stopped-state backup until you are satisfied it works.
 
-Device passwords are outside `data/`, in Windows Credential Manager. An update
+Keep the executable and its supplied catalog together. Older versions reject
+the new `consumers` and `consumers_en` fields in format definitions.
+
+Device passwords and saved access tokens are outside `data/`, in Windows Credential Manager. An update
 on the same Windows installation and account can reuse its existing stored
 passwords. After copying `data/` to another computer, a fresh Windows
 installation, or another account, open **Connections** for each device that
@@ -210,8 +213,12 @@ It does **not** undo routes already applied to a device.
   the version, and open `http://127.0.0.1:8765/health` to check for
   `status: ok`. Use your chosen port if it differs from the default.
 - **Routevane could not start, or its backend stopped (desktop):** another
-  program may be using its data folder or port. Quit any other Routevane
+  instance may be using its data folder. Quit any other Routevane
   instance, then start it again.
+- **The desktop says its local address is unavailable.** Choose **Quit** to
+  keep the saved port and try again after it becomes free. **Choose new port**
+  restarts the backend at a new address. Profiles and subscription tokens are
+  preserved. Update the port in every previously copied subscription URL.
 - **Port already in use:** stop a known Routevane instance or choose another
   port. Do not terminate an unidentified process.
 - **The EXE flashes a console and exits:** use `start-routevane.cmd`. Running

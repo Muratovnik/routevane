@@ -238,12 +238,12 @@ The release launcher starts the service for you. To run the binary directly
 
 The command prints its server-owned origin, normally `http://127.0.0.1:8765`.
 The embedded UI opens after it is ready; omit `--open-browser` to open it manually.
-Create a profile, choose its lists and outputs, then refresh and build it.
+Create a profile, choose its lists and formats, then refresh and build it.
 The UI uses relative `/v1` requests. Mutating requests must use exact
 `Content-Type: application/json` and `X-Routevane-Request: 1`; build never
 performs an implicit network refresh.
 
-Adding an output does not create a subscription. Its first successful build
+Adding a format does not create a subscription. Its first successful build
 returns the subscription URL once; a failed initial build records its bounded
 reason and can be retried without losing a secret. Treat the URL as a bearer
 secret: Routevane stores only a token ID and hash and cannot display it again.
@@ -301,7 +301,7 @@ or artifact garbage collection. The storage and security decision is recorded in
 and the first-success subscription lifecycle in
 [`docs/adr/0023-subscriptions-begin-with-a-successful-publication.md`](adr/0023-subscriptions-begin-with-a-successful-publication.md).
 
-The device selector lists every catalog target this build can serve. The same
+The format selector lists the formats available in this installation. The same
 list selection can be published for each of them: Keenetic receives the IPv4
 route dialect, and `singbox` receives a sing-box source rule-set document that
 carries the domain suffixes the router format has to drop. Each artifact is
@@ -310,20 +310,56 @@ name and content type come from the renderer descriptor rather than a constant.
 Adding a format is documented in
 [`docs/adding-a-renderer.md`](adding-a-renderer.md).
 
-The default UI result shows operational status, selected lists, artifact time,
-target type, validation, and partial-coverage warnings. The artifact format is
-not part of that view: renderer identity, renderer version, content type,
-routing evidence, and excluded reasons appear only after opening
-**«Расширенная диагностика»**.
+Open **Diagnostics** in the profile to inspect the rules for a published format.
+**Problems** lists inputs the planner could not parse or the format cannot
+carry. **Planner decisions** explains duplicates, priority overlaps and
+operator exclusions. A rule covered by another list can already be in the file
+under the higher-priority list.
+
 Public/LAN access and separate workers remain outside this local release. Device
 deployment, browser discovery, and the external renderer/source plugin path are
 included and keep their own bounded safety boundaries.
 
+## Creating a custom list from text, files and links
+
+In **Lists**, choose **New list** and give it a name. Paste one destination per
+line or select text files containing domains, IP addresses or CIDR prefixes.
+Together these manual inputs can hold 1,024 distinct entries. For example,
+`example.org` includes its subdomains. A manually declared address or network
+is retained even if the list also contains domains, subject to the format's
+address-family and routing safety limits.
+
+Add public HTTPS file links on separate lines. The GitHub file view
+(`github.com/OWNER/REPOSITORY/blob/REVISION/PATH`) and its raw URL name the same
+source. **Add a suggested source** offers individual files for OpenAI, Google AI
+and Discord. For a known GitHub folder, select one of the suggested files.
+Routevane never imports an entire repository or follows nested includes.
+A list can have eight links and the installation can have 64 in total.
+
+Choose **Check sources** and review the distinct entries, duplicates, skipped
+lines and rejected networks. On a partial failure, fix the link and retry.
+Routevane keeps the successful checks. **Save a one-time copy** folds the
+checked entries into the 1,024-entry manual limit and discards the links.
+Otherwise, refreshes read the links again. A preview counts entries before
+format selection. For instance, a Keenetic BAT file can contain at most
+1,024 distinct IPv4 routes. Separate large IP feeds from domain lists so
+you can review each format's coverage before publishing.
+
+On the saved list card, choose **Create a profile with this list**. The list
+is preselected. Add other lists and choose the format. You can also edit an
+existing profile's contents. Refresh sources, review the built file and check
+the proposed changes before sending through the chosen connection.
+A failed build leaves
+the previous published file available. Configuration transfer carries the
+manual entries. Re-enter the source URLs on the destination because the export
+omits all operator-added source addresses.
+
 ## Ordering lists and resolving overlaps
 
 The order of selected lists decides which list owns a shared destination. In a
-profile, move lists in the **In profile** rail: the list above wins. Saving the profile
-stores that order for this profile and rebuilds its outputs. Reordering the default
+profile, use the row handles or keyboard controls in the composition table
+to move the higher-priority list above the other. Saving the profile stores
+that order and rebuilds its formats. Reordering the default
 priority in **Lists** affects the initial order of new profiles and forecasts only;
 it does not change profiles that already exist.
 
@@ -374,18 +410,18 @@ the JSON file. On a fresh Routevane installation, select that file, review the
 preview, and apply it. The destination must be empty; transfer does not merge
 with an installation that already has profiles, connections, or custom lists.
 
-The current `config-transfer-v1.4` file contains the global refresh setting, the
+The transfer file (up to 96 MiB) contains the global refresh setting, the
 library's default list priority, custom lists and categories, catalog-source
 on/off choices, per-destination source corrections, profiles with their own
-priority, non-secret connection details, and output bindings. It does not contain
-router passwords, bearer subscription tokens, operator-added HTTP source addresses,
+priority, non-secret connection details, and the connections selected for each format. It does not contain
+router credentials, bearer subscription tokens, operator-added HTTP source addresses,
 published artifacts, observations, history, backups, logs, or browser
 preferences. A preview warning tells you when custom sources were omitted; add
 them again after transfer. Local catalog discoveries are also excluded because
 another installation may not have the same files.
 
-After import, publish every output to create a new artifact and subscription.
-Imported devices start with no saved password and automatic delivery off. Set up
+After import, publish each format to create a new artifact and subscription.
+Imported connections start with no saved password and automatic delivery off. Set up
 [delivery](#applying-an-artifact-to-a-device) again where wanted: saving a router
 password requires Windows and a newly entered password; local sing-box delivery
 requires no password. On Linux or macOS, enter the router password for each
@@ -486,7 +522,15 @@ never guesses from interface membership. Every step is recorded with its outcome
 and duration; no credential appears in the record. See
 [`ADR 0032`](adr/0032-persist-exact-keenetic-static-route-ownership.md).
 
-Routevane signs in the way the router's own web interface does. KeeneticOS 5.2
+On KeeneticOS 5.2 or later you can create an API access token under **Users and
+access** on the router. Enter an HTTPS router address to encrypt the token in
+transit. Select **Use an access token** and paste it for a single send, or
+choose **Save token** under **Connections** on Windows. The CLI accepts the
+token in `ROUTEVANE_DEVICE_TOKEN`; set only one of the two credential variables.
+An expired or revoked token stops delivery. You can remove a saved token from
+Routevane and revoke it on the router. See [ADR 0063](adr/0063-keenetic-issued-access-tokens.md).
+
+For password authentication, Routevane signs in the way the router's own web interface does. KeeneticOS 5.2
 offers a newer login and can refuse the older one for an account; Routevane uses
 the newer login whenever the router offers it and the older one on earlier
 firmware. A password the router refuses is not retried with the other login. See
@@ -506,11 +550,14 @@ route delta. Avoid concurrent router changes during delivery: unrelated changes
 made after the backup may also be undone. Recovery succeeds only after saving
 and reading back the restored configuration; a failed save or mismatch reports
 `rollback_failed`. Physical recovery remains unverified.
-Use an interface ID such as `Wireguard0`, not its description. For DNS-based
-delivery, an exclusive (`reject=true`) or ambiguously attached Routevane group
-is refused before reconciliation; an omitted `reject` or `reject=false` is
-accepted. Owned attachments are reconciled and verified with `auto=true`; this
-flag is a routing policy, not proof of interface connectivity.
+Use an interface ID such as `Wireguard0`. In the settings for a Keenetic DNS
+format, select the lists whose traffic should be blocked if the tunnel goes
+down. Send the format to apply the choice to all groups for those lists. The
+route carries `auto reject` when blocking is enabled and `auto` when it is off.
+Each send reads the applied flag back from the router. An unexpected exclusive route
+without matching creation and policy evidence, or an ambiguous attachment,
+stops delivery. The choice and its verification are described in
+[ADR 0061](adr/0061-keenetic-fqdn-list-route-policy.md).
 
 Keenetic DNS groups belong to an exact output and device endpoint. New builds
 name groups `<prefix>-<list>-<output code>-s<shard>`, for example
@@ -534,10 +581,37 @@ retiring the local ledger does not authorize automatic adoption. Interruption
 before the ownership commit can require the same manual review. See
 [ADR 0040](adr/0040-exact-fqdn-output-ownership.md).
 
+### Comparing a Keenetic router before taking over a manual rule
+
+Open **Send** for the format, choose the saved connection and select **Compare
+with router**. Routevane reads the router and the last published file. For a
+manual FQDN group, compare coverage on the router now with coverage after
+sending the file. The first count uses this format's groups observed on the
+manual group's interface. The second uses the file for the selected connection
+and interface. A parent domain covers its subdomains, and a network can cover a
+more specific prefix. Inspect the uncovered entries before changing a group.
+
+**Copy to a custom list** is available for groups with 1–1,024 entries, no
+exclusions and a single, unambiguous `auto` route on the selected interface
+without a gateway. The list takes its title from the group description or, if
+empty, the group name. Routevane creates the list, adds it to the current
+profile and copies the group's tunnel-blocking setting (`reject`) for this
+format in one operation. Build and send the profile, then compare again. The
+original group stays on the router. Keenetic DNS splits a published list into
+groups of up to 300 entries; 1,024 distinct publishable entries can produce
+four groups.
+
+For static IPv4 routes, the comparison shows which manual prefixes on the
+selected interface are covered by the published file. A removal command is
+available only for an unambiguous direct route with an exact prefix match.
+A published `/24` covers an address inside it, but removing a manual `/32`
+could send that address through another interface with a competing `/28`.
+Review and run an offered command yourself on the router. Then preview and
+send the format again so Routevane can create and record its own route.
+
 For a manual send, open **Send** and choose a compatible saved
-connection. If the output is already bound to a device, that connection is
-selected initially. You can choose another connection for this send without
-changing the output's binding or automatic-delivery setting. The manual-entry
+connection. The format's saved connection is selected initially. You can choose another connection for this send without
+changing the format's saved connection or automatic-delivery setting. The manual-entry
 option remains available for a destination you do not want to save. Review the
 selected address and preview before applying; changing the destination requires
 a new preview. A saved router password is used for a send whether or not that
@@ -565,26 +639,25 @@ sing-box needs no password, so its automatic delivery is available on all three
 CLI platforms without a credential entry. See
 [ADR 0050](adr/0050-saved-connection-credential.md).
 
-For unattended delivery, register the device under **Connections** with every
-non-secret connection field its deployer requests (Keenetic includes the route
-interface). When the deployer needs a password, save it, then turn on automatic
+For unattended delivery, add a connection under **Connections**. Supply the
+address and the fields for this format, including the interface for Keenetic. When the deployer needs a password, save it, then turn on automatic
 delivery, which requires the saved password. On the profile's **Publishing**
-tab, bind the matching output to that explicit device and set the profile to
+tab, select that connection for the format and set the profile to
 daily or weekly refresh. The scheduler then:
 
-1. refreshes the profile and rebuilds each output independently;
+1. refreshes the profile and rebuilds each format independently;
 2. considers only an artifact successfully published by that same run;
-3. delivers it only to the device explicitly bound to that output and opted in;
+3. sends it through the connection selected for that format when automatic delivery is enabled;
 4. uses the same probe, compatibility check, verified backup, deploy, verify,
    and rollback lifecycle as a manual send.
 
 A failed format is not delivered from an older file, a failed device does not
-stop sibling outputs, and the previously published artifact remains available.
+stop other formats, and the previously published artifact remains available.
 Disabling automatic delivery keeps the saved password. Removing the password
 also turns automatic delivery off for a router that needs one. Changing a
 connection's address, account or interface deletes the saved password and turns
-automatic delivery off, and so does forgetting the device, which also detaches
-it from outputs without deleting their files or subscriptions and retires its
+automatic delivery off, and so does forgetting the connection, which also detaches
+it from the formats using it without deleting their files or subscriptions and retires its
 route-ownership scope without changing the router.
 The consent, binding, and credential-free target rules are recorded in
 [`docs/adr/0031-explicit-scheduled-device-delivery.md`](adr/0031-explicit-scheduled-device-delivery.md);

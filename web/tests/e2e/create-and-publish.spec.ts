@@ -442,7 +442,7 @@ test('the library starts empty and shelves the profile the composer creates and 
     formats.getByRole('menuitem', { name: 'JSON · all rules' }),
   ).toBeVisible()
   await expect(
-    formats.getByRole('menuitem', { name: 'BAT · routes' }),
+    formats.getByRole('menuitem', { name: 'Static IPv4 routes (BAT)' }),
   ).toHaveCount(1)
   await formats.getByRole('menuitem', { name: 'JSON · all rules' }).click()
   expect((await exported).status()).toBe(200)
@@ -503,6 +503,12 @@ test('the library starts empty and shelves the profile the composer creates and 
   const editorSearch = profilePage.getByRole('searchbox', {
     name: 'Find a list',
   })
+  const included = profilePage.getByRole('button', {
+    name: 'In profile (2)',
+    exact: true,
+  })
+  await expect(included).toHaveAttribute('aria-pressed', 'true')
+  await included.click()
   await editorSearch.fill('Limit fixture')
   await expect(
     bodyRows(editorTable).filter({ hasText: 'Limit fixture' }),

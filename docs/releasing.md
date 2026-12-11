@@ -90,7 +90,8 @@ published tag):
    Preparation checks the exact commit, all required CI jobs, full asset set,
    checksums, local gates and application smoke. It creates no tag. Failed
    preparation may retry the same version; each attempt keeps its own receipt.
-   Review `relkit release plan vX.Y.Z`: exact commit, published
+   Review the plan after preparation binds the candidate receipt. A plan for
+   the unprepared candidate has a different hash. Inspect `relkit release plan vX.Y.Z`: exact commit, published
    predecessor, candidate identity, notes, assets, workflow/jobs and plan SHA-256. Only the new tag is configured
    for push; no branch or other refs are pushed. The tag still exposes every commit
    reachable from it. Local and remote published tags must agree: reconcile drift explicitly,

@@ -117,7 +117,7 @@ func (s *Store) CreateSubscription(ctx context.Context, outputID, tokenID string
 	return nil
 }
 
-const outputSelect = `SELECT id,profile_id,target_id,format_key,renderer_id,renderer_version,target_revision,created_at_ns,latest_artifact_id,previous_artifact_id,device_id,fqdn_group_prefix,keep_addresses FROM outputs`
+const outputSelect = `SELECT id,profile_id,target_id,format_key,renderer_id,renderer_version,target_revision,created_at_ns,latest_artifact_id,previous_artifact_id,device_id,fqdn_group_prefix,keep_addresses,fqdn_reject_lists FROM outputs`
 
 func (s *Store) UpdateOutputDevice(ctx context.Context, outputID, deviceID string) error {
 	if !validID(outputID) || (deviceID != "" && !validID(deviceID)) {

@@ -149,6 +149,7 @@ type DeployCommand struct {
 	DeviceID           string
 	ExpectedConnection *DeviceConnectionSnapshot
 	Connection         Connection
+	Compare            bool
 	Confirm            bool
 	// SavedDeviceID names the registered device whose access Connection was
 	// resolved from. Only ResolveDeviceConnection and an automatic delivery
@@ -193,7 +194,7 @@ func (s *DeploymentService) ResolveDeviceConnection(ctx context.Context, command
 	if *command.ExpectedConnection != current {
 		return DeployCommand{}, ErrConnectionInvalid
 	}
-	_, target, err := s.artifactTarget(ctx, command.ArtifactID)
+	_, target, err := s.artifactTarget(ctx, command.ArtifactID, command.Compare)
 	if err != nil {
 		return DeployCommand{}, err
 	}
@@ -204,8 +205,8 @@ func (s *DeploymentService) ResolveDeviceConnection(ctx context.Context, command
 	if !registered || deployer == nil {
 		return DeployCommand{}, ErrDeployerUnavailable
 	}
-	connection := Connection{URL: device.Address, Username: device.Account, Interface: device.Interface, Password: command.Connection.Password}
-	if connection.Password == "" && deployer.Requirements().NeedsCredential {
+	connection := Connection{URL: device.Address, Username: device.Account, Interface: device.Interface, Password: command.Connection.Password, Token: command.Connection.Token}
+	if connection.Password == "" && connection.Token == "" && deployer.Requirements().NeedsCredential {
 		// A saved credential serves a manual delivery whether or not automatic
 		// delivery is on (ADR 0050); a password in the request still wins above.
 		if !device.CredentialStored {
@@ -215,7 +216,7 @@ func (s *DeploymentService) ResolveDeviceConnection(ctx context.Context, command
 		if credentialErr != nil || credential == "" {
 			return DeployCommand{}, fmt.Errorf("%w: stored credential is unavailable", ErrConnectionInvalid)
 		}
-		connection.Password = credential
+		connection = device.authenticatedConnection(credential)
 	}
 	if err := deployer.ValidateConnection(connection); err != nil {
 		return DeployCommand{}, fmt.Errorf("%w: %w", ErrConnectionInvalid, err)
@@ -230,6 +231,8 @@ func (s *DeploymentService) ResolveDeviceConnection(ctx context.Context, command
 // DeployPlan is what a deployment would do. It carries identities only, so it
 // can be logged and returned: never the credential it was resolved with.
 type DeployPlan struct {
+	Comparison   *RouterComparison      `json:"comparison,omitempty"`
+	RouteChanges *RouteChanges          `json:"route_changes,omitempty"`
 	ArtifactID   string                 `json:"artifact_id"`
 	ArtifactHash string                 `json:"artifact_hash"`
 	TargetID     string                 `json:"target_id"`
@@ -241,8 +244,7 @@ type DeployPlan struct {
 }
 
 // Plan resolves the artifact, its target, and its deployer, and validates the
-// connection. DNS deployment additionally reads device state to preview exact
-// changes; it never writes before confirmation.
+// connection. Managed device formats read current state to preview their changes.
 func (s *DeploymentService) Plan(ctx context.Context, command DeployCommand) (DeployPlan, error) {
 	payload, target, deployer, err := s.resolve(ctx, command)
 	if err != nil {
@@ -257,29 +259,32 @@ func (s *DeploymentService) Plan(ctx context.Context, command DeployCommand) (De
 		TargetID: target.ID, Title: title, DeployerID: deployer.ID(),
 		SizeBytes: payload.Artifact.SizeBytes, Requirements: deployer.Requirements(),
 	}
-	if fqdn, ok := deployer.(ManagedFQDNDeployer); ok {
-		if s.config.ManagedFQDN == nil {
-			return DeployPlan{}, fmt.Errorf("%w: FQDN ownership ledger required", ErrDeployComposition)
+	fqdn, hasGroups := deployer.(ManagedFQDNDeployer)
+	managed, hasRoutes := deployer.(ManagedRouteDeployer)
+	if !hasGroups && !hasRoutes {
+		if command.Compare {
+			return DeployPlan{}, ErrDeployerUnavailable
 		}
-		device, probeErr := deployer.Probe(ctx, command.Connection)
-		if probeErr != nil {
-			return DeployPlan{}, &StepError{Step: StepProbe, Err: fmt.Errorf("%w: %w", ErrDeployFailed, probeErr)}
-		}
-		if device.FormatKey != target.FormatKey {
-			return DeployPlan{}, &StepError{Step: StepProbe, Err: ErrDeviceIncompatible}
-		}
-		endpoint, endpointErr := fqdn.FQDNEndpoint(command.Connection.Redacted())
-		if endpointErr != nil {
-			return DeployPlan{}, endpointErr
-		}
-		prior, readErr := s.config.ManagedFQDN.ManagedFQDNOwnership(ctx, endpoint, payload.Artifact.OutputID)
-		if readErr != nil {
-			return DeployPlan{}, readErr
-		}
-		plan.FQDNChanges, err = fqdn.PreviewFQDNGroups(ctx, device, command.Connection, DeployArtifact{RendererID: payload.Artifact.RendererID, Payload: payload.Payload, OwnedFQDNGroups: prior.Groups})
-		if err != nil {
-			return DeployPlan{}, &StepError{Step: StepPreview, Err: fmt.Errorf("%w: %w", ErrDeployFailed, err)}
-		}
+		return plan, nil
+	}
+	device, err := deployer.Probe(ctx, command.Connection)
+	if err != nil {
+		return DeployPlan{}, &StepError{Step: StepProbe, Err: fmt.Errorf("%w: %w", ErrDeployFailed, err)}
+	}
+	if device.FormatKey != target.FormatKey {
+		return DeployPlan{}, &StepError{Step: StepProbe, Err: ErrDeviceIncompatible}
+	}
+	artifact, err := s.deploymentArtifact(ctx, payload)
+	if err != nil {
+		return DeployPlan{}, err
+	}
+	if hasGroups {
+		err = s.previewFQDN(ctx, &plan, command, fqdn, device, artifact)
+	} else {
+		err = s.previewRoutes(ctx, &plan, command, target, managed, device, artifact)
+	}
+	if err != nil {
+		return DeployPlan{}, &StepError{Step: StepPreview, Err: fmt.Errorf("%w: %w", ErrDeployFailed, err)}
 	}
 	return plan, nil
 }
@@ -287,22 +292,16 @@ func (s *DeploymentService) Plan(ctx context.Context, command DeployCommand) (De
 // Deploy applies the artifact through the fixed lifecycle. It refuses without
 // confirmation, so a caller cannot change a device by accident.
 func (s *DeploymentService) Deploy(ctx context.Context, command DeployCommand) (DeployResult, error) {
-	if !command.Confirm {
+	if !command.Confirm || command.Compare {
 		return DeployResult{}, ErrConfirmationRequired
 	}
 	payload, target, _, err := s.resolve(ctx, command)
 	if err != nil {
 		return DeployResult{}, err
 	}
-	// A deployment that cannot say which plan it is applying is refused rather
-	// than audited with a placeholder. An audit record that names the rendering
-	// twice is worse than no record: it reads as provenance and is not.
-	snapshot, err := s.config.Artifacts.Snapshot(ctx, payload.Artifact.PlanSnapshotID)
+	artifact, err := s.deploymentArtifact(ctx, payload)
 	if err != nil {
-		return DeployResult{}, fmt.Errorf("%w: plan snapshot %q: %v", ErrDeployComposition, payload.Artifact.PlanSnapshotID, err)
-	}
-	if snapshot.RoutingPlanHash == "" {
-		return DeployResult{}, fmt.Errorf("%w: plan snapshot %q carries no routing plan hash", ErrDeployComposition, payload.Artifact.PlanSnapshotID)
+		return DeployResult{}, err
 	}
 	request := DeployRequest{
 		Target:        target,
@@ -310,16 +309,7 @@ func (s *DeploymentService) Deploy(ctx context.Context, command DeployCommand) (
 		OutputID:      payload.Artifact.OutputID,
 		ManagedRoutes: s.config.ManagedRoutes,
 		ManagedFQDN:   s.config.ManagedFQDN,
-		Artifact: DeployArtifact{
-			ArtifactID:      payload.Artifact.ID,
-			RendererID:      payload.Artifact.RendererID,
-			ArtifactHash:    payload.Artifact.ArtifactHash,
-			ContentType:     payload.Artifact.ContentType,
-			Payload:         payload.Payload,
-			PlanSnapshotID:  payload.Artifact.PlanSnapshotID,
-			RoutingPlanHash: snapshot.RoutingPlanHash,
-			PlanSnapshot:    append([]byte(nil), snapshot.RoutingPlanJSON...),
-		},
+		Artifact:      artifact,
 	}
 	return DeployToDevice(ctx, request, s.config.Deployers, s.config.Backups, s.config.Clock)
 }
@@ -367,7 +357,7 @@ func (s *DeploymentService) resolve(ctx context.Context, command DeployCommand) 
 	if command.DeviceID != "" || command.ExpectedConnection != nil {
 		return ArtifactPayload{}, domain.TargetDefinition{}, nil, ErrConnectionInvalid
 	}
-	payload, target, err := s.artifactTarget(ctx, command.ArtifactID)
+	payload, target, err := s.artifactTarget(ctx, command.ArtifactID, command.Compare)
 	if err != nil {
 		return ArtifactPayload{}, domain.TargetDefinition{}, nil, err
 	}
@@ -381,7 +371,7 @@ func (s *DeploymentService) resolve(ctx context.Context, command DeployCommand) 
 	return payload, target, deployer, nil
 }
 
-func (s *DeploymentService) artifactTarget(ctx context.Context, artifactID string) (ArtifactPayload, domain.TargetDefinition, error) {
+func (s *DeploymentService) artifactTarget(ctx context.Context, artifactID string, latestOnly bool) (ArtifactPayload, domain.TargetDefinition, error) {
 	payload, err := s.config.Artifacts.Artifact(ctx, artifactID)
 	if err != nil {
 		return ArtifactPayload{}, domain.TargetDefinition{}, err
@@ -392,6 +382,9 @@ func (s *DeploymentService) artifactTarget(ctx context.Context, artifactID strin
 	if err != nil {
 		return ArtifactPayload{}, domain.TargetDefinition{}, err
 	}
+	if latestOnly && output.LatestArtifactID != artifactID {
+		return ArtifactPayload{}, domain.TargetDefinition{}, ErrArtifactUnavailable
+	}
 	target, err := s.config.Artifacts.TargetDefinition(output.TargetID)
 	if err != nil {
 		return ArtifactPayload{}, domain.TargetDefinition{}, err
@@ -400,4 +393,33 @@ func (s *DeploymentService) artifactTarget(ctx context.Context, artifactID strin
 		return ArtifactPayload{}, domain.TargetDefinition{}, fmt.Errorf("%w: artifact was built by %q, target expects %q", ErrDeployComposition, payload.Artifact.RendererID, target.RendererID)
 	}
 	return payload, target, nil
+}
+
+func (s *DeploymentService) deploymentArtifact(ctx context.Context, payload ArtifactPayload) (DeployArtifact, error) {
+	// A deployment that cannot say which plan it is applying is refused rather
+	// than audited with a placeholder. An audit record that names the rendering
+	// twice is worse than no record: it reads as provenance and is not.
+	snapshot, err := s.config.Artifacts.Snapshot(ctx, payload.Artifact.PlanSnapshotID)
+	if err != nil {
+		return DeployArtifact{}, fmt.Errorf("%w: plan snapshot %q: %v", ErrDeployComposition, payload.Artifact.PlanSnapshotID, err)
+	}
+	if snapshot.RoutingPlanHash == "" {
+		return DeployArtifact{}, fmt.Errorf("%w: plan snapshot %q carries no routing plan hash", ErrDeployComposition, payload.Artifact.PlanSnapshotID)
+	}
+	output, err := s.config.Artifacts.Output(ctx, payload.Artifact.OutputID)
+	if err != nil {
+		return DeployArtifact{}, err
+	}
+	return DeployArtifact{
+		OutputID:        payload.Artifact.OutputID,
+		FQDNRejectLists: output.FQDNRejectLists,
+		ArtifactID:      payload.Artifact.ID,
+		RendererID:      payload.Artifact.RendererID,
+		ArtifactHash:    payload.Artifact.ArtifactHash,
+		ContentType:     payload.Artifact.ContentType,
+		Payload:         payload.Payload,
+		PlanSnapshotID:  payload.Artifact.PlanSnapshotID,
+		RoutingPlanHash: snapshot.RoutingPlanHash,
+		PlanSnapshot:    append([]byte(nil), snapshot.RoutingPlanJSON...),
+	}, nil
 }

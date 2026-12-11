@@ -1,6 +1,6 @@
 package sqlite
 
-const CurrentSchemaVersion = 22
+const CurrentSchemaVersion = 25
 
 type migration struct {
 	version int
@@ -869,6 +869,41 @@ END;
 CREATE TRIGGER device_cleanup_attempts_no_delete BEFORE DELETE ON device_cleanup_attempts BEGIN
  SELECT RAISE(ABORT, 'immutable device cleanup attempt');
 END;
+`}, {version: 23, sql: `
+ALTER TABLE outputs ADD COLUMN fqdn_reject_lists TEXT NOT NULL DEFAULT '[]' CHECK (json_type(fqdn_reject_lists)='array');
+`}, {version: 24, sql: `
+-- Only operator definitions grow. Per-profile overrides retain their old bound.
+CREATE TABLE custom_lists_next (
+    id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 8 AND 63 AND id GLOB 'custom-*'),
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+    domains_json TEXT NOT NULL CHECK (length(domains_json) BETWEEN 2 AND 262145),
+    created_at_ns INTEGER NOT NULL,
+    updated_at_ns INTEGER NOT NULL
+) STRICT;
+INSERT INTO custom_lists_next SELECT id,title,domains_json,created_at_ns,updated_at_ns FROM custom_lists;
+DROP TABLE custom_lists;
+ALTER TABLE custom_lists_next RENAME TO custom_lists;
+CREATE TRIGGER custom_lists_identity_immutable BEFORE UPDATE OF id, created_at_ns ON custom_lists BEGIN
+    SELECT RAISE(ABORT, 'immutable custom list identity');
+END;
+
+CREATE TABLE custom_sources_next (
+    id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 8 AND 63 AND id GLOB 'feed-*'),
+    list_id TEXT NOT NULL CHECK (length(list_id) BETWEEN 1 AND 64),
+    url TEXT NOT NULL CHECK (length(url) BETWEEN 12 AND 2048),
+    format TEXT NOT NULL CHECK (format IN ('text','json','domain-list','rules')),
+    created_at_ns INTEGER NOT NULL,
+    updated_at_ns INTEGER NOT NULL
+) STRICT;
+INSERT INTO custom_sources_next SELECT id,list_id,url,format,created_at_ns,updated_at_ns FROM custom_sources;
+DROP TABLE custom_sources;
+ALTER TABLE custom_sources_next RENAME TO custom_sources;
+CREATE INDEX custom_sources_list_idx ON custom_sources(list_id);
+CREATE TRIGGER custom_sources_identity_immutable BEFORE UPDATE OF id, list_id, created_at_ns ON custom_sources BEGIN
+    SELECT RAISE(ABORT, 'immutable custom source identity');
+END;
+`}, {version: 25, sql: `
+ALTER TABLE devices ADD COLUMN credential_kind TEXT NOT NULL DEFAULT '' CHECK (credential_kind IN ('','token'));
 `}}
 
 var requiredTables = []string{
@@ -921,7 +956,7 @@ var requiredColumns = map[string][]string{
 	"effective_formats":        {"format_key", "list_id", "target_id", "renderer_id", "catalog_revision", "config_json", "updated_at_ns"},
 	"settings":                 {"key", "value", "updated_at_ns"},
 	"profiles":                 {"id", "name", "refresh_interval", "last_refreshed_at_ns", "last_refresh_failed", "archived_at_ns", "created_at_ns", "updated_at_ns", "deleted_at_ns"},
-	"devices":                  {"id", "target_id", "name", "address", "account", "auto_deliver", "created_at_ns", "updated_at_ns", "interface", "credential_stored"},
+	"devices":                  {"id", "target_id", "name", "address", "account", "auto_deliver", "created_at_ns", "updated_at_ns", "interface", "credential_stored", "credential_kind"},
 	"catalog_removals":         {"kind", "id", "removed_at"},
 	"custom_categories":        {"id", "title", "created_at_ns", "updated_at_ns"},
 	"category_memberships":     {"category_id", "list_id", "state", "updated_at_ns"},
@@ -938,7 +973,7 @@ var requiredColumns = map[string][]string{
 	"managed_route_scopes":     {"id", "endpoint", "target_id", "interface", "retired_at_ns", "created_at_ns", "updated_at_ns"},
 	"managed_routes":           {"scope_id", "prefix", "created_by_routevane", "description"},
 	"managed_route_claims":     {"scope_id", "output_id", "prefix", "description", "labels_json"},
-	"outputs":                  {"id", "profile_id", "target_id", "format_key", "renderer_id", "renderer_version", "target_revision", "created_at_ns", "latest_artifact_id", "previous_artifact_id", "device_id", "fqdn_group_prefix", "removed_at_ns", "keep_addresses"},
+	"outputs":                  {"id", "profile_id", "target_id", "format_key", "renderer_id", "renderer_version", "target_revision", "created_at_ns", "latest_artifact_id", "previous_artifact_id", "device_id", "fqdn_group_prefix", "removed_at_ns", "keep_addresses", "fqdn_reject_lists"},
 	"output_attempts":          {"id", "output_id", "status", "code", "projected_rules", "maximum_rules", "artifact_id", "completed_at_ns", "uncovered_lists_json"},
 	"plan_snapshots":           {"id", "output_id", "routing_plan_hash", "routing_plan_json", "policy_version", "catalog_revision", "observation_cutoff_ns", "created_at_ns", "status"},
 	"artifact_builds":          {"id", "output_id", "plan_snapshot_id", "renderer_id", "renderer_version", "artifact_hash", "artifact_path", "size_bytes", "content_type", "content_created_at_ns", "validation_status", "status"},

@@ -114,6 +114,15 @@ export const useDeployment = (
   const device = ref(readRemembered('device'))
   const username = ref(readRemembered('username'))
   const password = ref('')
+  const tokenMode = ref(false)
+  watch(
+    tokenMode,
+    () => {
+      password.value = ''
+      errorKey.value = null
+    },
+    { flush: 'sync' },
+  )
   const interfaceName = ref(readRemembered('interface'))
 
   watch(device, (value) => remember('device', value))
@@ -137,6 +146,7 @@ export const useDeployment = (
     ],
     () => {
       password.value = ''
+      tokenMode.value = connections.selected.value?.credentialKind === 'token'
       addressRefused.value = false
       attempted.value = false
       overridePassword.value = false
@@ -150,6 +160,7 @@ export const useDeployment = (
       device,
       username,
       password,
+      tokenMode,
       interfaceName,
       connections.selectedID,
       connections.selected,
@@ -202,6 +213,7 @@ export const useDeployment = (
       username: required(
         manual &&
           needed?.needsCredential === true &&
+          !tokenMode.value &&
           username.value.trim() === '',
       ),
       password: required(passwordNeeded.value && password.value === ''),
@@ -234,7 +246,12 @@ export const useDeployment = (
     if (passwordNeeded.value && password.value === '') return false
     if (!connections.manual.value) return true
     if (!addressValid.value) return false
-    if (needed.needsCredential && username.value.trim() === '') return false
+    if (
+      needed.needsCredential &&
+      !tokenMode.value &&
+      username.value.trim() === ''
+    )
+      return false
     if (needed.needsInterface && interfaceName.value.trim() === '') return false
     return true
   })
@@ -264,7 +281,10 @@ export const useDeployment = (
       const selected = connections.selected.value
       return {
         deviceID: connections.selectedID.value,
-        password: password.value,
+        password: tokenMode.value ? '' : password.value,
+        ...(tokenMode.value && password.value !== ''
+          ? { token: password.value }
+          : {}),
         expectedConnection: {
           device: selected?.address ?? '',
           username: selected?.account ?? '',
@@ -275,8 +295,17 @@ export const useDeployment = (
     const needed = requirements.value
     return {
       device: device.value.trim(),
-      username: needed?.needsCredential === true ? username.value.trim() : '',
-      password: needed?.needsCredential === true ? password.value : '',
+      username:
+        needed?.needsCredential === true && !tokenMode.value
+          ? username.value.trim()
+          : '',
+      password:
+        needed?.needsCredential === true && !tokenMode.value
+          ? password.value
+          : '',
+      ...(needed?.supportsToken && tokenMode.value
+        ? { token: password.value }
+        : {}),
       interfaceName:
         needed?.needsInterface === true ? interfaceName.value.trim() : '',
     }
@@ -292,6 +321,7 @@ export const useDeployment = (
 
   const usesSavedPassword = (submitted: DeployConnection): boolean =>
     'deviceID' in submitted &&
+    !submitted.token &&
     submitted.password === '' &&
     connections.storedCredential.value
 
@@ -305,8 +335,8 @@ export const useDeployment = (
   )
 
   // A password the operator asked to keep goes to the connection once an apply
-  // has succeeded with it: a review of a router does not contact the device, so
-  // it proves nothing about the password. A failure is stated and changes
+  // has succeeded with it. Previewing a router does not consent to storing
+  // access credentials. A failure is stated and changes
   // nothing else.
   const persistPassword = async (
     submitted: DeployConnection,
@@ -314,16 +344,22 @@ export const useDeployment = (
     if (
       !savePassword.value ||
       !('deviceID' in submitted) ||
-      submitted.password === ''
+      (!submitted.token && submitted.password === '')
     )
       return
     try {
-      const written = await saveDeviceCredential(
-        submitted.deviceID,
-        submitted.password,
-      )
+      const written = submitted.token
+        ? await saveDeviceCredential(
+            submitted.deviceID,
+            submitted.token,
+            'token',
+          )
+        : await saveDeviceCredential(submitted.deviceID, submitted.password)
       if (written.credentialStored === false) throw new Error('not stored')
-      connections.markCredentialStored(submitted.deviceID)
+      connections.markCredentialStored(
+        submitted.deviceID,
+        submitted.token ? 'token' : 'password',
+      )
       if (connections.selectedID.value === submitted.deviceID) {
         savePassword.value = false
         passwordSaveFailure.value = ''
@@ -339,7 +375,7 @@ export const useDeployment = (
    * them. A field that stops it is named: the answer is the first such field,
    * for the form to move the keyboard to, or null.
    */
-  const review = async (): Promise<SendField | null> => {
+  const review = async (compare = false): Promise<SendField | null> => {
     attempted.value = true
     if (!available.value) return null
     if (!complete.value)
@@ -360,7 +396,10 @@ export const useDeployment = (
       const result = await planDeployment(
         submittedArtifactID,
         submittedConnection,
+        compare,
       )
+      if (compare !== Boolean(result.comparison))
+        throw new Error('Unexpected deployment preview')
       if (request !== reviewRequest || artifactID() !== submittedArtifactID)
         return null
       plan.value = result
@@ -383,7 +422,13 @@ export const useDeployment = (
   }
 
   const apply = async (): Promise<void> => {
-    if (state.value !== 'planned' || !canSubmit.value) return
+    if (
+      state.value !== 'planned' ||
+      !canSubmit.value ||
+      !plan.value ||
+      plan.value.comparison
+    )
+      return
     state.value = 'applying'
     errorKey.value = null
     const submittedArtifactID = artifactID()
@@ -548,6 +593,7 @@ export const useDeployment = (
     interfaceName,
     outcome,
     overridePassword,
+    tokenMode,
     password,
     passwordNeeded,
     passwordSaveFailed,
@@ -594,6 +640,7 @@ const failureCodes = new Set([
   'deployer_unavailable',
   'confirmation_required',
   'fqdn_ownership_conflict',
+  'route_ownership_conflict',
   'deploy_failed',
   // Why the device refused (ADR 0008): each names what the operator can fix.
   'device_auth_rejected',

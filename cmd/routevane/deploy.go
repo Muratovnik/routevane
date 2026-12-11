@@ -23,6 +23,7 @@ import (
 // never a command-line flag, because a flag appears in the process list and in
 // shell history.
 const DevicePasswordVariable = "ROUTEVANE_DEVICE_PASSWORD"
+const DeviceTokenVariable = "ROUTEVANE_DEVICE_TOKEN"
 
 type deployOptions struct {
 	ArtifactID  string
@@ -107,6 +108,11 @@ func runDeploy(ctx context.Context, stdout io.Writer, logger *slog.Logger, optio
 	// The variable may legitimately be empty: a local deployment takes no
 	// credential, and the deployer is what refuses a missing one.
 	password := os.Getenv(DevicePasswordVariable)
+	token := os.Getenv(DeviceTokenVariable)
+	if token != "" && password != "" {
+		logResult(logger, "deploy", "", "", "failed", 0, started, "connection_invalid")
+		return 2
+	}
 
 	root, err := filesystem.ResolvePrivateDataRoot(options.DataDir)
 	if err != nil {
@@ -137,7 +143,6 @@ func runDeploy(ctx context.Context, stdout io.Writer, logger *slog.Logger, optio
 	}
 	payload, err := publication.Artifact(ctx, options.ArtifactID)
 	if err != nil {
-		logger.Warn("deploy failed", "operation", "deploy", "error", err.Error())
 		logResult(logger, "deploy", "", "", "failed", 0, started, "artifact_unavailable")
 		return 1
 	}
@@ -158,7 +163,7 @@ func runDeploy(ctx context.Context, stdout io.Writer, logger *slog.Logger, optio
 	result, deployErr := deployments.Deploy(ctx, application.DeployCommand{
 		ArtifactID: payload.Artifact.ID,
 		Connection: application.Connection{
-			URL: options.DeviceURL, Username: options.Username, Password: password, Interface: options.Interface,
+			URL: options.DeviceURL, Username: options.Username, Password: password, Token: token, Interface: options.Interface,
 		},
 		Confirm: true,
 	})
@@ -169,19 +174,19 @@ func runDeploy(ctx context.Context, stdout io.Writer, logger *slog.Logger, optio
 	report.RolledBack = result.RolledBack
 	report.Events = result.Events
 	if deployErr != nil {
-		report.Error = deployErr.Error()
+		report.Error = deployErrorCode(deployErr)
 	}
 	// The audit trail is written whether the deployment succeeded or not: a
 	// failed attempt is exactly the case an operator needs a record of.
 	for _, event := range result.Events {
-		logger.Info("deploy step", "operation", "deploy", "step", event.Step, "outcome", event.Outcome, "detail", event.Detail, "duration_ns", int64(event.Duration))
+		logger.Info("deploy step", "operation", "deploy", "step", event.Step, "outcome", event.Outcome, "duration_ns", int64(event.Duration))
 	}
 	if encodeErr := json.NewEncoder(stdout).Encode(report); encodeErr != nil {
 		logResult(logger, "deploy", "", "", "failed", 0, started, "output_failed")
 		return 1
 	}
 	if deployErr != nil {
-		logger.Warn("deploy failed", "operation", "deploy", "error", deployErr.Error())
+		logger.Warn("deploy failed", "operation", "deploy", "code", deployErrorCode(deployErr), "step", result.FailedStep())
 		logResult(logger, "deploy", "", "", "failed", 0, started, deployErrorCode(deployErr))
 		return 1
 	}
@@ -224,6 +229,8 @@ func deployErrorCode(err error) string {
 		return "deployer_unavailable"
 	case errors.Is(err, application.ErrConnectionInvalid):
 		return "connection_invalid"
+	case errors.Is(err, deployersingboxlocal.ErrAbsoluteRuleSetPath):
+		return "rule_set_path_must_be_absolute"
 	case errors.Is(err, application.ErrDeployComposition):
 		return "composition_invalid"
 	default:

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,5 +182,68 @@ func TestServeCustomListOwnsItsDomainsEndToEnd(t *testing.T) {
 	addressFile := httpGet(t, addressSubscription, nil)
 	if addressFile.status != 200 || !strings.Contains(string(addressFile.body), "route ADD 198.51.100.7") {
 		t.Fatalf("address file=%d %q", addressFile.status, addressFile.body)
+	}
+}
+
+func TestServeMixedCustomListAndSharding(t *testing.T) {
+	catalog := writeAlphaBetaCatalog(t)
+	target, err := os.ReadFile(filepath.Join("..", "..", "catalog", "targets", "keenetic-dns.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(catalog, "targets", "keenetic-dns.yaml"), target, 0600); err != nil {
+		t.Fatal(err)
+	}
+	origin, cancel, done, stderr := startAlphaBetaServeServer(t, catalog, filepath.Join(t.TempDir(), "data"), time.Date(2026, 8, 28, 12, 0, 0, 0, time.UTC))
+	defer func() {
+		cancel()
+		if code := <-done; code != 0 {
+			t.Fatal(stderr.String())
+		}
+	}()
+	values := []string{"service.example", "8.8.8.8", "34.0.240.0/20", "127.0.0.1", "16.0.0.0/6"}
+	for i := 0; i < 1021; i++ {
+		values = append(values, fmt.Sprintf("site-%04d.department.example", i))
+	}
+	var response struct{ List struct{ ID string } }
+	create := func(values []string) string {
+		payload, err := json.Marshal(map[string]any{"title": "Mixed", "domains": values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(postJSON(t, origin+"/v1/lists", string(payload)), &response); err != nil {
+			t.Fatal(err)
+		}
+		return response.List.ID
+	}
+	oversized, err := json.Marshal(map[string]any{"title": "Too large", "domains": values[:1025]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused := postGuardedBody(t, origin+"/v1/lists", string(oversized)); refused.status != 422 {
+		t.Fatalf("1025 rows: %d", refused.status)
+	}
+	mixed := create(values[:5])
+	postJSON(t, origin+"/v1/lists/"+mixed+"/update", `{"title":"Renamed"}`)
+	_, _, bat := createProfileOutput(t, origin, "Addresses", "keenetic", mixed)
+	addresses := string(httpGet(t, bat, nil).body)
+	for _, value := range []string{"8.8.8.8", "34.0.240.0", "255.255.240.0"} {
+		if !strings.Contains(addresses, value) {
+			t.Fatalf("BAT missing %s: %s", value, addresses)
+		}
+	}
+	if strings.Contains(addresses, "127.0.0.1") || strings.Contains(addresses, "16.0.0.0") {
+		t.Fatal("unsafe address in BAT")
+	}
+	large := create(append(values[:3:3], values[5:]...))
+	_, _, sub := createProfileOutput(t, origin, "Names and addresses", "keenetic-dns", large)
+	body := string(httpGet(t, sub, nil).body)
+	if strings.Count(body, " description ") != 4 || strings.Count(body, " include ") != 1024 {
+		t.Fatalf("wrong shard or rule count: %d, %d", strings.Count(body, " description "), strings.Count(body, " include "))
+	}
+	for _, value := range []string{"service.example", "8.8.8.8", "34.0.240.0/20", "site-1020.department.example"} {
+		if !strings.Contains(body, " include "+value+"\n") {
+			t.Fatalf("missing %s", value)
+		}
 	}
 }

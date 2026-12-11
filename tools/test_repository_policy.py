@@ -59,6 +59,20 @@ class RepositoryPolicyContracts(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result
 
+    def test_only_the_product_placeholder_may_contain_the_default_gateway(self):
+        gateway = ".".join(("192", "168", "1", "1"))
+        page = "web/tests/e2e/connections.spec.ts"
+        placeholder = f"await expect(keeneticAddress).toHaveAttribute(\n 'placeholder',\n 'http://{gateway}',\n)\n"
+        self.write(page, placeholder)
+        self.write("internal/router_test.go", 'const device = "192.0.2.1"\n')
+        self.check("check_repository")
+        self.write(page, placeholder + f"await page.goto('http://{gateway}')\n")
+        self.write("internal/router_test.go", f'const device = "{gateway}:80"\n')
+        self.write("internal/testdata/device.json", json.dumps({"host": gateway}))
+        result = self.check("check_repository", 1)
+        for location in (page + ":5:", "internal/router_test.go:1:", "internal/testdata/device.json:1:"):
+            self.assertIn(location + " use a TEST-NET", result.stderr)
+
     def test_ignored_tool_state_and_personal_skills_do_not_change_repository_contracts(self):
         self.write(".git/info/exclude", "/.impeccable/\n/.playwright-mcp/\n/.agents/skills/personal/\n/.claude/skills/personal/\n")
         for relative in (

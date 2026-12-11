@@ -33,6 +33,8 @@ the format your device understands. Lists refresh manually or on a schedule.
 - **Local and bilingual.** A desktop application for Windows, a command-line
   package for Windows, Linux, and macOS, and an interface in English and Russian.
 
+![The Lists screen with sample routing lists and categories](docs/images/lists.png)
+
 ## Download and start
 
 The current release layout, introduced in `v0.1.7`, includes the files below.

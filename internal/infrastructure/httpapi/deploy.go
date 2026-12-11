@@ -27,8 +27,10 @@ func (h *handler) deploy(w http.ResponseWriter, r *http.Request, id string) {
 		ExpectedConnection *application.DeviceConnectionSnapshot `json:"expected_connection"`
 		Device             string                                `json:"device"`
 		Username           string                                `json:"username"`
+		Token              string                                `json:"token"`
 		Password           string                                `json:"password"`
 		Interface          string                                `json:"interface"`
+		Compare            bool                                  `json:"compare"`
 		Confirm            bool                                  `json:"confirm"`
 	}
 	if !decodeJSON(w, r, &request) {
@@ -38,13 +40,22 @@ func (h *handler) deploy(w http.ResponseWriter, r *http.Request, id string) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "connection_invalid", "attempt_started": false})
 		return
 	}
+	if request.Token != "" && request.Password != "" {
+		writeError(w, http.StatusBadRequest, "connection_invalid")
+		return
+	}
+	if request.Compare && request.Confirm {
+		writeError(w, http.StatusBadRequest, "comparison_is_read_only")
+		return
+	}
 	command := application.DeployCommand{
+		Compare:            request.Compare,
 		ArtifactID:         id,
 		DeviceID:           request.DeviceID,
 		ExpectedConnection: request.ExpectedConnection,
 		Connection: application.Connection{
 			URL: request.Device, Username: request.Username,
-			Password: request.Password, Interface: request.Interface,
+			Password: request.Password, Token: request.Token, Interface: request.Interface,
 		},
 		Confirm: request.Confirm,
 	}
@@ -122,13 +133,12 @@ func (h *handler) deployNotStarted(w http.ResponseWriter, err error) {
 	case errors.Is(err, application.ErrConnectionInvalid), errors.Is(err, application.ErrDeviceIncompatible), errors.Is(err, application.ErrDeployerUnavailable):
 	default:
 		status, code = http.StatusUnprocessableEntity, "operation failed"
-		h.logger.Warn("deployment refused before starting an attempt", "error", err.Error())
 	}
 	body := map[string]any{"error": code, "attempt_started": false}
 	if errors.Is(err, application.ErrAddressRejected) {
 		body["error"], body["field"] = "address_rejected", "address"
 	}
-	h.logDeployRefusal(true, body["error"].(string), "")
+	h.logDeployRefusal(true, deployFailure(err), application.RefusalStep(err))
 	writeJSON(w, status, body)
 }
 
@@ -179,7 +189,7 @@ func deploymentAttemptBody(attempt application.DeploymentAttempt) map[string]any
 }
 
 // deployFailure is the stable code a screen shows. The underlying message can
-// name a device answer, so it is logged rather than returned.
+// contain a device answer and stays outside responses and logs.
 func deployFailure(err error) string {
 	return application.DeploymentFailureCode(err)
 }

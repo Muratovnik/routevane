@@ -227,7 +227,8 @@ export const deliveryField = (
 export const addConnectionField = (
   scope: Scope,
   copy: Copy = englishCopy,
-): Locator => scope.getByLabel(copy('outputs.add'), { exact: true })
+): Locator =>
+  scope.getByRole('button', { name: copy('outputs.add'), exact: true })
 
 /**
  * The list of connection formats a choice offers, inside the panel named for

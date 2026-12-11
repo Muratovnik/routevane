@@ -88,6 +88,8 @@ type TargetDefinition struct {
 	// present the English steps are as many as the base steps: a translation is
 	// the same instruction, not a second one.
 	TitleEN                   string
+	Consumers                 string
+	ConsumersEN               string
 	ManualInstallationHintEN  string
 	ManualInstallationStepsEN []string
 }

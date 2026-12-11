@@ -55,7 +55,7 @@ export function createUpdates({ updater, install, notify = () => {} }) {
         await updater.downloadUpdate()
         if (closed) return
         set({ status: 'installing', version })
-        await install()
+        if ((await install()) === false) set({ status: 'available', version })
       } catch {
         set({ status: 'error', version })
       } finally {

@@ -144,6 +144,38 @@ describe('RvMenu', () => {
     },
   )
 
+  it.each(['dark', 'light'] as const)(
+    'keeps unavailable items and icons legible on raised surfaces in %s',
+    async (theme) => {
+      await inTheme(theme, async () => {
+        const screen = await renderMenu({
+          label: 'Options',
+          items: [
+            { key: 'use', label: 'Use', icon: 'plus' },
+            { key: 'remove', label: 'Remove', icon: 'trash', disabled: true },
+          ],
+        })
+        await screen.getByRole('button', { name: 'Options' }).click()
+        const unavailable = screen.getByRole('menuitem', { name: 'Remove' })
+        const ink = getComputedStyle(unavailable.element()).color
+        expect(ink).toBe(paintedToken('--rv-color-ink-disabled-raised'))
+        expect(
+          getComputedStyle(unavailable.getByTestId('rv-icon').element()).color,
+        ).toBe(ink)
+        expect(
+          getComputedStyle(
+            screen.getByRole('menuitem', { name: 'Use' }).element(),
+          ).color,
+        ).not.toBe(ink)
+        for (const role of [
+          '--rv-color-surface-raised',
+          '--rv-color-surface-raised-hover',
+        ])
+          expect(contrast(ink, paintedToken(role))).toBeGreaterThanOrEqual(3)
+      })
+    },
+  )
+
   // A trigger that names itself with words draws no glyph before them unless one
   // is given; the overflow trigger stays the three dots. The glyphs are
   // aria-hidden decoration, so they are counted by their hook.

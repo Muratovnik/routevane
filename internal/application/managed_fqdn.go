@@ -18,6 +18,7 @@ type ManagedFQDNGroup struct {
 	Description string   `json:"description,omitempty"`
 	Interface   string   `json:"interface"`
 	Auto        bool     `json:"auto"`
+	Reject      bool     `json:"reject,omitempty"`
 }
 
 type ManagedFQDNOwnership struct {

@@ -54,7 +54,7 @@ test('the password buttons stand on the password control', async ({
   await page.goto(`${origin}/connections`)
   const detail = page.getByRole('region', { name: 'Home router', exact: true })
   const credential = detail.getByRole('region', {
-    name: copy('devices.credential.title'),
+    name: copy('auth.heading'),
     exact: true,
   })
   const password = deviceField(credential, 'deploy.field.password.keenetic')
@@ -78,7 +78,7 @@ test('the replace-password buttons stand on the password control', async ({
   const credential = page
     .getByRole('region', { name: 'Home router', exact: true })
     .getByRole('region', {
-      name: copy('devices.credential.title'),
+      name: copy('auth.heading'),
       exact: true,
     })
   await credential

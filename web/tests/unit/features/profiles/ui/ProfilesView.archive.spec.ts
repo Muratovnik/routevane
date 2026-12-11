@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
 
+import RvToaster from '@/shared/ui/RvToaster.vue'
+import { useNotify } from '@/shared/model/useNotify'
 import ProfilesView from '@/features/profiles/ui/ProfilesView.vue'
 import { invalidateCatalogCache } from '@/shared/api/catalog'
 import { useLocale } from '@/shared/i18n/useLocale'
@@ -22,13 +24,20 @@ const archived = (id: string, name: string) =>
   fakeProfile(id, name, [fakeOutput(`output-${id}`, 'Keenetic')], true)
 
 const renderShelf = () =>
-  render(ProfilesView, {
-    global: {
-      stubs: {
-        NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
+  render(
+    {
+      components: { ProfilesView, RvToaster },
+      template:
+        '<ProfilesView /><RvToaster close-label="Dismiss" label="Notifications" />',
+    },
+    {
+      global: {
+        stubs: {
+          NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
+        },
       },
     },
-  })
+  )
 
 type Screen = Awaited<ReturnType<typeof renderShelf>>
 
@@ -37,6 +46,8 @@ const menuOf = (screen: Screen, name: string) =>
 
 describe('ProfilesView archive', () => {
   beforeEach(() => {
+    const stack = useNotify()
+    for (const notice of stack.notices.value) stack.dismiss(notice.id)
     invalidateCatalogCache()
     useLocale().setLocale('en')
     vi.stubGlobal('useRoute', () => ({ hash: '' }))
@@ -63,7 +74,7 @@ describe('ProfilesView archive', () => {
       .element(screen.getByRole('link', { name: 'Newest' }))
       .not.toBeInTheDocument()
     await expect
-      .element(screen.getByRole('radio', { name: 'Archive 1' }))
+      .element(screen.getByRole('button', { name: 'Archive 1' }))
       .toBeInTheDocument()
 
     await screen.getByRole('button', { name: 'Undo' }).click()
@@ -102,11 +113,11 @@ describe('ProfilesView archive', () => {
     const screen = await renderShelf()
 
     await expect
-      .element(screen.getByRole('radio', { name: 'Archive 2' }))
+      .element(screen.getByRole('button', { name: 'Archive 2' }))
       .toBeInTheDocument()
     await expect
-      .element(screen.getByRole('radio', { name: 'Active' }))
-      .toBeChecked()
+      .element(screen.getByRole('button', { name: 'Active' }))
+      .toHaveAttribute('aria-pressed', 'true')
     await expect
       .element(screen.getByRole('columnheader', { name: 'Archived since' }))
       .not.toBeInTheDocument()
@@ -139,7 +150,7 @@ describe('ProfilesView archive', () => {
     const screen = await renderShelf()
 
     await expect
-      .element(screen.getByRole('radio', { name: 'Archive 1' }))
+      .element(screen.getByRole('button', { name: 'Archive 1' }))
       .toBeInTheDocument()
     await expect
       .element(screen.getByText(/An archived profile is frozen/))
@@ -172,7 +183,9 @@ describe('ProfilesView archive', () => {
     await expect
       .element(screen.getByRole('link', { name: 'Newest' }))
       .toBeVisible()
-    expect(screen.getByRole('radio').all()).toHaveLength(0)
+    expect(
+      screen.getByRole('button', { name: /^Archive \d/ }).all(),
+    ).toHaveLength(0)
   })
 
   describe('permanent deletion', () => {
@@ -242,7 +255,7 @@ describe('ProfilesView archive', () => {
         .toBeVisible()
       // The count follows the deletion, and the other archived row stays.
       await expect
-        .element(screen.getByRole('radio', { name: 'Archive 1' }))
+        .element(screen.getByRole('button', { name: 'Archive 1' }))
         .toBeInTheDocument()
       await expect
         .element(screen.getByRole('link', { name: 'Older media' }))
@@ -271,7 +284,9 @@ describe('ProfilesView archive', () => {
       await expect
         .element(screen.getByRole('link', { name: 'Newest' }))
         .toBeVisible()
-      expect(screen.getByRole('radio').all()).toHaveLength(0)
+      expect(
+        screen.getByRole('button', { name: /^Archive \d/ }).all(),
+      ).toHaveLength(0)
     })
 
     it('lists the archived row actions with the permanent one last', async () => {

@@ -21,11 +21,11 @@ import { fileURLToPath } from 'node:url'
 import { test as base } from './content-policy'
 import {
   createOwnedProductData,
-  reserveLoopbackPort,
-  spawnProduct,
+  spawnTestServer,
+  waitForBoundOrigin,
   stopOwnedProductData,
   waitForAuthenticatedRoot,
-  type SpawnedProduct,
+  type TestServer,
 } from './product'
 import { requireTestBuild, testBuildBinary } from './test-build'
 
@@ -42,9 +42,9 @@ const binary = testBuildBinary
 
 /** The running product a suite reads and writes through. */
 export interface ServedProduct {
-  /** Where the interface answers, including the port reserved for this suite. */
+  /** Where the interface answers, at the port bound by this process. */
   readonly origin: string
-  /** The reserved port, proven bindable before the product was handed it. */
+  /** The port the child bound and announced on stdout. */
   readonly port: number
   /** The digest the served interface must declare, computed from the embedded files. */
   readonly expectedUIDigest: string
@@ -73,32 +73,17 @@ const startProduct = async (
   catalog: string,
 ): Promise<{
   product: ServedProduct
-  spawned: SpawnedProduct
+  spawned: TestServer
   dataRoot: string
 }> => {
   await requireTestBuild()
-  const expectedUIDigest = await embeddedUIDigest()
-  const port = await reserveLoopbackPort()
-  const origin = `http://127.0.0.1:${port}`
   const dataRoot = await createOwnedProductData(
     join(repositoryRoot, '.cache', 'browser-data'),
     dataPrefix,
   )
-  let spawned: SpawnedProduct
+  let spawned: TestServer
   try {
-    spawned = spawnProduct(
-      binary,
-      [
-        'serve',
-        '--port',
-        String(port),
-        '--catalog-dir',
-        catalog,
-        '--data-dir',
-        dataRoot,
-      ],
-      { cwd: repositoryRoot, stdio: 'pipe', windowsHide: true },
-    )
+    spawned = spawnTestServer(binary, repositoryRoot, catalog, dataRoot)
   } catch (error) {
     // No child was returned; this newly allocated directory has no owner.
     try {
@@ -112,17 +97,11 @@ const startProduct = async (
     }
     throw error
   }
-  const product: ServedProduct = {
-    assertAlive: () => spawned.assertAlive(),
-    expectedUIDigest,
-    origin,
-    port,
-  }
   try {
-    await waitForAuthenticatedRoot(product)
+    const product = await identifyTestServer(spawned)
     return { product, spawned, dataRoot }
   } catch (error) {
-    const cleanupError = await stopOwnedProductData(spawned, port, dataRoot)
+    const cleanupError = await stopOwnedProductData(spawned, 0, dataRoot)
     if (cleanupError !== undefined) {
       throw new AggregateError(
         [error, cleanupError],
@@ -132,6 +111,23 @@ const startProduct = async (
     }
     throw error
   }
+}
+
+export const identifyTestServer = async (
+  spawned: TestServer,
+): Promise<ServedProduct> => {
+  const origin = await waitForBoundOrigin(spawned)
+  const expectedUIDigest = await embeddedUIDigest()
+  const product = {
+    origin,
+    expectedUIDigest,
+    port: Number(new URL(origin).port),
+    fixtureID: spawned.fixtureID,
+    assertAlive: () => spawned.assertAlive(),
+  }
+  await waitForAuthenticatedRoot(product)
+  product.assertAlive()
+  return product
 }
 
 export const test = base.extend<

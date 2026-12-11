@@ -4,6 +4,7 @@ import { computed, useId } from 'vue'
 import { keepFocus } from '@/features/devices/lib/keepFocus'
 import type { DevicesModel } from '@/features/devices/model/useDevices'
 import type { DeviceCard } from '@/shared/api/devices'
+import { useNotify } from '@/shared/model/useNotify'
 import { useLocale } from '@/shared/i18n/useLocale'
 import RvSwitch from '@/shared/ui/RvSwitch.vue'
 
@@ -23,13 +24,10 @@ const props = defineProps<{
   deployerKnown: boolean
   devices: DevicesModel
   needsCredential: boolean
+  supportsToken?: boolean
 }>()
 
-const emit = defineEmits<{
-  /** What the connection's notice area should say after this act. */
-  notice: [message: string]
-}>()
-
+const { notify } = useNotify()
 const { t } = useLocale()
 const headingID = useId()
 
@@ -54,16 +52,17 @@ const canTurnOn = computed(
 )
 const reason = computed(() => {
   if (props.connection.autoDeliver || !missingPassword.value) return undefined
+  if (!props.devices.secretStoreAvailable.value)
+    return t('devices.auto.noStore')
   return t(
-    props.devices.secretStoreAvailable.value
-      ? 'devices.auto.needsCredential'
-      : 'devices.auto.noStore',
+    props.supportsToken
+      ? 'auth.autoNeedsCredential'
+      : 'devices.auto.needsCredential',
   )
 })
 
 const onToggle = async (next: boolean): Promise<void> => {
   if (busy.value) return
-  emit('notice', '')
   const done = await keepFocus(
     () =>
       next
@@ -71,7 +70,10 @@ const onToggle = async (next: boolean): Promise<void> => {
         : props.devices.disable(props.connection.id),
     () => null,
   )
-  if (done && next) emit('notice', t('devices.auto.enabled.next'))
+  if (done)
+    notify({
+      title: t(next ? 'devices.auto.enabled.next' : 'devices.auto.off'),
+    })
 }
 </script>
 

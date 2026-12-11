@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
+import SendConnectionDialog from '@/features/devices/ui/SendConnectionDialog.vue'
 import SendPanel from '@/features/send-artifact/ui/SendPanel.vue'
 import ProfileView from '@/features/view-profile/ui/ProfileView.vue'
 import { useLocale } from '@/shared/i18n/useLocale'
@@ -24,22 +25,37 @@ useHead({
 <template>
   <AppShell>
     <!-- The profile is where a format is sent from: the send panel opens over
-         it, and a connection still to be made is made on its own page. -->
+         it, and a new connection can be bound without leaving it. -->
     <ProfileView :profile-id="profileId">
       <template #send="{ context, applied, busy }">
         <SendPanel
           :key="`${context.outputID}:${context.artifactID}`"
           :artifact-id="context.artifactID"
+          :output-id="context.outputID"
           embedded
           :group-prefix="context.groupPrefix"
           :heading="context.heading"
           :preferred-device-id="context.preferredDeviceID"
           :target="context.target"
           :target-id="context.targetID"
-          @add-connection="navigateTo('/connections')"
+          @imported="applied"
           @applied="applied"
           @busy="busy"
-        />
+          @bound="applied"
+        >
+          <template
+            #connection="{ requirements, storeAvailable, closed, bound }"
+          >
+            <SendConnectionDialog
+              :output-id="context.outputID"
+              :target-id="context.targetID"
+              :requirements="requirements"
+              :store-available="storeAvailable"
+              @close="closed"
+              @bound="bound"
+            />
+          </template>
+        </SendPanel>
       </template>
     </ProfileView>
   </AppShell>

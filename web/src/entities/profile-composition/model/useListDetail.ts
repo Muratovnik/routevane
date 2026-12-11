@@ -3,8 +3,6 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 
 import {
   addListSource,
-  asListDetail,
-  createCustomList,
   loadListContents,
   refreshList,
   removeListSource,
@@ -19,10 +17,8 @@ import {
   type FailureKind,
 } from '@/shared/api/http'
 import { useLocale } from '@/shared/i18n/useLocale'
-import {
-  normalizeDomain,
-  parseDestinationList,
-} from '@/shared/lib/destinationList'
+import { sourceURL } from '@/shared/lib/sourceURL'
+import { parseDestinationList } from '@/shared/lib/destinationList'
 import { libraryPageHash } from '@/shared/lib/listsHash'
 import { useDebouncedMutation } from '@/shared/model/useDebouncedMutation'
 import type { ChoiceOption } from '@/shared/ui/types'
@@ -37,7 +33,6 @@ import type {
 
 export type ListDetailProps = {
   mode: 'compose' | 'library'
-  creating?: boolean
   disabled?: boolean
   included?: boolean
   list: ListDetail | null
@@ -50,7 +45,6 @@ export type ListDetailProps = {
  */
 export type ListDetailReport = {
   close: () => void
-  created: (detail: ListDetail) => void
   updated: (detail: ListDetail) => void
   /**
    * The operator asked for this list to stop existing. The flow that owns the
@@ -99,13 +93,11 @@ export const useListDetail = (
 
   // One card, two shapes: an existing list shows its single contents table and
   // its sources; the creation form asks for a name and the first domains.
-  const active = computed(() => props.list !== null || props.creating === true)
+  const active = computed(() => props.list !== null)
 
   // --- creation form -----------------------------------------------------
   const titleDraft = ref('')
   const titleError = ref('')
-  const domainsDraft = ref('')
-  const domainsError = ref('')
   const saving = ref(false)
 
   // --- existing list: contents -------------------------------------------
@@ -253,6 +245,7 @@ export const useListDetail = (
   )
 
   const feedFormats = computed<ChoiceOption[]>(() => [
+    { label: t('listCard.feed.format.rules'), value: 'rules' },
     { label: t('listCard.feed.format.text'), value: 'text' },
     { label: t('listCard.feed.format.domainList'), value: 'domain-list' },
     { label: t('listCard.feed.format.json'), value: 'json' },
@@ -329,16 +322,14 @@ export const useListDetail = (
   }
 
   watch(
-    [() => props.list?.id, () => props.creating],
-    ([, creating]) => {
+    () => props.list?.id,
+    () => {
       const list = props.list
       contentsRequest += 1
       entryMutations.cancel()
       sourceMutations.cancel()
       titleDraft.value = list?.title ?? ''
       titleError.value = ''
-      domainsDraft.value = ''
-      domainsError.value = ''
       refreshError.value = ''
       refreshSkipped.value = 0
       sourceError.value = ''
@@ -361,7 +352,7 @@ export const useListDetail = (
       contents.value = null
       contentsState.value = 'idle'
       autoObserved = false
-      if (list !== null && creating !== true) void openContents(list.id)
+      if (list !== null) void openContents(list.id)
     },
     { immediate: true },
   )
@@ -374,7 +365,6 @@ export const useListDetail = (
     const loaded = contents.value
     return (
       !autoObserved &&
-      props.creating !== true &&
       props.list !== null &&
       loaded !== null &&
       !loaded.observed &&
@@ -549,33 +539,6 @@ export const useListDetail = (
     entryMutations.mutate(row.value, enabled)
   }
 
-  // The creation form still writes a custom list, which the catalog defines by
-  // domains alone, so it keeps the narrower grammar and says so.
-  const parsedDomains = (
-    raw: string,
-    assign: (message: string) => void,
-  ): string[] | null => {
-    const lines = raw.split(/\r?\n/)
-    const result: string[] = []
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index]?.trim() ?? ''
-      if (line === '') continue
-      const domain = normalizeDomain(line)
-      if (domain === null) {
-        assign(t('listCard.new.domains.invalid', { line: index + 1 }))
-        return null
-      }
-      result.push(domain)
-    }
-    const unique = [...new Set(result)].sort()
-    if (unique.length > 64) {
-      assign(t('listCard.new.domains.limit'))
-      return null
-    }
-    assign('')
-    return unique
-  }
-
   // The batch endpoint refuses everything when one value is malformed, so a
   // rejected line is named rather than counted, and nothing is sent until the
   // whole draft reads.
@@ -703,7 +666,17 @@ export const useListDetail = (
     saving.value = true
     feedError.value = ''
     try {
-      await addListSource(list.id, feedURL.value.trim(), feedFormat.value)
+      const link = feedURL.value.trim()
+      const url = sourceURL(link)
+      if (
+        URL.canParse(link) &&
+        new URL(link).hostname === 'github.com' &&
+        !url
+      ) {
+        feedError.value = t('import.badLink', { line: 1 })
+        return
+      }
+      await addListSource(list.id, url ?? link, feedFormat.value)
       if (request !== contentsRequest) return
       const loaded = await loadListContents(list.id)
       if (request !== contentsRequest) return
@@ -737,45 +710,11 @@ export const useListDetail = (
     saving.value = true
     titleError.value = ''
     try {
-      const record = await updateCustomList(
-        list.id,
-        title,
-        (list.domains ?? []).map((domain) => domain.value),
-      )
-      if (request === contentsRequest) report.updated(asListDetail(record))
+      const record = await updateCustomList(list.id, title)
+      if (request === contentsRequest)
+        report.updated({ ...list, title: record.title })
     } catch (reason) {
       if (request === contentsRequest) titleError.value = saveFailed(reason)
-    } finally {
-      if (request === contentsRequest) saving.value = false
-    }
-  }
-
-  const onCreate = async (): Promise<void> => {
-    if (saving.value) return
-    const domains = parsedDomains(domainsDraft.value, (message) => {
-      domainsError.value = message
-    })
-    if (domains === null) return
-    if (domains.length === 0) {
-      domainsError.value = t('listCard.domains.required')
-      return
-    }
-    const title = titleDraft.value.trim()
-    if (title === '') {
-      titleError.value = t('listCard.title.invalid')
-      return
-    }
-    titleError.value = ''
-    const request = contentsRequest
-    saving.value = true
-    try {
-      const record = await createCustomList(title, domains)
-      if (request !== contentsRequest) return
-      saving.value = false
-      report.created(asListDetail(record))
-      requestClose()
-    } catch (reason) {
-      if (request === contentsRequest) domainsError.value = saveFailed(reason)
     } finally {
       if (request === contentsRequest) saving.value = false
     }
@@ -822,8 +761,6 @@ export const useListDetail = (
     contentsState,
     curating,
     dismissalBlocked,
-    domainsDraft,
-    domainsError,
     effectiveSources,
     enabledCount,
     entryMutations,
@@ -841,7 +778,6 @@ export const useListDetail = (
     onAddFeed,
     onAddValues,
     onAddValuesOpen,
-    onCreate,
     onImportFile,
     onOpenChange,
     onRefreshSources,

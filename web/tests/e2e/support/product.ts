@@ -1,14 +1,12 @@
 /**
  * Shared product-lifecycle harness for the browser e2e suites.
  *
- * Every suite spawns the same `routevane` binary against a reserved
- * loopback port and must tear it down without leaking either the process or
- * the port into the next run. This is the one place that owns that
- * lifecycle: spawning with captured diagnostics, reserving a port that is
- * proven bindable, and stopping a child with a bounded wait and a SIGKILL
- * escalation rather than an open-ended one.
+ * Product instances report the port they bound on stdout. Their readiness
+ * response identifies the launch as well as the embedded UI. Teardown owns
+ * only the child it started and waits a bounded time for exit.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
@@ -23,6 +21,8 @@ const READY_TIMEOUT_MILLISECONDS = 10000
 export interface SpawnedProduct {
   /** The underlying child process, exposed for stopOwnedProduct and tests that need it directly. */
   readonly process: ChildProcess
+  /** Prefix of stdout containing the announced listening address. */
+  stdout(): string
   /** Combined stdout+stderr captured so far, for diagnostics when the product never became ready. */
   output(): string
   /** True while the process has not exited and did not fail to spawn. */
@@ -46,6 +46,7 @@ export const spawnProduct = (
     env: isolatedProductEnvironment(options.env),
   })
   let output = ''
+  let stdout = ''
   let processError: Error | undefined
   child.on('error', (error) => {
     // A failed signal also emits `error`; only a missing PID proves that
@@ -53,7 +54,10 @@ export const spawnProduct = (
     processError = error
   })
   child.stdout?.on('data', (chunk: Buffer) => {
-    output += chunk.toString()
+    const message = chunk.toString()
+    if (!stdout.includes('\n') && stdout.length < 512)
+      stdout += message.slice(0, 512 - stdout.length)
+    output += message
   })
   child.stderr?.on('data', (chunk: Buffer) => {
     output += chunk.toString()
@@ -69,7 +73,13 @@ export const spawnProduct = (
       )
     }
   }
-  return { process: child, output: () => output, isAlive, assertAlive }
+  return {
+    process: child,
+    stdout: () => stdout,
+    output: () => output,
+    isAlive,
+    assertAlive,
+  }
 }
 
 export const delay = (milliseconds: number): Promise<void> =>
@@ -93,10 +103,64 @@ export const resolvesWithin = async (
     )
   })
 
+export interface TestServer extends SpawnedProduct {
+  readonly fixtureID: string
+}
+
+export const spawnTestServer = (
+  binary: string,
+  cwd: string,
+  catalog: string,
+  dataRoot: string,
+  port = 0,
+): TestServer => {
+  const fixtureID = randomUUID()
+  const spawned = spawnProduct(
+    binary,
+    [
+      'serve',
+      '--port',
+      String(port),
+      '--catalog-dir',
+      catalog,
+      '--data-dir',
+      dataRoot,
+    ],
+    {
+      cwd,
+      env: { ...process.env, ROUTEVANE_FIXTURE_ID: fixtureID },
+      stdio: 'pipe',
+      windowsHide: true,
+    },
+  )
+  return { ...spawned, fixtureID }
+}
+
+export const waitForBoundOrigin = async (
+  server: TestServer,
+): Promise<string> => {
+  const deadline = Date.now() + READY_TIMEOUT_MILLISECONDS
+  while (Date.now() < deadline) {
+    server.assertAlive()
+    const stdout = server.stdout()
+    if (stdout.length === 512 && !stdout.includes('\n'))
+      throw new Error('test server announcement exceeds 512 bytes')
+    if (stdout.includes('\n')) {
+      const firstLine = stdout.split('\n', 1)[0]?.trim()
+      if (!firstLine || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(firstLine))
+        throw new Error('test server announced an invalid IPv4 loopback origin')
+      return new URL(firstLine).origin
+    }
+    await delay(25)
+  }
+  throw new Error(`test server did not announce its port: ${server.output()}`)
+}
+
 /** One deadline covers both response headers and the generated UI body. */
 export const waitForAuthenticatedRoot = async (
   product: {
     origin: string
+    fixtureID: string
     expectedUIDigest: string
     assertAlive(): void
   },
@@ -112,6 +176,12 @@ export const waitForAuthenticatedRoot = async (
       })
       try {
         if (response.status === 200) {
+          if (
+            response.headers.get('x-routevane-fixture-id') !== product.fixtureID
+          )
+            throw new Error(
+              'listener identity mismatch: different fixture instance',
+            )
           const digest = response.headers.get('x-routevane-ui-digest')
           if (digest !== product.expectedUIDigest) {
             throw new Error(
@@ -202,7 +272,7 @@ export const stopOwnedProductData = async (
   try {
     if (spawned.isAlive())
       await stopOwnedProduct(spawned.process, timeoutMilliseconds)
-    await assertPortBindable(port)
+    if (port !== 0) await assertPortBindable(port)
   } catch (error) {
     cleanupError = error
   }

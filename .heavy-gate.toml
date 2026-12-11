@@ -1,0 +1,26 @@
+schema = 1
+project = "routevane"
+
+[[kind]]
+name = "check"
+commands = [
+  "tools/dev.ps1 check",
+  "pwsh -File tools/dev.ps1 check",
+  "pwsh -NoLogo -NoProfile -File tools/dev.ps1 check",
+  "dev.cmd check",
+]
+self_gated = true
+level = "integration"
+workers = { min = 1, want = 4, env = ["VITEST_MAX_WORKERS", "GOMAXPROCS"] }
+
+[[kind]]
+name = "test-browser"
+commands = [
+  "tools/dev.ps1 test-browser",
+  "pwsh -File tools/dev.ps1 test-browser",
+  "pwsh -NoLogo -NoProfile -File tools/dev.ps1 test-browser",
+  "dev.cmd test-browser",
+]
+self_gated = true
+level = "integration"
+workers = { min = 1, want = 4, env = ["GOMAXPROCS"] }

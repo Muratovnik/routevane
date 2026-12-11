@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import RvTable from '@/shared/ui/RvTable.vue'
 import RvPageHeader from '@/shared/ui/RvPageHeader.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import { profileHref } from '@/features/profiles/lib/profileHref'
 import { useProfileMenu } from '@/features/profiles/model/useProfileMenu'
@@ -12,6 +12,7 @@ import {
   useDeviceCleanup,
 } from '@/entities/device-cleanup/model/useDeviceCleanup'
 import DeviceCleanupChoice from '@/entities/device-cleanup/ui/DeviceCleanupChoice.vue'
+import { useNotify } from '@/shared/model/useNotify'
 import { useLocale } from '@/shared/i18n/useLocale'
 import type { ProfileCard } from '@/shared/api/profiles'
 import { legacyImportedOrdinal } from '@/shared/lib/legacyProfile'
@@ -22,11 +23,11 @@ import RvButton from '@/shared/ui/RvButton.vue'
 import RvIcon from '@/shared/ui/RvIcon.vue'
 import RvInfoTip from '@/shared/ui/RvInfoTip.vue'
 import RvMenu from '@/shared/ui/RvMenu.vue'
-import RvSegmented from '@/shared/ui/RvSegmented.vue'
+import RvFilterChip from '@/shared/ui/RvFilterChip.vue'
 import RvStateNotice from '@/shared/ui/RvStateNotice.vue'
 import RvStatus from '@/shared/ui/RvStatus.vue'
 
-const { dateTime, t, tc } = useLocale()
+const { formatMoment, formatAgo, t, tc } = useLocale()
 const library = useProfiles()
 const { menuItems } = useProfileMenu(library)
 const route = useRoute()
@@ -81,18 +82,6 @@ const outcome = computed((): { text: string; tone?: StatusTone } | null => {
   if (library.rebuiltID.value !== '')
     return {
       text: t('profiles.rebuilt', { name: nameOf(library.rebuiltID.value) }),
-    }
-  if (library.justRestored.value !== null)
-    return {
-      text: t('profiles.restore.done', {
-        name: displayName(library.justRestored.value),
-      }),
-    }
-  if (library.justDeleted.value !== null)
-    return {
-      text: t('profiles.delete.done', {
-        name: displayName(library.justDeleted.value),
-      }),
     }
   if (library.copyFailedID.value !== '')
     return { text: t('profiles.copyFailed'), tone: 'failed' }
@@ -165,14 +154,11 @@ const updatedAt = (card: ProfileCard): string => {
     )[0]
   if (output?.latest === null || output === undefined)
     return t('profiles.noArtifact')
-  const parsed = new Date(output.latest.contentCreatedAt)
-  return Number.isNaN(parsed.valueOf()) ? '—' : dateTime.value.format(parsed)
+  return formatMoment(output.latest.builtAt || output.latest.contentCreatedAt)
 }
 
-const archivedSince = (card: ProfileCard): string => {
-  const parsed = new Date(card.archivedAt)
-  return Number.isNaN(parsed.valueOf()) ? '—' : dateTime.value.format(parsed)
-}
+const archivedSince = (card: ProfileCard): string =>
+  formatMoment(card.archivedAt)
 
 // Permanent deletion asks first, and says what it leaves behind. The row it is
 // asked about is held here until the answer, because the model's rows change
@@ -238,10 +224,30 @@ const deleteFailureText = computed(() => {
   }
 })
 
-const undoArchive = (): void => {
-  const card = library.justArchived.value
-  if (card !== null) void library.setArchived(card, false)
-}
+const { notify, dismiss } = useNotify()
+let archiveNotice: number | undefined
+watch(library.justArchived, (card) => {
+  if (archiveNotice !== undefined) dismiss(archiveNotice)
+  archiveNotice = card
+    ? notify({
+        title: t('profiles.archive.done', { name: displayName(card) }),
+        action: {
+          label: t('profiles.archive.undo'),
+          run: () => {
+            void library.setArchived(card, false)
+          },
+        },
+      })
+    : undefined
+})
+watch(library.justRestored, (card) => {
+  if (card)
+    notify({ title: t('profiles.restore.done', { name: displayName(card) }) })
+})
+watch(library.justDeleted, (card) => {
+  if (card)
+    notify({ title: t('profiles.delete.done', { name: displayName(card) }) })
+})
 
 const onMenu = (card: ProfileCard, key: string): void => {
   if (key.startsWith('export:'))
@@ -277,26 +283,6 @@ const onMenu = (card: ProfileCard, key: string): void => {
     </RvPageHeader>
 
     <RvStateNotice
-      v-if="library.justArchived.value !== null"
-      live
-      :title="
-        t('profiles.archive.done', {
-          name: displayName(library.justArchived.value),
-        })
-      "
-      tone="ready"
-    >
-      <template #action>
-        <RvButton
-          :disabled="library.shelving.value !== ''"
-          @click="undoArchive"
-        >
-          {{ t('profiles.archive.undo') }}
-        </RvButton>
-      </template>
-    </RvStateNotice>
-
-    <RvStateNotice
       v-if="library.state.value === 'ready' && importedCount > 0"
       :body="t('profiles.imported.body')"
       :title="tc('profiles.imported.title', importedCount)"
@@ -304,14 +290,19 @@ const onMenu = (card: ProfileCard, key: string): void => {
     />
 
     <div v-if="showFilter" class="profiles__filter">
-      <RvSegmented
-        label-hidden
-        :label="t('profiles.filter.label')"
-        :model-value="library.shelf.value"
-        name="profiles-shelf"
-        :options="shelfOptions"
-        @update:model-value="onShelf"
-      />
+      <div
+        role="group"
+        :aria-label="t('profiles.filter.label')"
+        class="profiles__chips"
+      >
+        <RvFilterChip
+          v-for="option in shelfOptions"
+          :key="option.value"
+          :pressed="library.shelf.value === option.value"
+          @click="onShelf(option.value)"
+          >{{ option.label }}</RvFilterChip
+        >
+      </div>
       <RvInfoTip
         :label="t('profiles.archived.info')"
         :text="t('profiles.archived.body')"
@@ -403,6 +394,21 @@ const onMenu = (card: ProfileCard, key: string): void => {
               >
                 <RvIcon :name="targetIcon(output.targetID)" />
                 {{ library.outputTitle(output) }}
+                <RvStatus
+                  v-if="output.latestFailure"
+                  :label="t('outputs.sent.failed')"
+                  :title="formatMoment(output.latestFailure.completedAt)"
+                  tone="failed"
+                />
+                <span
+                  v-else-if="output.latestDelivery"
+                  :title="formatMoment(output.latestDelivery.completedAt)"
+                  >{{
+                    t('profiles.lastDelivery', {
+                      when: formatAgo(output.latestDelivery.completedAt),
+                    })
+                  }}</span
+                >
               </li>
             </ul>
           </td>
@@ -501,6 +507,12 @@ const onMenu = (card: ProfileCard, key: string): void => {
 </template>
 
 <style scoped>
+.profiles__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rv-space-2);
+}
+
 .profiles {
   container: routes / inline-size;
   display: grid;

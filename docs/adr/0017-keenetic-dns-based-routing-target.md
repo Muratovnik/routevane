@@ -43,7 +43,9 @@ limits, since they are outside our control.
 
 - Add target `keenetic-dns`, profile `keenetic-fqdn-group-v1`, renderer
   `keenetic-fqdn-group` for KeeneticOS 5.0 or later. Target `keenetic` and its
-  BAT renderer stay for earlier firmware and for address-only lists.
+  BAT renderer remain available wherever IPv4 static routes are wanted, including
+  on firmware that supports both mechanisms. Consult the current
+  [support matrix](../usage.md#supported-outputs) for delivery limits.
 - The renderer emits **domain suffixes**, never enumerated hostnames, because
   the device expands subdomains itself. A source that enumerates hosts is the
   wrong material for this target (ADR 0015 is amended accordingly).

@@ -24,12 +24,37 @@ ROOT = Path(__file__).resolve().parents[1]
 SUPPORTED = {"linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64", "darwin-arm64"}
 
 
+def native_windows_machine() -> str:
+    """Identify the host even when the smoke runner has no processor environment."""
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    current = kernel.GetCurrentProcess
+    current.argtypes = []
+    current.restype = ctypes.c_void_p
+    query = kernel.IsWow64Process2
+    query.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort)]
+    query.restype = ctypes.c_int
+    process_machine, native_machine = ctypes.c_ushort(), ctypes.c_ushort()
+    if not query(current(), ctypes.byref(process_machine), ctypes.byref(native_machine)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return {0x8664: "amd64", 0xAA64: "arm64"}.get(native_machine.value, "unsupported")
+
+
 def native_target() -> str:
     machines = {"amd64": "amd64", "x86_64": "amd64", "arm64": "arm64", "aarch64": "arm64"}
     systems = {"Windows": "windows", "Linux": "linux", "Darwin": "darwin"}
-    target = f"{systems.get(platform.system(), 'unsupported')}-{machines.get(platform.machine().lower(), 'unsupported')}"
+    system, machine = platform.system(), platform.machine()
+    if system == "Windows" and not machine:
+        machine = os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE", "")
+        if not machine:
+            try:
+                machine = native_windows_machine()
+            except (OSError, AttributeError) as error:
+                raise ValueError("could not identify the native Windows architecture") from error
+    target = f"{systems.get(system, 'unsupported')}-{machines.get(machine.lower(), 'unsupported')}"
     if target not in SUPPORTED:
-        raise ValueError(f"no shipped native archive for {platform.system()}/{platform.machine()}")
+        raise ValueError(f"no shipped native archive for {system}/{machine}")
     return target
 
 

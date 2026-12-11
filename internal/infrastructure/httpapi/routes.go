@@ -104,6 +104,7 @@ var routes = map[string]routeSpec{
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"lists": h.backend.Lists(), "list_details": details, "categories": h.backend.Categories(), "default_priority": priority})
 	}},
+	"lists.inspect": {path: "/v1/lists/inspect", methods: writeMethods, handle: func(h *handler, w http.ResponseWriter, r *http.Request) { h.inspectImport(w, r) }},
 	"lists.priority": {path: "/v1/lists/priority", methods: writeMethods, handle: func(h *handler, w http.ResponseWriter, r *http.Request) {
 		h.setDefaultPriority(w, r)
 	}},
@@ -271,6 +272,12 @@ var routes = map[string]routeSpec{
 	}},
 	"outputs.fqdn-prefix": {path: "/v1/outputs/{id}/fqdn-prefix", methods: []string{http.MethodPut}, handle: func(h *handler, w http.ResponseWriter, r *http.Request) {
 		h.setOutputFQDNPrefix(w, r, r.PathValue("id"))
+	}},
+	"outputs.import-fqdn-group": {path: "/v1/outputs/{id}/import-fqdn-group", methods: writeMethods, handle: func(h *handler, w http.ResponseWriter, r *http.Request) {
+		h.importFQDNGroup(w, r, r.PathValue("id"))
+	}},
+	"outputs.fqdn-reject": {path: "/v1/outputs/{id}/fqdn-reject", methods: []string{http.MethodPut}, handle: func(h *handler, w http.ResponseWriter, r *http.Request) {
+		h.setOutputFQDNReject(w, r, r.PathValue("id"))
 	}},
 	"outputs.keep-addresses": {path: "/v1/outputs/{id}/keep-addresses", methods: []string{http.MethodPut}, handle: func(h *handler, w http.ResponseWriter, r *http.Request) {
 		h.setOutputKeepAddresses(w, r, r.PathValue("id"))

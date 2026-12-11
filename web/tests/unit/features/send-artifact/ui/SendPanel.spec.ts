@@ -382,7 +382,7 @@ it('states the service refusal of the typed address at the address field', async
             deployer_id: 'keenetic-dns',
             requirements: {
               address_label: 'Router address',
-              address_example: 'http://192.168.1.1',
+              address_example: 'http://192.0.2.1',
               needs_credential: false,
               needs_interface: false,
             },
@@ -450,7 +450,7 @@ it('states a malformed address after the review is pressed, not on leaving the f
                 deployer_id: 'keenetic-dns',
                 requirements: {
                   address_label: 'Router address',
-                  address_example: 'http://192.168.1.1',
+                  address_example: 'http://192.0.2.1',
                   needs_credential: false,
                   needs_interface: false,
                 },
@@ -488,7 +488,7 @@ it('states a malformed address after the review is pressed, not on leaving the f
   await expect.element(complaint).toBeVisible()
 
   // From then on the message follows what is typed, field by field.
-  await address.fill('http://192.168.1.1')
+  await address.fill('http://192.0.2.1')
   await expect.element(complaint).not.toBeInTheDocument()
   await address.fill('still not an address')
   await expect.element(complaint).toBeVisible()

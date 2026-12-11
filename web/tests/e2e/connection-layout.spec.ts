@@ -33,9 +33,14 @@ const expectAlignedFields = async (page: Page, copy: Copy): Promise<void> => {
 }
 
 // The domain-based format's name, as the row menu announces it.
+const BAT_TITLE = {
+  en: 'Static IPv4 routes (BAT)',
+  ru: 'Статические IPv4-маршруты (BAT)',
+} as const
+
 const DNS_TITLE = {
-  en: 'Keenetic (domain-based)',
-  ru: 'Keenetic (по доменам)',
+  en: 'DNS routes (FQDN groups)',
+  ru: 'DNS-маршруты (группы FQDN)',
 } as const
 
 for (const locale of ['en', 'ru'] as const) {
@@ -76,7 +81,7 @@ for (const locale of ['en', 'ru'] as const) {
         .getByRole('button', { name: copy('devices.add'), exact: true })
         .click()
       await deviceField(page, 'devices.field.target', copy).click()
-      await formatOption(page, 'Keenetic').click()
+      await formatOption(page, BAT_TITLE[locale]).click()
       await expectAlignedFields(page, copy)
       await page.screenshot({
         animations: 'disabled',
@@ -234,7 +239,7 @@ for (const locale of ['en', 'ru'] as const) {
       await expect(settings).toBeHidden()
       await page.setViewportSize({ width: 1440, height: 900 })
       const table = page.getByRole('table')
-      for (const title of ['Keenetic', dnsTitle])
+      for (const title of [BAT_TITLE[locale], dnsTitle])
         await expect(
           table.getByRole('button', {
             name: copy('outputs.send.aria').replace('{target}', title),

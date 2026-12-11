@@ -49,6 +49,46 @@ describe('FormatSettingsDialog', () => {
   beforeEach(() => useLocale().setLocale('en'))
   afterEach(() => vi.unstubAllGlobals())
 
+  it('keeps a refused blocking change editable and retries only that list', async () => {
+    const ok = (ids: string[]) =>
+      json({
+        output: {
+          id: 'out',
+          list_id: 'profile',
+          target_id: 'keenetic-dns',
+          fqdn_reject_lists: ids,
+        },
+      })
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok(['one']))
+      .mockResolvedValueOnce(json({ error: 'conflict' }, 409))
+      .mockResolvedValueOnce(ok(['one', 'two']))
+    vi.stubGlobal('fetch', fetchMock)
+    const screen = await renderDialog({
+      lists: [
+        { id: 'one', title: 'One' },
+        { id: 'two', title: 'Two' },
+      ],
+    })
+    for (const name of ['One', 'Two'])
+      await screen.getByRole('switch', { name }).click()
+    const save = screen.getByRole('button', { name: 'Save', exact: true })
+    await save.click()
+    await expect
+      .element(screen.getByText(/Could not save the blocking setting/))
+      .toBeVisible()
+    await save.click()
+    await expect.poll(() => screen.emitted('update:open')).toEqual([[false]])
+    expect(sentBodies(fetchMock)).toEqual(
+      ['one', 'two', 'two'].map((list_id) => [
+        '/v1/outputs/out/fqdn-reject',
+        'PUT',
+        { list_id, reject: true },
+      ]),
+    )
+  })
+
   it('keeps Save available and names the rule beside the field only when a save is refused for it', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)

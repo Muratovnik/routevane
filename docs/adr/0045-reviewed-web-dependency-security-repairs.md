@@ -51,6 +51,26 @@ High/Critical advisory, or a change to one of those fields, blocks the command.
 Lower severities remain visible and registry errors fail closed. Changing a
 package name alone never establishes remediation.
 
+## Archive handling in the build toolchain
+
+The dependency locks resolve cross-spawn 7.1.2 and the web build resolves
+ws 8.23.2 within their existing version ranges. Several High advisories affecting
+tar 7 require tar 8.0.2 or newer. Tar 8 changes the streaming API. The overrides
+apply to the consumers in Routevane's Node 24 build:
+
+- Nitro's file tracer uses Mapbox's binary lookup to locate native modules.
+  Its dependency uses tar 8.1.7. Routevane invokes the lookup only. The Mapbox
+  command-line packer and installer expect tar 7's callbacks and streams.
+- Electron Builder extracts its downloaded toolsets with a file path and
+  `strip: 1`. Its app-builder-lib dependency uses tar 8.1.7.
+- Electron Rebuild resolves node-gyp 13.2.0, which uses tar 8's input API to
+  extract Node headers. Routevane sets `npmRebuild: false` for its desktop package.
+
+On dependency updates, check native binary tracing and extraction of a real
+toolset archive. Revisit the overrides when the consumers adopt tar 8 upstream.
+See the [tar migration guide](https://github.com/isaacs/node-tar#migration-from-version-7)
+and the [Electron Builder dependency issue](https://github.com/electron-userland/electron-builder/issues/10683).
+
 ## Verification and maintenance
 
 The regression controls must fail against the unmodified dependencies and pass

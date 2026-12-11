@@ -2,7 +2,6 @@
 import type { DeviceCard } from '@/shared/api/devices'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { targetIcon } from '@/shared/lib/targetIcon'
-import RvButton from '@/shared/ui/RvButton.vue'
 import RvIcon from '@/shared/ui/RvIcon.vue'
 import RvSection from '@/shared/ui/RvSection.vue'
 import RvStatus from '@/shared/ui/RvStatus.vue'
@@ -15,7 +14,6 @@ import type { StatusTone } from '@/shared/ui/types'
  * devices, it does not watch them.
  */
 defineProps<{
-  addDisabled: boolean
   busy: boolean
   connections: DeviceCard[]
   selectedId: string
@@ -24,7 +22,6 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
-  add: []
   select: [id: string]
 }>()
 
@@ -47,19 +44,6 @@ const deliveryTone = (connection: DeviceCard): StatusTone =>
   <RvSection class="connections" flush :title="t('devices.list.title')">
     <template #meta>
       <span class="connections__count">{{ connections.length }}</span>
-    </template>
-    <!-- The collection's principal action stands the same height here as on
-         the profiles shelf and in the library; the row wraps under the title
-         where a language needs more width, rather than shrinking it. -->
-    <template #actions>
-      <RvButton
-        :disabled="addDisabled"
-        size="touch"
-        variant="primary"
-        @click="emit('add')"
-      >
-        <RvIcon name="plus" />{{ t('devices.add') }}
-      </RvButton>
     </template>
     <ul class="connections__rows">
       <li v-for="connection in connections" :key="connection.id">

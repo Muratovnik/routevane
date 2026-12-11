@@ -168,8 +168,10 @@ func runServe(stdout io.Writer, logger *slog.Logger, options serveOptions, deps 
 	deployableIDs := make(map[string]struct{}, len(targets))
 	credentialTargets := make(map[string]struct{}, len(targets))
 	interfaceTargets := make(map[string]struct{}, len(targets))
+	tokenTargets := make(map[string]bool, len(targets))
 	for _, target := range deployments.DeployableTargets() {
 		deployableIDs[target.TargetID] = struct{}{}
+		tokenTargets[target.TargetID] = target.Requirements.SupportsToken
 		if target.Requirements.NeedsCredential {
 			credentialTargets[target.TargetID] = struct{}{}
 		}
@@ -182,6 +184,7 @@ func runServe(stdout io.Writer, logger *slog.Logger, options serveOptions, deps 
 		Secrets:                  deps.Secrets,
 		Targets:                  publication.Targets,
 		Deployable:               func(id string) bool { _, ok := deployableIDs[id]; return ok },
+		SupportsToken:            func(id string) bool { return tokenTargets[id] },
 		NeedsCredential:          func(id string) bool { _, ok := credentialTargets[id]; return ok },
 		NeedsInterface:           func(id string) bool { _, ok := interfaceTargets[id]; return ok },
 		ValidateStoredConnection: deployments.ValidateStoredConnection,
@@ -501,13 +504,13 @@ func (b serveBackend) ForgetDevice(ctx context.Context, id string) error {
 // SaveDeviceCredential holds the delivery gate through the check as well as the
 // write, as a preview holds it through its probe: an address edit between the
 // two would keep a password checked against a destination it no longer names.
-func (b serveBackend) SaveDeviceCredential(ctx context.Context, id, secret string) (application.Device, application.CredentialCheck, error) {
+func (b serveBackend) SaveTypedDeviceCredential(ctx context.Context, id, secret, kind string) (application.Device, application.CredentialCheck, error) {
 	release, err := b.deliveryGate.Acquire(ctx)
 	if err != nil {
 		return application.Device{}, application.CredentialCheck{}, err
 	}
 	defer release()
-	return b.devices.SaveCredential(ctx, id, secret)
+	return b.devices.SaveTypedCredential(ctx, id, secret, kind)
 }
 
 func (b serveBackend) RemoveDeviceCredential(ctx context.Context, id string) (application.Device, error) {

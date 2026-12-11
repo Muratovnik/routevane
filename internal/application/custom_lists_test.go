@@ -67,7 +67,7 @@ func TestCreateCustomListRejectsInvalidInput(t *testing.T) {
 		{"control character", "a\x00b", []string{"example.com"}},
 		{"no domains", "Сайты", nil},
 		{"invalid domain", "Сайты", []string{"not a domain"}},
-		{"too many domains", "Сайты", manyDomains(65)},
+		{"too many domains", "Сайты", manyDomains(1025)},
 	}
 	for _, tc := range cases {
 		if _, err := publication.CreateCustomList(context.Background(), tc.title, tc.domains); err == nil {

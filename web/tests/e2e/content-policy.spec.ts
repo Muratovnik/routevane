@@ -107,3 +107,17 @@ test('an unanswered violation is reported with where it came from', () => {
   )
   expect(() => assertNoPolicyViolations([])).not.toThrow()
 })
+
+test('an unknown address explains the error and returns to the shelf under the content policy', async ({
+  origin,
+  page,
+}) => {
+  await page.goto(`${origin}/profiles`)
+  await expect(
+    page.getByRole('heading', { name: 'Page not found' }),
+  ).toBeVisible()
+  await page.getByRole('link', { name: 'Back to home' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Profiles', level: 1 }),
+  ).toBeVisible()
+})

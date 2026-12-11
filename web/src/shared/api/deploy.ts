@@ -20,6 +20,7 @@ import {
 export type ConnectionRequirements = {
   addressLabel: string
   addressExample: string
+  supportsToken?: boolean
   needsCredential: boolean
   needsInterface: boolean
   interfaceLabel: string
@@ -36,11 +37,13 @@ export type DeployConnection =
   | {
       device: string
       username: string
+      token?: string
       password: string
       interfaceName: string
     }
   | {
       deviceID: string
+      token?: string
       password: string
       expectedConnection: {
         device: string
@@ -49,7 +52,39 @@ export type DeployConnection =
       }
     }
 
+const comparisonSchema = fields({
+  groups: v.array(
+    fields({
+      name: text,
+      description: v.string(),
+      interface: v.string(),
+      gateway: v.string(),
+      auto: v.boolean(),
+      reject: v.boolean(),
+      ambiguous: v.boolean(),
+      excluded: v.boolean(),
+      entries: v.array(text),
+      on_router: count,
+      after_send: count,
+      uncovered_on_router: v.array(text),
+      uncovered_after_send: v.array(text),
+    }),
+  ),
+  routes: v.array(
+    fields({
+      prefix: text,
+      description: v.string(),
+      interface: v.string(),
+      covered: v.boolean(),
+      removal_command: v.optional(text),
+    }),
+  ),
+})
+export type RouterComparison = v.InferOutput<typeof comparisonSchema>
+export type RouterGroup = RouterComparison['groups'][number]
 export type DeployPlan = {
+  comparison?: RouterComparison
+  routeChanges?: { upsert: string[]; remove: string[] }
   artifactID: string
   artifactHash: string
   targetID: string
@@ -92,10 +127,11 @@ export const loadDeployableTargets = (): Promise<DeployableTarget[]> =>
 export const planDeployment = (
   artifactID: string,
   connection: DeployConnection,
+  compare = false,
 ): Promise<DeployPlan> =>
   postJSON(
     `/v1/artifacts/${artifactID}/deploy`,
-    deployBody(connection, false),
+    { ...deployBody(connection, false), ...(compare ? { compare: true } : {}) },
     parseDeployPlan,
   )
 
@@ -150,13 +186,17 @@ const deployBody = (
           username: connection.expectedConnection.username,
           interface: connection.expectedConnection.interfaceName,
         },
-        password: connection.password,
+        ...(connection.token
+          ? { token: connection.token }
+          : { password: connection.password }),
         confirm,
       }
     : {
         device: connection.device,
         username: connection.username,
-        password: connection.password,
+        ...(connection.token
+          ? { token: connection.token }
+          : { password: connection.password }),
         interface: connection.interfaceName,
         confirm,
       }
@@ -165,6 +205,7 @@ const requirementsSchema = v.pipe(
   fields({
     address_label: text,
     address_example: text,
+    supports_token: v.optional(v.boolean()),
     needs_credential: v.boolean(),
     needs_interface: v.boolean(),
     interface_label: optionalText,
@@ -178,6 +219,7 @@ const requirementsSchema = v.pipe(
   v.transform((requirements): ConnectionRequirements => ({
     addressLabel: requirements.address_label,
     addressExample: requirements.address_example,
+    ...(requirements.supports_token ? { supportsToken: true } : {}),
     needsCredential: requirements.needs_credential,
     needsInterface: requirements.needs_interface,
     interfaceLabel: requirements.interface_label,
@@ -214,6 +256,10 @@ const deployPlanSchema = v.pipe(
       deployer_id: text,
       size_bytes: count,
       fqdn_changes: v.optional(v.array(text)),
+      comparison: v.optional(comparisonSchema),
+      route_changes: v.optional(
+        fields({ upsert: v.array(text), remove: v.array(text) }),
+      ),
     }),
   }),
   v.transform((envelope): DeployPlan => ({
@@ -223,6 +269,10 @@ const deployPlanSchema = v.pipe(
     title: envelope.plan.title,
     deployerID: envelope.plan.deployer_id,
     sizeBytes: envelope.plan.size_bytes,
+    ...(envelope.plan.comparison && { comparison: envelope.plan.comparison }),
+    ...(envelope.plan.route_changes && {
+      routeChanges: envelope.plan.route_changes,
+    }),
     ...(envelope.plan.fqdn_changes === undefined
       ? {}
       : { fqdnChanges: envelope.plan.fqdn_changes }),

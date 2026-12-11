@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows && routevane_credential_integration
 
 package secretstore
 

@@ -227,7 +227,7 @@ const draft = ref('')
 <template>
   <main><label>Draft<input v-model="draft" /></label><output id="dev-probe" aria-label="HMR probe">before-hmr</output></main>
 </template>
-<style>#dev-probe { color: rgb(1, 2, 3); }</style>
+<style scoped>#dev-probe { color: rgb(1, 2, 3); }</style>
 `
   const devProbe = page.getByRole('status', { name: 'HMR probe' })
   await session.plant(probe, source)

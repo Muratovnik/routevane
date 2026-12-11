@@ -21,6 +21,7 @@ export type ArtifactContent = {
 }
 
 export type DiagnosticRule = {
+  kind?: string
   listID: string
   value: string
   reasons: string[]
@@ -57,8 +58,14 @@ export const loadArtifactContent = async (
 // them one level up, because the reason belongs to the exclusion rather than to
 // the destination it was made about.
 const ruleSchema = v.pipe(
-  fields({ service_id: text, value: text, reason_codes: texts }),
+  fields({
+    kind: v.optional(text),
+    service_id: text,
+    value: text,
+    reason_codes: texts,
+  }),
   v.transform((rule): DiagnosticRule => ({
+    ...(rule.kind && { kind: rule.kind }),
     listID: rule.service_id,
     value: rule.value,
     reasons: rule.reason_codes,
@@ -68,10 +75,15 @@ const ruleSchema = v.pipe(
 
 const excludedSchema = v.pipe(
   fields({
-    candidate: fields({ service_id: text, value: text }),
+    candidate: fields({
+      kind: v.optional(text),
+      service_id: text,
+      value: text,
+    }),
     reason_codes: texts,
   }),
   v.transform((entry): DiagnosticRule => ({
+    ...(entry.candidate.kind && { kind: entry.candidate.kind }),
     listID: entry.candidate.service_id,
     value: entry.candidate.value,
     reasons: entry.reason_codes,

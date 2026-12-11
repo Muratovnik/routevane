@@ -77,14 +77,15 @@ type Connection struct {
 	URL string
 	// Username and Password authenticate to the device.
 	Username string
-	Password string
+	Token    string `json:"-"`
+	Password string `json:"-"`
 	// Interface is the device-side interface routes are attached to.
 	Interface string
 }
 
 // Redacted returns the connection without its secret, for audit records.
 func (c Connection) Redacted() Connection {
-	c.Password = ""
+	c.Password, c.Token = "", ""
 	return c
 }
 
@@ -135,6 +136,8 @@ type DeployArtifact struct {
 	// OwnedFQDNGroups is trusted persisted creation evidence supplied by the
 	// lifecycle, never inferred from artifact names or device observations.
 	OwnedFQDNGroups []ManagedFQDNGroup
+	OutputID        string
+	FQDNRejectLists []string
 }
 
 // ConnectionRequirements is what a deployer needs before it can be used. A
@@ -148,6 +151,7 @@ type ConnectionRequirements struct {
 	// NeedsCredential and NeedsInterface say whether this transport
 	// authenticates and whether it attaches to a named interface.
 	NeedsCredential bool `json:"needs_credential"`
+	SupportsToken   bool `json:"supports_token,omitempty"`
 	NeedsInterface  bool `json:"needs_interface"`
 	// InterfaceLabel names the interface when one is required.
 	InterfaceLabel string `json:"interface_label,omitempty"`

@@ -43,6 +43,7 @@ type fakeKeeneticDevice struct {
 	// and refuses the older one for this account (ADR 0058).
 	ndw4                *keenetictest.NDW4
 	olderLogins         int
+	routeVariants       []map[string]any
 	routes              map[string]string
 	comments            map[string]string
 	config              []byte
@@ -134,6 +135,7 @@ func (d *fakeKeeneticDevice) handler() http.Handler {
 				parts := strings.SplitN(key, "/", 2)
 				routes = append(routes, map[string]any{"network": parts[0], "mask": parts[1], "interface": attached, "comment": d.comments[key]})
 			}
+			routes = append(routes, d.routeVariants...)
 			d.mu.Unlock()
 			writeDeviceJSON(w, map[string]any{"route": routes})
 		case r.URL.Path == "/ci/startup-config" && r.Method == http.MethodGet:
@@ -910,6 +912,7 @@ func testServeWaitsForDeploymentRollback(t *testing.T, failListener bool) {
 	stdout, processStderr := &syncBuffer{}, &syncBuffer{}
 	go func() {
 		done <- runWithDeps(stdout, processStderr, []string{"serve", "--catalog-dir", catalog, "--data-dir", data}, runtimeDeps{
+			Secrets:      newTestSecrets(),
 			Resolver:     resolver,
 			DeviceDialer: redirectDialer{target: deviceServer.Listener.Addr().String()},
 			Now:          func() time.Time { return now },
@@ -1042,4 +1045,166 @@ func TestKeepsTheRendererAndTheDeployerInSeparatePackages(t *testing.T) {
 		t.Fatal("the deployer must validate the artifact with the renderer's own parser")
 	}
 	var _ application.Deployer = (application.Deployer)(nil)
+}
+
+func TestManualRouteComparisonAndTransferAfterOperatorWithdrawal(t *testing.T) {
+	catalog := filepath.Join("..", "..", "testdata", "expiry", "catalog")
+	data := filepath.Join(t.TempDir(), "data")
+	resolver := &hostAddressResolver{}
+	resolver.set(map[string][]string{"youtube.expiry.test": {"192.0.2.10"}})
+	device := newFakeKeeneticDevice()
+	const manual = "192.0.2.10/255.255.255.255"
+	const other = "10.9.9.0/255.255.255.0"
+	device.routes[manual] = deviceInterfaceName
+	device.routes[other] = deviceInterfaceName
+	srv := httptest.NewServer(device.handler())
+	defer srv.Close()
+	origin, stop, done, stderr := startServeServer(t, catalog, data, runtimeDeps{Resolver: resolver, DeviceDialer: redirectDialer{target: srv.Listener.Addr().String()}})
+	defer func() {
+		stop()
+		if code := <-done; code != 0 {
+			t.Errorf("serve=%d %s", code, stderr.String())
+		}
+	}()
+	profile, out, _ := createProfileOutput(t, origin, "Video", "keenetic", "youtube")
+	artifact := refreshAndBuild(t, origin, profile, out).Artifact.ID
+	call := func(password string, options map[string]any) httpResponse {
+		t.Helper()
+		options["device"] = "http://10.255.0.1"
+		options["username"] = deviceUser
+		options["password"] = password
+		options["interface"] = deviceInterfaceName
+		raw, err := json.Marshal(options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return postGuardedBody(t, origin+"/v1/artifacts/"+artifact+"/deploy", string(raw))
+	}
+	if r := call("wrong", map[string]any{}); r.status != http.StatusUnprocessableEntity || !strings.Contains(string(r.body), "device_auth_rejected") {
+		t.Fatalf("BAT auth: %d %s", r.status, r.body)
+	}
+	r := call(devicePassword, map[string]any{"compare": true})
+	var preview struct{ Plan application.DeployPlan }
+	if err := json.Unmarshal(r.body, &preview); err != nil || r.status != 200 || preview.Plan.Comparison == nil || preview.Plan.RouteChanges == nil {
+		t.Fatalf("preview: %d %s", r.status, r.body)
+	}
+	rows := preview.Plan.Comparison.Routes
+	if len(rows) != 2 || rows[0].Covered || rows[0].RemovalCommand != "" || !rows[1].Covered || rows[1].RemovalCommand != "no ip route 192.0.2.10 255.255.255.255 "+deviceInterfaceName || len(preview.Plan.RouteChanges.Upsert)+len(preview.Plan.RouteChanges.Remove) != 0 {
+		t.Fatalf("comparison: %s", r.body)
+	}
+	device.mu.Lock()
+	mutations := device.applies
+	device.mu.Unlock()
+	if mutations != 0 {
+		t.Fatal("preview mutated device")
+	}
+	send := func(id string) {
+		t.Helper()
+		r := call(devicePassword, map[string]any{"confirm": true, "attempt_id": strings.Repeat(id, 32)})
+		if r.status != 200 || !strings.Contains(string(r.body), `"applied":true`) {
+			t.Fatalf("send: %d %s", r.status, r.body)
+		}
+	}
+	send("4")
+	scope := application.ManagedRouteScope{Endpoint: "http://10.255.0.1", TargetID: "keenetic", Interface: deviceInterfaceName}
+	prior := readManagedOwnership(t, data, scope)
+	if len(prior.Routes) != 1 || prior.Routes[0].CreatedByRoutevane {
+		t.Fatalf("adopted manual route: %+v", prior)
+	}
+	device.mu.Lock()
+	delete(device.routes, manual)
+	device.mu.Unlock()
+	r = call(devicePassword, map[string]any{})
+	if err := json.Unmarshal(r.body, &preview); err != nil || r.status != 200 || preview.Plan.RouteChanges == nil || !slices.Equal(preview.Plan.RouteChanges.Upsert, []string{"192.0.2.10/32"}) {
+		t.Fatalf("preview after withdrawal: %s", r.body)
+	}
+	send("5")
+	next := readManagedOwnership(t, data, scope)
+	if len(next.Routes) != 1 || !next.Routes[0].CreatedByRoutevane || !fakeDeviceHasRoutes(device, manual, other) {
+		t.Fatalf("transfer: %+v", next)
+	}
+
+	for i, variant := range []string{"replacement via gateway", "duplicate with metric"} {
+		t.Run(variant, func(t *testing.T) {
+			row := map[string]any{"network": "192.0.2.10", "mask": "255.255.255.255", "interface": deviceInterfaceName, "comment": "Operator"}
+			device.mu.Lock()
+			if i == 0 {
+				delete(device.routes, manual)
+				row["gateway"] = "10.255.0.2"
+			} else {
+				device.routes[manual] = deviceInterfaceName
+				row["metric"] = 100
+			}
+			device.routeVariants = []map[string]any{row}
+			applies, restores := device.applies, device.restores
+			device.mu.Unlock()
+			var result struct{ Plan application.DeployPlan }
+			r := call(devicePassword, map[string]any{"compare": true})
+			if err := json.Unmarshal(r.body, &result); err != nil || r.status != 200 || result.Plan.Comparison == nil || len(result.Plan.Comparison.Routes) != 2 || result.Plan.RouteChanges != nil {
+				t.Fatalf("protected comparison: %d %s", r.status, r.body)
+			}
+			rowFound := false
+			for _, route := range result.Plan.Comparison.Routes {
+				if route.Prefix == "192.0.2.10/32" {
+					rowFound = true
+					if route.Covered || route.RemovalCommand != "" {
+						t.Fatalf("offered withdrawal for protected route: %+v", route)
+					}
+				}
+			}
+			if !rowFound {
+				t.Fatal("protected route hidden")
+			}
+			plan := call(devicePassword, map[string]any{})
+			if plan.status != 409 || !strings.Contains(string(plan.body), "route_ownership_conflict") {
+				t.Fatalf("preview: %d %s", plan.status, plan.body)
+			}
+			attemptID := []string{strings.Repeat("6", 32), strings.Repeat("7", 32)}[i]
+			send := call(devicePassword, map[string]any{"confirm": true, "attempt_id": attemptID})
+			if send.status != 409 || !strings.Contains(string(send.body), "route_ownership_conflict") {
+				t.Fatalf("send: %d %s", send.status, send.body)
+			}
+			device.mu.Lock()
+			if device.applies != applies || device.restores != restores {
+				t.Errorf("mutations: applied=%d restored=%d", device.applies-applies, device.restores-restores)
+			}
+			device.mu.Unlock()
+			if current := readManagedOwnership(t, data, scope); !reflect.DeepEqual(current, next) {
+				t.Fatalf("lost prior ownership: %+v", current)
+			}
+		})
+	}
+}
+
+func TestManualRouteWithdrawalRequiresAnExactPublishedPrefix(t *testing.T) {
+	device := newFakeKeeneticDevice()
+	device.routes["8.8.8.0/255.255.255.0"] = deviceInterfaceName
+	device.routes["8.8.8.8/255.255.255.255"] = deviceInterfaceName
+	device.routes["8.8.8.0/255.255.255.240"] = "ISP"
+	router := httptest.NewServer(device.handler())
+	defer router.Close()
+	catalog := filepath.Join("..", "..", "testdata", "expiry", "catalog")
+	origin, stop, done, stderr := startServeServer(t, catalog, t.TempDir(), runtimeDeps{DeviceDialer: redirectDialer{target: router.Listener.Addr().String()}})
+	defer func() {
+		stop()
+		if code := <-done; code != 0 {
+			t.Errorf("serve=%d %s", code, stderr.String())
+		}
+	}()
+	var made struct{ List struct{ ID string } }
+	if err := json.Unmarshal(postJSON(t, origin+"/v1/lists", `{"title":"Network","domains":["8.8.8.0/24"]}`), &made); err != nil || made.List.ID == "" {
+		t.Fatalf("create network list: %v", err)
+	}
+	profile, out, _ := createProfileOutput(t, origin, "VPN", "keenetic", made.List.ID)
+	artifact := refreshAndBuild(t, origin, profile, out).Artifact.ID
+	body, _ := json.Marshal(map[string]any{"device": "http://10.255.0.1", "username": deviceUser, "password": devicePassword, "interface": deviceInterfaceName, "compare": true})
+	response := postGuardedBody(t, origin+"/v1/artifacts/"+artifact+"/deploy", string(body))
+	var result struct{ Plan application.DeployPlan }
+	if err := json.Unmarshal(response.body, &result); err != nil || response.status != 200 || result.Plan.Comparison == nil {
+		t.Fatalf("comparison: %d %s", response.status, response.body)
+	}
+	rows := result.Plan.Comparison.Routes
+	if len(rows) != 2 || rows[0].Prefix != "8.8.8.0/24" || !rows[0].Covered || rows[0].RemovalCommand != "no ip route 8.8.8.0 255.255.255.0 "+deviceInterfaceName || rows[1].Prefix != "8.8.8.8/32" || !rows[1].Covered || rows[1].RemovalCommand != "" {
+		t.Fatalf("unexpected coverage and withdrawal: %+v", rows)
+	}
 }

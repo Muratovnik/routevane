@@ -5,7 +5,7 @@ application, use the [user guide](README.md).
 
 ## Prerequisites
 
-- Go 1.27.4 or a newer patch in the 1.27 line, as declared in [go.mod](go.mod).
+- Go 1.27.5 or a newer patch in the 1.27 line, as declared in [go.mod](go.mod).
 - Node.js 24.19+ within the 24.x line. [.node-version](.node-version) pins the
   version used by CI; [web/package.json](web/package.json) declares the minimum.
 - npm 11.17+ or npm 12; npm 13 is not supported yet.
@@ -47,6 +47,19 @@ checkout's ignored `.cache/browsers/`; on Linux it can also need elevated
 package-manager permission for browser system libraries. No user browser profile
 is used. Do not approve arbitrary dependency install scripts: approvals are
 version-pinned in package.json.
+
+A linked Git worktree shares the main checkout's Playwright browser cache by
+default. Set `PLAYWRIGHT_BROWSERS_PATH` explicitly to choose another cache.
+Run `tools/dev.ps1 setup` within each worktree to give Nuxt and Electron their
+own dependencies and generated output. Linking `web/node_modules` to another
+checkout would also share Nuxt's build directory. Run gates in the worktree
+that contains the intended change and keep it until the gates finish.
+
+When committing, the installed hook audits the actual index and runs its checks
+in a fresh copy of the staged tree under `tmp/staged-check/`. Web and desktop
+checks install the dependencies from that copy's lockfiles. Other edits and
+untracked files in your checkout stay available during the run. A change to
+the committing index or its parent during the checks requires another run.
 
 `doctor` checks workflow YAML with the parser already pinned in `go.mod`; its
 first run may populate the Go module/build caches. It needs no extra Python
@@ -211,6 +224,13 @@ On Windows it also packages the desktop shell and runs `test-desktop`'s suite,
 since the shell loads the same interface; it needs `setup-desktop`. Elsewhere
 the Windows desktop job of CI runs that suite.
 Linux CI additionally runs the race detector.
+On a disposable Windows account, the optional
+`go test -tags routevane_credential_integration ./internal/infrastructure/secretstore`
+writes and removes test keys in that account's Credential Manager. The ordinary
+gates use isolated credentials. On workstations with Host Runtime installed,
+`check` and `test-browser` take a heavy-process lease; a clean clone can run
+both commands directly.
+
 The gates validate code and mechanical repository contracts; they do not replace
 the file/audience and end-user review required for a prerelease.
 

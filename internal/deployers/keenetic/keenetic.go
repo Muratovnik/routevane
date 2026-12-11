@@ -295,7 +295,7 @@ func (d *Deployer) ManagedRouteScope(target domain.TargetDefinition, connection 
 	if target.ID == "" || target.RendererID != DeployerID {
 		return application.ManagedRouteScope{}, fmt.Errorf("%w: target does not use this deployer", ErrDeviceRefused)
 	}
-	if err := d.ValidateStoredConnection(connection.Redacted()); err != nil {
+	if err := validateKeeneticMetadata(connection.Redacted(), false); err != nil {
 		return application.ManagedRouteScope{}, err
 	}
 	endpoint, err := netpolicy.ValidateDeviceURL(connection.URL)
@@ -327,8 +327,8 @@ func (d *Deployer) CurrentManagedRoutes(ctx context.Context, device application.
 		return nil, err
 	}
 	result := make([]application.ManagedRouteSpec, 0, len(existing))
-	for prefix, description := range existing {
-		result = append(result, application.ManagedRouteSpec{Prefix: prefix, Description: description})
+	for _, route := range existing {
+		result = append(result, route)
 	}
 	slices.SortFunc(result, func(a, b application.ManagedRouteSpec) int { return cmp.Compare(a.Prefix.String(), b.Prefix.String()) })
 	return result, nil
@@ -551,9 +551,9 @@ func (*Deployer) Requirements() application.ConnectionRequirements {
 	return application.ConnectionRequirements{
 		AddressLabel:    "Адрес устройства",
 		AddressExample:  "http://192.168.1.1",
-		NeedsCredential: true,
-		NeedsInterface:  true,
-		InterfaceLabel:  "Интерфейс устройства",
+		NeedsCredential: true, SupportsToken: true,
+		NeedsInterface: true,
+		InterfaceLabel: "Интерфейс устройства",
 	}
 }
 
@@ -563,8 +563,14 @@ func (*Deployer) Requirements() application.ConnectionRequirements {
 // policy.
 func (d *Deployer) ValidateConnection(connection application.Connection) error {
 	stored := connection.Redacted()
-	if err := d.ValidateStoredConnection(stored); err != nil {
+	if err := validateKeeneticMetadata(stored, connection.Token == ""); err != nil {
 		return err
+	}
+	if connection.Token != "" {
+		if connection.Password != "" || !application.ValidDeviceToken(connection.Token) {
+			return application.ErrCredentialInvalid
+		}
+		return nil
 	}
 	if connection.Password == "" {
 		return fmt.Errorf("%w: device credentials are required", ErrDeviceRefused)
@@ -575,13 +581,17 @@ func (d *Deployer) ValidateConnection(connection application.Connection) error {
 // ValidateStoredConnection applies the device destination policy to metadata
 // before it is persisted, and refuses a password at that boundary.
 func (*Deployer) ValidateStoredConnection(connection application.Connection) error {
+	return validateKeeneticMetadata(connection, true)
+}
+
+func validateKeeneticMetadata(connection application.Connection, needsAccount bool) error {
 	if _, err := netpolicy.ValidateDeviceURL(connection.URL); err != nil {
 		return fmt.Errorf("%w: %w", application.ErrAddressRejected, err)
 	}
-	if connection.Username == "" {
+	if needsAccount && connection.Username == "" {
 		return fmt.Errorf("%w: a device account is required", ErrDeviceRefused)
 	}
-	if connection.Password != "" {
+	if connection.Password != "" || connection.Token != "" {
 		return fmt.Errorf("%w: a password must not be persisted", ErrDeviceRefused)
 	}
 	if connection.Interface == "" {

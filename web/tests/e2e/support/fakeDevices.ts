@@ -24,6 +24,7 @@ export interface FakeDevice {
   address: string
   account: string
   interface: string
+  credential_kind?: 'token'
   credential_stored: boolean
   auto_deliver: boolean
   deployable: boolean
@@ -94,8 +95,11 @@ export const routeFakeDevices = async (
     if (device === undefined) return json(route, 404, { error: 'not found' })
     const needsPassword = device.target_id !== 'singbox'
     if (action === 'credential') {
+      if (body.credential_kind === 'token') device.credential_kind = 'token'
+      else delete device.credential_kind
       device.credential_stored = true
     } else if (action === 'credential/remove') {
+      delete device.credential_kind
       device.credential_stored = false
       if (needsPassword) device.auto_deliver = false
     } else if (action === 'auto-delivery') {

@@ -188,6 +188,8 @@ export const useLocale = () => {
     available: locales,
     dateTime: momentFormat,
     formatAgo,
+    formatConsumers: (names: string) =>
+      names ? translate('target.consumers', { names }) : '',
     formatBytes,
     formatMoment,
     formatNumber,

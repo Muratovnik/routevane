@@ -20,6 +20,8 @@ import RvTextInput from '@/shared/ui/RvTextInput.vue'
  */
 const props = defineProps<{
   busy: boolean
+  lists?: { id: string; title: string }[]
+  reject?: string[]
   keepAddresses: boolean
   keepAddressesAvailable: boolean
   open: boolean
@@ -39,7 +41,11 @@ const emit = defineEmits<{
 const { t } = useLocale()
 const settings = useFormatSettings(
   () => props.outputId,
-  () => ({ keepAddresses: props.keepAddresses, prefix: props.prefix }),
+  () => ({
+    keepAddresses: props.keepAddresses,
+    prefix: props.prefix,
+    reject: props.reject ?? [],
+  }),
 )
 const editor = settings.prefix
 const inputID = `format-prefix-${useId()}`
@@ -117,6 +123,26 @@ const rebuildNow = async (): Promise<void> => {
         :disabled="settings.saving.value"
         :label="t('outputs.keepAddresses')"
       />
+      <section v-if="prefixAvailable && lists?.length" class="format-settings">
+        <h3>{{ t('outputs.reject') }}</h3>
+        <p class="format-settings__consequence">
+          {{ t('outputs.reject.note') }}
+        </p>
+        <RvSwitch
+          v-for="list in lists"
+          :key="list.id"
+          :model-value="settings.rejectDraft.value.has(list.id)"
+          :disabled="settings.saving.value"
+          :label="list.title"
+          @update:model-value="settings.toggleReject(list.id, $event)"
+        />
+        <RvStateNotice
+          v-if="settings.rejectError.value"
+          live
+          :title="t('outputs.reject.failed')"
+          tone="failed"
+        />
+      </section>
       <RvStateNotice
         v-if="prefixAvailable && editor.state.value === 'failed'"
         live
@@ -132,7 +158,13 @@ const rebuildNow = async (): Promise<void> => {
     </form>
     <template #footer>
       <p class="format-settings__consequence">
-        {{ t('outputs.settings.nextBuild') }}
+        {{
+          t(
+            prefixAvailable && lists?.length
+              ? 'outputs.settings.effects'
+              : 'outputs.settings.nextBuild',
+          )
+        }}
       </p>
       <div class="format-settings__actions">
         <RvButton

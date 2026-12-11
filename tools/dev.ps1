@@ -12,7 +12,8 @@ param(
     # explicit stable version; release defaults to the annotated Git identity.
     [string]$Version = '',
     [ValidatePattern('^\./(?:cmd|internal|sdk|examples)(?:/[^\r\n]+)?$')]
-    [string]$GoPackage
+    [string]$GoPackage,
+    [switch]$InsideHeavyGate
 )
 
 Set-StrictMode -Version Latest
@@ -56,8 +57,19 @@ if ($IsWindows) {
     }
     $env:PATH = $NormalizedPath
 }
+function Get-RoutevaneBrowserCache {
+    $Checkout = $RepositoryRoot
+    if (Test-Path -LiteralPath (Join-Path $RepositoryRoot '.git') -PathType Leaf) {
+        $Worktrees = @(& git -C $RepositoryRoot -c core.quotePath=false worktree list --porcelain)
+        if ($LASTEXITCODE -eq 0 -and $Worktrees.Count -gt 1 -and $Worktrees[1] -ne 'bare' -and $Worktrees[0].StartsWith('worktree ')) {
+            $Checkout = $Worktrees[0].Substring('worktree '.Length)
+        }
+    }
+    return Join-Path $Checkout '.cache/browsers'
+}
+
 if (-not $env:PLAYWRIGHT_BROWSERS_PATH) {
-    $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $RepositoryRoot '.cache/browsers'
+    $env:PLAYWRIGHT_BROWSERS_PATH = Get-RoutevaneBrowserCache
 }
 # An editor or Electron parent process exports this. Inherited, it would start
 # the packaged application as plain Node, which rejects the launcher's Chromium
@@ -737,6 +749,26 @@ function Install-Hooks {
     }
     Assert-RoutevaneHooksCurrent
     Write-Host "Installed Routevane hook entry points in $HookRoot"
+}
+
+# The installed host gate owns the lease. A clean checkout also runs on
+# machines without it. Mark the child explicitly because the gate can run a
+# command without a lease after an internal failure.
+if ($Command -in @('check', 'test-browser') -and -not $InsideHeavyGate) {
+    $Gate = Get-Command heavy-gate.ps1 -CommandType ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    $Shim = if ($Gate) { $Gate.Source } elseif ($IsWindows) {
+        Join-Path ([Environment]::GetFolderPath('UserProfile')) '.agent-host-runtime/bin/heavy-gate.ps1'
+    }
+    if ($Shim -and (Test-Path -LiteralPath $Shim -PathType Leaf)) {
+        Push-Location $RepositoryRoot
+        try {
+            & $Shim run --kind $Command '--' pwsh -NoLogo -NoProfile -File $PSCommandPath $Command -InsideHeavyGate
+            exit $LASTEXITCODE
+        } finally { Pop-Location }
+    }
+}
+if ($Command -in @('check', 'test-browser') -and $env:HEAVY_GATE_K -match '^[1-9][0-9]*$') {
+    $env:GOFLAGS = ("$env:GOFLAGS -p=$env:HEAVY_GATE_K").Trim()
 }
 
 Push-Location $RepositoryRoot

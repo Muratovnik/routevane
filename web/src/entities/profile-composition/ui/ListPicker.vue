@@ -33,6 +33,7 @@ import ListDetailDialog from './ListDetailDialog.vue'
 
 const inspectWorkspace = useWorkspaceInspection()
 const props = defineProps<{
+  initialSelectedOnly?: boolean
   initialPriority?: string[]
   fill?: boolean
   modelValue: ProfileComposition
@@ -59,7 +60,7 @@ const { formatNumber, t, tc, tor } = useLocale()
 const query = ref('')
 const categoryFilter = ref<string[]>([])
 const activeListID = ref('')
-const selectedOnly = ref(false)
+const selectedOnly = ref(props.initialSelectedOnly === true)
 
 const listsByID = computed(
   () => new Map(props.lists.map((list) => [list.id, list])),
@@ -465,7 +466,7 @@ defineExpose({ focus })
             "
             size="compact"
             @click="emit('retry')"
-            ><RvIcon name="refresh" />{{ t('forecast.recalculate') }}</RvButton
+            >{{ t('forecast.recalculate') }}</RvButton
           >
         </div>
       </div>

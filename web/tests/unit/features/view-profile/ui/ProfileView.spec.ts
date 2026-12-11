@@ -529,7 +529,7 @@ describe('profile menu', () => {
       .getByRole('button', { name: 'Actions for profile Known profile' })
       .click()
     await expect
-      .element(screen.getByRole('menuitem', { name: 'Add a format…' }))
+      .element(screen.getByRole('menuitem', { name: /Add a format…/ }))
       .toBeVisible()
     const unmarked = screen
       .getByRole('menuitem')

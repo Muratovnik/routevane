@@ -60,6 +60,7 @@
    * better on the ground it stands on in both themes, and plainly dimmer than
    * the muted ink an available control reads in. */
   --rv-color-ink-disabled: #737a76;
+  --rv-color-ink-disabled-raised: #969d99;
 
   /* The hairline between neighbours, and the stronger edge of a control that
    * can be used: a switch, a secondary button, a field the library draws, the
@@ -107,7 +108,7 @@
   --rv-color-chrome-accent: #63b98d;
   --rv-color-chrome-hover: #2d3135;
   --rv-color-chrome-rule: #363b40;
-  --rv-color-chrome-rule-strong: #363b40;
+  --rv-color-chrome-rule-strong: #545d64;
 
   /* Roles: type. 13px is reserved for secondary metadata; 14px is the
    * smallest reading size in working content. */
@@ -368,6 +369,7 @@
     --rv-color-ink-tertiary: #59625c;
     --rv-color-ink-inverted: var(--rv-white-000);
     --rv-color-ink-disabled: #7c847f;
+    --rv-color-ink-disabled-raised: #737b76;
     --rv-color-rule: rgb(20 24 21 / 12%);
     --rv-color-rule-strong: rgb(20 24 21 / 28%);
     --rv-color-accent: var(--rv-green-600);
@@ -409,6 +411,7 @@
   --rv-color-ink-tertiary: #59625c;
   --rv-color-ink-inverted: var(--rv-white-000);
   --rv-color-ink-disabled: #7c847f;
+  --rv-color-ink-disabled-raised: #737b76;
   --rv-color-rule: rgb(20 24 21 / 12%);
   --rv-color-rule-strong: rgb(20 24 21 / 28%);
   --rv-color-accent: var(--rv-green-600);

@@ -116,3 +116,17 @@ test('a click during discovery waits for it and retains installation intent', as
   assert.equal(downloads, 1)
   assert.equal(installed, 1)
 })
+
+test('declining to discard a draft keeps the downloaded update available', async () => {
+  const updater = new EventEmitter()
+  updater.checkForUpdates = async () =>
+    updater.emit('update-available', { version: '1.2.3' })
+  updater.downloadUpdate = async () => {}
+  const updates = createUpdates({ updater, install: async () => false })
+  await updates.check()
+  await updates.apply()
+  assert.deepEqual(updates.snapshot(), {
+    status: 'available',
+    version: '1.2.3',
+  })
+})

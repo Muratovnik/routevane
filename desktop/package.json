@@ -27,5 +27,13 @@
   },
   "dependencies": {
     "electron-updater": "6.8.9"
+  },
+  "overrides": {
+    "app-builder-lib@26.15.3": {
+      "tar": "8.1.7"
+    },
+    "@electron/rebuild": {
+      "node-gyp": "13.2.0"
+    }
   }
 }

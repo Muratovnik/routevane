@@ -34,24 +34,23 @@ work. Technical rationale belongs in the [decisions](adr/README.md).
 - A **rule** is one destination; a **list** holds rules; a **category** groups
   lists; a **profile** composes them and publishes in one or more **formats**.
   A **connection** is one registered access — an address, an account, an
-  interface and, if the operator saves one, a password — that can deliver a
+  interface and, if the operator saves one, a credential — that can deliver a
   format's file.
   The interface, the HTTP API, the catalog, the transfer format and the stored
   schema all use rule, list, category and profile (ADR 0039). Format and
   connection are interface words for what those surfaces call an output and a
   device; the interface keeps one word per object and the wire keeps its
   identifiers (ADR 0041).
-- A connection's password is its own saved fact, separate from automatic
-  delivery (ADR 0050). The operator saves it explicitly; it lives only in the
-  operating system's credential store, and the registry records only that one
-  is held. A manual send uses it when the request carries no password; a
-  password in the request wins for that attempt and is never saved. Automatic
-  delivery is a second, separate consent and, for a format whose deployer
-  takes a password, requires one to be saved. Turning it off keeps the
-  password; removing the password turns it off. Changing the address,
-  account or interface, or forgetting the connection, removes the password and
-  turns automatic delivery off. Configuration transfer never carries a
-  password.
+- A connection can hold a saved password or a Keenetic-issued access token.
+  The operator can supply either for one send or explicitly save it in the
+  operating system's credential store. The registry records the saved type.
+  A one-time credential overrides the saved one for that attempt. Automatic
+  delivery requires separate consent and a saved credential when the deployer
+  needs one. Turning off automatic delivery keeps the credential. Removing it,
+  changing the destination address, account or interface, or forgetting the
+  connection clears automatic consent. Configuration transfer omits both
+  secret types. See [ADR 0050](adr/0050-saved-connection-credential.md) and
+  [ADR 0063](adr/0063-keenetic-issued-access-tokens.md).
 - Prefer safe domain-capable rules when the target supports them. DNS evidence
   never justifies WHOIS/RDAP/ASN expansion. Observation validity and policy
   acceptance are separate; decisions are deterministic and reason-coded.
@@ -89,6 +88,18 @@ work. Technical rationale belongs in the [decisions](adr/README.md).
 - Keep addresses, provenance, and reasons available through deliberate inspection;
   ordinary setup must not require network expertise.
 
+## Compatibility
+
+Since `0.2.0`, the CLI, API, interface, catalog and database use `list` for a
+collection of rules and `profile` for a composition that publishes them.
+The CLI accepts `--list` and `--list-id` and logs the `list` field. A target's
+renderer profile is a format, identified by `format_key`. For one minor
+version the readers accept retired catalog keys, transfer field names and the
+stored removal kind. A file naming the same field under both names is
+refused. The routing plan JSON, semantic plan hash and plugin protocol keep
+their separately versioned names; changing them would also change existing
+plan identities. See [ADR 0039](adr/0039-one-product-vocabulary-across-binary-api-and-storage.md).
+
 ## Acceptance map
 
 | Requirement | Executable evidence |
@@ -100,7 +111,10 @@ work. Technical rationale belongs in the [decisions](adr/README.md).
 | Removing what a retired format delivered | `cmd/routevane/device_cleanup_e2e_test.go` |
 | Discovery and learning boundaries | `cmd/routevane/list_from_url_e2e_test.go`; `cmd/routevane/learning_session_e2e_test.go` |
 | Explicit device delivery | `cmd/routevane/device_deploy_e2e_test.go`; `cmd/routevane/scheduled_delivery_e2e_test.go`; `cmd/routevane/saved_credential_e2e_test.go` |
+| Keenetic-issued access tokens | `web/tests/e2e/keenetic-token.spec.ts` covers masked input, rejection and saved state in both languages; `TestKeeneticTokenUsesOnlyTheTokenHeaderAndCanBeRevoked` in `cmd/routevane/credential_check_e2e_test.go` checks requests against a router double |
 | Real plugin examples | `cmd/routevane/external_plugin_e2e_test.go` consumes their shipped manifests |
+| Custom lists from manual domains, addresses, prefixes and source files | `cmd/routevane/custom_list_e2e_test.go` covers mixed entries, limits, and FQDN sharding; the library creation flow is in `web/tests/e2e/lists-library.spec.ts` |
+| Comparing Keenetic routes and FQDN groups, per-list tunnel blocking | `cmd/routevane/device_deploy_e2e_test.go` and `cmd/routevane/fqdn_deploy_e2e_test.go` exercise router doubles; the physical-device limit below applies |
 | Keyboard, localization, and browser flows | `web/tests/e2e/` against the test build (ADR 0052); it is not the release binary and proves no release device policy, credential store or device contact |
 | Desktop lifetime, isolation, persistence and tray behavior | `tools/dev.ps1 test-desktop` against the native package; `cmd/routevane/desktop_test.go` |
 | Windows application updates | `tools/dev.ps1 test-update`: manual installer replacement and explicit download/install/restart preserve profiles and preferences; corrupt downloads cannot install |
@@ -118,9 +132,9 @@ results. Device doubles and parser tests do not prove physical-device acceptance
   tray or installer behavior.
 
 - The operating-system credential store is currently implemented only on
-  Windows. Saving a router password, and so automatic delivery to a router that
+  Windows. Saving a router credential, and so automatic delivery to a router that
   requires one, is unavailable in the Linux/macOS CLI. Manual delivery with a
-  password supplied for each send and automatic delivery to a credential-free
+  credential supplied for each send and automatic delivery to a credential-free
   local sing-box remain available.
 - Physical Keenetic, OpenWrt, MikroTik, and Amnezia acceptance, including device
   interruption/recovery where relevant, remains unverified. Local sing-box
@@ -129,22 +143,6 @@ results. Device doubles and parser tests do not prove physical-device acceptance
   and a user-facing build-history browser remain unimplemented.
 - Per-profile exclusion of individual observed values is not implemented; profile
   composition includes or excludes whole lists (ADR 0029).
-- One product vocabulary is adopted and lands as ordered slices in a breaking
-  `0.2.0` (ADR 0039). The executable, the HTTP API, the browser addresses, the
-  interface dictionary, the catalog keys and the stored schema now say `list`
-  for a set of rules and `profile` for the composition that publishes it; the
-  configuration transfer format states it at `config-transfer-v1.4` and the
-  schema at version 15 (including exact FQDN ownership, output prefixes, and
-  durable manual-deployment outcome recovery).
-  The CLI names a list `--list` and `--list-id` and logs
-  it under a `list` field. The target's rendering profile is a format
-  everywhere it is named, including the API field `format_key`. The retired
-  catalog keys, transfer field names and the retired stored removal kind are
-  read for one minor version, and a file naming one thing under both a current
-  and a retired name is refused. The routing plan JSON, the semantic plan hash
-  and the plugin protocol keep their retired field names: they are separately
-  versioned contracts, and renaming them changes every published plan hash,
-  which is a behavioural decision this program does not take.
 - Scaling changes are conditional on measured workload.
   PostgreSQL, separate workers, and telemetry infrastructure are not planned
   merely to complete a checklist.

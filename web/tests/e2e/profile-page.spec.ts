@@ -201,9 +201,11 @@ test('the profile page guards the secret, shows the file and its diagnostics, an
   await expect(counts).toContainText('1 rule')
   await expect(diagnosticsPanel).toContainText('Excluded')
   await expect(diagnosticsPanel).toContainText(
-    'the rule belongs to a higher-priority list',
+    'already included from a higher-priority list',
   )
-  await expect(diagnosticsPanel).toContainText('not supported by this format')
+  await expect(diagnosticsPanel).toContainText(
+    'the format cannot use domains with subdomains',
+  )
   await expect(diagnosticsPanel).not.toContainText('unsupported_by_target')
 
   // A reload restores the profile from the server. The one-time link does not
@@ -389,7 +391,7 @@ test('a failed first build remains retryable and exposes no subscription', async
     .click()
   const outputRow = page.getByRole('row').filter({ hasText: 'Limited fixture' })
   await expect(outputRow).toContainText('Last build failed')
-  await expect(outputRow).toContainText('No published file')
+  await expect(outputRow).not.toContainText('No published file')
   await expect(
     page.getByRole('button', { name: /^Subscription link/ }),
   ).toHaveCount(0)
@@ -537,6 +539,9 @@ test('a notice lengthens the profile page instead of shortening its table', asyn
   // the tab the publication left it on; the page as an operator returns to it,
   // opened on its contents, is the one whose height is the subject here.
   await page.goto(`${origin}/profiles/${profileId}`)
+  const selected = page.getByRole('button', { name: /^In profile / })
+  await expect(selected).toHaveAttribute('aria-pressed', 'true')
+  await selected.click()
   const frame = page.getByTestId('rv-list-picker-frame')
   await expect(frame).toBeVisible()
   const standing = (await frame.boundingBox())!.height
@@ -969,7 +974,9 @@ test('diagnostics is one table of rules with a list filter and a search', async 
   const total = await rows.count()
   expect(total).toBeGreaterThan(1)
   await expect(rows.filter({ hasText: 'Excluded' }).first()).toBeVisible()
-  await expect(table).toContainText('not supported by this format')
+  await expect(table).toContainText(
+    'the format cannot use domains with subdomains',
+  )
 
   // The list filter keeps the rules of one list.
   const listFilter = rules.getByRole('combobox', { name: 'List', exact: true })
@@ -1039,31 +1046,50 @@ for (const { language, choice } of [
     const excluded = await excludedRows.count()
     expect(excluded).toBeLessThan(total)
 
-    // Every address the fixture yields — its documentation-range seed and the
-    // refused loopback answer — stands before every name.
-    const values = await Promise.all(
-      (await rows.all()).map((row) => row.getByRole('cell').nth(2).innerText()),
-    )
-    const kinds = values.map((value) =>
-      isAddress(value.trim()) ? 'address' : 'name',
-    )
-    expect(kinds).toContain('address')
-    expect(kinds).toContain('name')
-    expect(kinds).toEqual(kinds.toSorted())
+    const collected: string[] = []
+    for (const name of ['problems', 'decisions', 'included']) {
+      const group = rules.getByRole('rowgroup', {
+        name: copy('profile.diagnostics.' + name),
+        exact: true,
+      })
+      const values = await group
+        .getByRole('row')
+        .filter({ has: page.getByRole('cell') })
+        .all()
+      const kinds = await Promise.all(
+        values.map(async (row) =>
+          isAddress((await row.getByRole('cell').nth(2).innerText()).trim())
+            ? 'address'
+            : 'name',
+        ),
+      )
+      expect(kinds.length).toBeGreaterThan(0)
+      expect(kinds).toEqual(kinds.toSorted())
+      collected.push(...kinds)
+    }
+    expect(collected).toContain('address')
+    expect(collected).toContain('name')
 
     const onlyExcluded = copy('profile.diagnostics.filter.excluded').replace(
       '{count}',
       String(excluded),
     )
-    await pressSegment(rules, onlyExcluded)
-    await expect(rules.getByRole('radio', { name: onlyExcluded })).toBeChecked()
+    await rules.getByRole('button', { name: onlyExcluded, exact: true }).click()
+    await expect(
+      rules.getByRole('button', { name: onlyExcluded }),
+    ).toHaveAttribute('aria-pressed', 'true')
     await expect(rows).toHaveCount(excluded)
     for (const row of await rows.all())
       await expect(row.getByRole('cell').first()).toHaveText(
         copy('profile.diagnostics.excluded'),
       )
 
-    await pressSegment(rules, copy('profile.diagnostics.filter.all'))
+    await rules
+      .getByRole('button', {
+        name: copy('profile.diagnostics.filter.all'),
+        exact: true,
+      })
+      .click()
     await expect(rows).toHaveCount(total)
   })
 }
@@ -1159,4 +1185,137 @@ test('publishing cells stay on one line at 1024px and archived facts keep their 
     archivedRow.getByRole('button', { name: 'Send Keenetic' }),
   ).toHaveCount(0)
   await expect(formatMenu(page, 'Keenetic')).toHaveCount(0)
+})
+
+test('Contents keeps its draft across facets, protects departure, and manages formats in place', async ({
+  origin,
+  page,
+}) => {
+  const { profileId } = await buildProfile(page, origin)
+  const contents = page.getByRole('tabpanel', { name: 'Contents' })
+  const included = contents.getByRole('button', { name: 'In profile (2)' })
+  await expect(included).toHaveAttribute('aria-pressed', 'true')
+  const basis = contents.getByText('Rule counts and overlaps for Keenetic')
+  await expect(basis).toBeVisible()
+  const filters = contents.getByRole('button', {
+    name: 'All categories',
+    exact: true,
+  })
+  const [heading, firstFilter] = await Promise.all([
+    basis.boundingBox(),
+    filters.boundingBox(),
+  ])
+  // A two-row profile should give its remaining space to the table.
+  expect(firstFilter!.y - (heading!.y + heading!.height)).toBeLessThanOrEqual(
+    32,
+  )
+  await contents.getByRole('button', { name: 'Add a format' }).click()
+  await page.getByRole('option', { name: /sing-box/ }).click()
+  const remove = contents.getByRole('button', {
+    name: 'Remove the sing-box format?',
+  })
+  await remove.click()
+  await page
+    .getByRole('dialog', { name: 'Remove the sing-box format?' })
+    .getByRole('button', { name: 'Remove format', exact: true })
+    .click()
+  await expect(remove).toBeHidden()
+
+  const name = contents.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('Unpublished rename')
+  await page.getByRole('tab', { name: 'Publishing', exact: true }).click()
+  await page.getByRole('tab', { name: 'Contents', exact: true }).click()
+  await expect(name).toHaveValue('Unpublished rename')
+  await Promise.all([
+    page.waitForEvent('dialog').then(async (prompt) => {
+      expect(prompt.type()).toBe('beforeunload')
+      await prompt.dismiss()
+    }),
+    page.evaluate(() => window.location.reload()),
+  ])
+  await expect(name).toHaveValue('Unpublished rename')
+  page.once('dialog', async (dialog) => {
+    expect(dialog.message()).toBe(
+      'Leave without saving changes to the composition?',
+    )
+    await dialog.dismiss()
+  })
+  const home = page
+    .getByRole('navigation', { name: 'Sections' })
+    .getByRole('link', { name: 'Profiles', exact: true })
+  await home.click()
+  await expect(name).toHaveValue('Unpublished rename')
+  page.once('dialog', (dialog) => dialog.accept())
+  await home.click()
+  await expect(
+    page.getByRole('heading', { name: 'Profiles', level: 1 }),
+  ).toBeVisible()
+  await expect(linkTo(page, `/profiles/${profileId}`)).toHaveText(
+    'Discord, YouTube',
+  )
+})
+
+test('a connection created inside Send is bound to the current format and lists its profile', async ({
+  origin,
+  page,
+}) => {
+  const { profileId, outputId } = await buildProfile(page, origin)
+  await page.goto(
+    `${origin}/profiles/${profileId}#tab=outputs&send=${outputId}`,
+  )
+  const sheet = page.getByRole('dialog', {
+    name: 'Send · Keenetic',
+    exact: true,
+  })
+  await sheet
+    .getByRole('button', { name: 'Add a connection', exact: true })
+    .click()
+  const form = page.getByRole('dialog', {
+    name: 'Add a connection',
+    exact: true,
+  })
+  let registrations = 0
+  page.on('request', (request) => {
+    if (request.url() === origin + '/v1/devices' && request.method() === 'POST')
+      registrations++
+  })
+  // Registration committed before this bind was refused. Retry must reuse it.
+  await page.route(
+    origin + '/v1/outputs/' + outputId + '/device',
+    (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }),
+    { times: 1 },
+  )
+  const name = 'Inline connection'
+  await form
+    .getByLabel(englishCopy('devices.field.name'), { exact: true })
+    .fill(name)
+  await form
+    .getByLabel(englishCopy('deploy.field.address.keenetic'), { exact: true })
+    .fill('http://192.0.2.10')
+  await form
+    .getByLabel(englishCopy('deploy.field.account.keenetic'), { exact: true })
+    .fill('admin')
+  await form
+    .getByLabel(englishCopy('deploy.field.interface.keenetic'), { exact: true })
+    .fill('Wireguard0')
+  await form.getByRole('button', { name: 'Save and bind', exact: true }).click()
+  await expect(
+    form.getByText(englishCopy('send.connection.partial'), { exact: true }),
+  ).toBeVisible()
+  expect(registrations).toBe(1)
+  await form.getByRole('button', { name: 'Save and bind', exact: true }).click()
+  await expect(form).toBeHidden()
+  await expect(sheet).toContainText(name)
+  expect(registrations).toBe(1)
+  const stored = await page.request.get(`${origin}/v1/outputs/${outputId}`)
+  expect(stored.ok()).toBe(true)
+  const result = (await stored.json()) as { device_id: string }
+  expect(result.device_id).toMatch(/^[a-f0-9]{32}$/)
+  await page.goto(`${origin}/connections#connection=${result.device_id}`)
+  await expect(
+    page.getByRole('heading', { name: 'Used in profiles' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('link', { name: 'Discord, YouTube', exact: true }),
+  ).toHaveAttribute('href', `/profiles/${profileId}#tab=outputs`)
 })

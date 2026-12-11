@@ -101,10 +101,7 @@ func (s *AutomaticDeliveryService) deliverOne(ctx context.Context, publication S
 	}
 	_, err = s.config.Deployments.Deploy(attemptCtx, DeployCommand{
 		ArtifactID: publication.ArtifactID,
-		Connection: Connection{
-			URL: device.Address, Username: device.Account,
-			Password: credential, Interface: device.Interface,
-		},
+		Connection: device.authenticatedConnection(credential),
 		// The send is recorded against the saved device it goes to, so the
 		// profile page can state when this format last reached it.
 		SavedDeviceID: device.ID,

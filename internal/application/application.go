@@ -158,14 +158,15 @@ type FormatRecord struct {
 }
 
 type SuccessCycle struct {
-	ListID         string
-	SourceID       string
-	SourceRevision string
-	StartedAt      time.Time
-	CompletedAt    time.Time
-	Sightings      []domain.Sighting
-	Relations      []domain.Relation
-	Format         *FormatRecord
+	ReplaceSightings bool
+	ListID           string
+	SourceID         string
+	SourceRevision   string
+	StartedAt        time.Time
+	CompletedAt      time.Time
+	Sightings        []domain.Sighting
+	Relations        []domain.Relation
+	Format           *FormatRecord
 }
 
 type FailureCycle struct {
@@ -438,7 +439,7 @@ func RefreshList(ctx context.Context, definition domain.ListDefinition, target d
 			}
 			continue
 		}
-		if err := store.ApplySuccess(ctx, SuccessCycle{ListID: definition.ID, SourceID: definitionSource.ID, SourceRevision: definitionSource.Revision, StartedAt: observedAt, CompletedAt: observedAt, Sightings: result.Sightings, Relations: result.Relations}); err != nil {
+		if err := store.ApplySuccess(ctx, SuccessCycle{ReplaceSightings: definitionSource.Format == domain.FeedFormatRules, ListID: definition.ID, SourceID: definitionSource.ID, SourceRevision: definitionSource.Revision, StartedAt: observedAt, CompletedAt: observedAt, Sightings: result.Sightings, Relations: result.Relations}); err != nil {
 			return summary, fmt.Errorf("persist %s source cycle: %w", definitionSource.Type, err)
 		}
 		summary.SuccessfulRuns++

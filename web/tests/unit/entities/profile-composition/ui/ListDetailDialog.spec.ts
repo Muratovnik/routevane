@@ -535,7 +535,9 @@ describe('ListDetailDialog', () => {
     expect(contents(screen).getByRole('checkbox').all()).toEqual([])
     // The count states what the list offers, never a selection this card made.
     await expect
-      .element(screen.getByText('3 entries on', { exact: false }))
+      .element(
+        screen.getByText('3 entries enabled in this list', { exact: false }),
+      )
       .toBeVisible()
 
     await membership(screen).click()
@@ -584,8 +586,8 @@ describe('ListDetailDialog', () => {
 
   /**
    * Curating the library is the other reach: the same switch records the
-   * standing verdict every profile reads, and no footer asks about a profile,
-   * because no profile is in question.
+   * standing verdict every profile reads. Starting a new profile from the
+   * footer leaves that library verdict untouched.
    */
   it('records a standing verdict in the library and states no membership', async () => {
     const { calls, keys } = stubAPI({
@@ -1007,38 +1009,5 @@ describe('ListDetailDialog', () => {
     await expect.element(panel).toBeVisible()
     await expect.element(panel).toMatchTextContent('itdoginfo')
     expect(screen.getByRole('checkbox').all()).toHaveLength(2)
-  })
-
-  // The format of an entry is shown by the example in the field and explained
-  // from an informer beside its label; under the label there is no sentence,
-  // and under the field only an error would be.
-  it('shows an example in the creation field and explains it from an informer', async () => {
-    stubAPI({})
-    const screen = await renderCard({
-      creating: true,
-      list: null,
-      mode: 'library',
-    })
-
-    const domains = screen.getByRole('textbox', { name: 'Domains' })
-    await expect
-      .element(domains)
-      .toHaveAttribute('placeholder', 'example.com\nvideo.example.net')
-    // The explanation is the field's description, heard without opening the
-    // informer, and it is not a sentence drawn under the label.
-    const described = (domains.element().getAttribute('aria-describedby') ?? '')
-      .split(' ')
-      .map((id) => document.getElementById(id)?.textContent?.trim())
-    expect(described).toEqual([
-      'One domain per line. Subdomains are covered automatically.',
-    ])
-    await screen.getByRole('button', { name: 'More information' }).click()
-    await expect
-      .element(
-        screen
-          .getByText('Subdomains are covered automatically.', { exact: false })
-          .last(),
-      )
-      .toBeVisible()
   })
 })
