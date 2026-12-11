@@ -10,7 +10,7 @@ import {
   spawnProduct,
   stopOwnedProduct,
 } from '../e2e/support/product'
-import { chooseFormatAction } from '../e2e/support/queries'
+import { chooseFormatAction, formatOption } from '../e2e/support/queries'
 import {
   acceptanceScratch,
   backendReachable,
@@ -23,16 +23,14 @@ import {
 
 test.afterEach(() => removeScratchOfPassedTest(test.info()))
 
+const DNS_FORMAT_TITLE = 'DNS routes (FQDN groups)'
+
 // The FQDN group prefix is a setting of the format, in its row's settings
 // dialog; this opens it and answers the prefix's field.
 const prefixField = async (page: Page): Promise<Locator> => {
-  await chooseFormatAction(
-    page,
-    'Keenetic (domain-based)',
-    'outputs.menu.settings',
-  )
+  await chooseFormatAction(page, DNS_FORMAT_TITLE, 'outputs.menu.settings')
   return page
-    .getByRole('dialog', { name: 'Format settings · Keenetic (domain-based)' })
+    .getByRole('dialog', { name: `Format settings · ${DNS_FORMAT_TITLE}` })
     .getByRole('textbox', { name: 'FQDN group prefix', exact: true })
 }
 
@@ -228,7 +226,7 @@ test('desktop publishes and transfers a reviewed configuration to a fresh instal
       .getByRole('checkbox')
       .check()
     await page.getByLabel('Format', { exact: true }).click()
-    await page.getByRole('option', { name: /Keenetic.*\.txt/ }).click()
+    await formatOption(page, DNS_FORMAT_TITLE).click()
     await page
       .getByRole('button', { name: 'Create and prepare', exact: true })
       .click()
