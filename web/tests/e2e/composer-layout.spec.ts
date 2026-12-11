@@ -368,7 +368,10 @@ test('the in-profile filter shows only what is selected and never moves a row', 
   const selected = selectedListRows(page.getByRole('main')).getByRole(
     'rowheader',
   )
-  const before = await selected.allTextContents()
+  // At this width the row header shows the list name. The hidden mobile
+  // forecast can settle independently while the filter is open.
+  const before = await selected.allInnerTexts()
+  expect([...before].sort()).toEqual(['Discord', 'YouTube'])
 
   const chip = page.getByRole('button', { name: /^In profile \(\d+\)$/ })
   await expect(chip).toHaveAccessibleName('In profile (2)')
@@ -376,20 +379,25 @@ test('the in-profile filter shows only what is selected and never moves a row', 
   await chip.click()
   await expect(chip).toHaveAttribute('aria-pressed', 'true')
   await expect(rows).toHaveCount(2)
-  await expect(rows.getByRole('rowheader')).toHaveText(before)
+  await expect(rows.getByRole('rowheader')).toHaveText(before, {
+    useInnerText: true,
+  })
 
   // Unchecking inside the filter keeps the row in place until the filter is
   // left: selection never reorders, and it does not make a row vanish under the
   // pointer either.
   await listMembership(page, 'Discord').uncheck()
   await expect(rows).toHaveCount(2)
-  await expect(rows.getByRole('rowheader')).toHaveText(before)
+  await expect(rows.getByRole('rowheader')).toHaveText(before, {
+    useInnerText: true,
+  })
   await expect(chip).toHaveAccessibleName('In profile (1)')
   await expect(chip).toHaveAttribute('aria-pressed', 'true')
 
   await chip.click()
   await expect(rows).toHaveCount(total)
   await expect(selected).toHaveText(
-    before.filter((title) => !title.includes('Discord')),
+    before.filter((title) => title !== 'Discord'),
+    { useInnerText: true },
   )
 })

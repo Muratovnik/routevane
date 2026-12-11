@@ -657,15 +657,14 @@ defineExpose({ focus, resetOrder })
           </td>
           <th scope="row">
             <strong class="picker__name">{{ listLabel(list.id) }}</strong>
-            <span
-              class="picker__mobile-rules"
-              :aria-label="ruleLabel(list.id)"
-              >{{
+            <span class="picker__mobile-rules">
+              <span aria-hidden="true">{{
                 ruleCounts.has(list.id)
                   ? formatNumber(ruleCounts.get(list.id)!)
                   : '—'
-              }}</span
-            >
+              }}</span>
+              <span class="rv-visually-hidden">{{ ruleLabel(list.id) }}</span>
+            </span>
             <span class="picker__mobile-meta">{{ categoryNames(list) }}</span>
             <span
               v-for="title in overlapTitles(list.id) ?? []"

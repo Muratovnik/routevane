@@ -124,6 +124,14 @@ test('the forecast explains overlaps in create and edit without rewriting the li
   await expect(
     page.getByRole('button', { name: 'How overlaps are resolved' }),
   ).toHaveCount(0)
+  // At phone width the count moves inside the row header. The compact
+  // digits are visual only. Readers get the estimate with its unit as text.
+  await page.setViewportSize({ width: 320, height: 1000 })
+  const mobileHeader = alphaRow.getByRole('rowheader')
+  await expect(mobileHeader.getByText(/≈ \d+ rules?/)).toHaveCount(1)
+  await expect(mobileHeader).toHaveAccessibleName(
+    /Overlap Alpha\s*≈ \d+ rules?/,
+  )
   for (const width of [320, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 1000 })
     expect(
