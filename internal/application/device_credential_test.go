@@ -93,7 +93,7 @@ func TestRemovingACredentialDeletesItAndEndsDependentAutomaticDelivery(t *testin
 	secrets := &fakeSecretStore{available: true}
 	devices, store := deviceService(t, secrets)
 	device := registered(t, devices)
-	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "пароль"); err != nil {
+	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "пароль", nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -127,7 +127,7 @@ func TestEnablingAutomaticDeliveryNeedsASavedCredentialWhenTheDeployerTakesOne(t
 	devices, store := deviceService(t, secrets)
 	device := registered(t, devices)
 
-	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, ""); !errors.Is(err, ErrCredentialRequired) {
+	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "", nil); !errors.Is(err, ErrCredentialRequired) {
 		t.Fatalf("err = %v, want ErrCredentialRequired", err)
 	}
 	if store.devices[0].AutoDeliver {
@@ -137,7 +137,7 @@ func TestEnablingAutomaticDeliveryNeedsASavedCredentialWhenTheDeployerTakesOne(t
 	if _, _, err := devices.SaveCredential(context.Background(), device.ID, "saved"); err != nil {
 		t.Fatal(err)
 	}
-	enabled, err := devices.EnableAutoDelivery(context.Background(), device.ID, "")
+	enabled, err := devices.EnableAutoDelivery(context.Background(), device.ID, "", nil)
 	if err != nil || !enabled.AutoDeliver || !enabled.CredentialStored || secrets.secrets[secretKey(device.ID)] != "saved" {
 		t.Fatalf("enabled = %#v secrets = %#v err = %v", enabled, secrets.secrets, err)
 	}
@@ -146,7 +146,7 @@ func TestEnablingAutomaticDeliveryNeedsASavedCredentialWhenTheDeployerTakesOne(t
 	if _, err := devices.RemoveCredential(context.Background(), device.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, ""); !errors.Is(err, ErrCredentialRequired) {
+	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "", nil); !errors.Is(err, ErrCredentialRequired) {
 		t.Fatalf("err = %v, want ErrCredentialRequired", err)
 	}
 }
@@ -160,11 +160,11 @@ func TestEnablingWithASuppliedCredentialSavesItFirst(t *testing.T) {
 	if _, _, err := devices.SaveCredential(context.Background(), device.ID, "old"); err != nil {
 		t.Fatal(err)
 	}
-	enabled, err := devices.EnableAutoDelivery(context.Background(), device.ID, "new")
+	enabled, err := devices.EnableAutoDelivery(context.Background(), device.ID, "new", nil)
 	if err != nil || !enabled.AutoDeliver || !enabled.CredentialStored || secrets.secrets[secretKey(device.ID)] != "new" {
 		t.Fatalf("enabled = %#v secrets = %#v err = %v", enabled, secrets.secrets, err)
 	}
-	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, strings.Repeat("x", 1025)); err == nil {
+	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, strings.Repeat("x", 1025), nil); err == nil {
 		t.Fatal("an overlong credential was accepted")
 	}
 	if secrets.secrets[secretKey(device.ID)] != "new" {

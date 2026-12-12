@@ -185,6 +185,14 @@ it('protects registration and retries just the binding after delivery was enable
     '/v1/devices/home/auto-delivery',
     '/v1/outputs/rules/device',
   ])
+  expect(JSON.parse(String(post.mock.calls[2]?.[1]?.body))).toEqual({
+    enabled: true,
+    expected_connection: {
+      device: 'https://192.0.2.1',
+      username: 'admin',
+      interface: 'Wireguard0',
+    },
+  })
   expect(onBusy.mock.calls).toEqual([[true], [false], [true], [false]])
 })
 
@@ -222,6 +230,11 @@ it.each(['en', 'ru'] as const)(
     ])
     expect(JSON.parse(String(post.mock.calls[2]?.[1]?.body))).toEqual({
       credential: 'replacement',
+      expected_connection: {
+        device: 'https://192.0.2.1',
+        username: 'admin',
+        interface: 'Wireguard0',
+      },
       credential_kind: 'token',
     })
     expect(useNotify().notices.value.map((n) => n.title)).toContain(

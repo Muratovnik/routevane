@@ -33,6 +33,26 @@ export type DeviceCard = {
   usedBy: DeviceUse[]
 }
 
+export type ConnectionSnapshot = {
+  device: string
+  username: string
+  interfaceName: string
+}
+
+export const connectionSnapshot = (
+  device: Pick<DeviceCard, 'address' | 'account' | 'interfaceName'>,
+): ConnectionSnapshot => ({
+  device: device.address,
+  username: device.account,
+  interfaceName: device.interfaceName,
+})
+
+export const expectedConnection = (snapshot: ConnectionSnapshot) => ({
+  device: snapshot.device,
+  username: snapshot.username,
+  interface: snapshot.interfaceName,
+})
+
 export type DeviceUse = {
   profileID: string
   profileName: string
@@ -114,12 +134,17 @@ export const forgetDevice = (id: string): Promise<true> =>
 // it. Saving again replaces the stored one.
 export const saveDeviceCredential = (
   id: string,
+  destination: ConnectionSnapshot,
   credential: string,
   kind: 'password' | 'token' = 'password',
 ): Promise<DeviceWrite> =>
   postJSON(
     `/v1/devices/${id}/credential`,
-    { credential, ...(kind === 'token' ? { credential_kind: kind } : {}) },
+    {
+      expected_connection: expectedConnection(destination),
+      credential,
+      ...(kind === 'token' ? { credential_kind: kind } : {}),
+    },
     parseDeviceWrite,
   )
 
@@ -130,10 +155,13 @@ export const removeDeviceCredential = (id: string): Promise<DeviceWrite> =>
 
 // Enabling a format that needs a password is refused with 409 until one is
 // saved; disabling keeps the saved password.
-export const enableAutoDelivery = (id: string): Promise<DeviceWrite> =>
+export const enableAutoDelivery = (
+  id: string,
+  destination: ConnectionSnapshot,
+): Promise<DeviceWrite> =>
   postJSON(
     `/v1/devices/${id}/auto-delivery`,
-    { enabled: true },
+    { enabled: true, expected_connection: expectedConnection(destination) },
     parseDeviceWrite,
   )
 

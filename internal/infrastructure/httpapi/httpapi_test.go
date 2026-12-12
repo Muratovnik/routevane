@@ -506,7 +506,7 @@ func (f *fakeBackend) UpdateDevice(_ context.Context, id, name, address, account
 	return application.Device{ID: id, TargetID: "keenetic", Name: name, Address: address, Account: account, Interface: interfaceName}, nil
 }
 func (f *fakeBackend) ForgetDevice(context.Context, string) error { return nil }
-func (f *fakeBackend) SaveTypedDeviceCredential(_ context.Context, id, secret, kind string) (application.Device, application.CredentialCheck, error) {
+func (f *fakeBackend) SaveTypedDeviceCredential(_ context.Context, id, secret, kind string, _ *application.DeviceConnectionSnapshot) (application.Device, application.CredentialCheck, error) {
 	if f.deviceErr != nil {
 		return application.Device{}, application.CredentialCheck{}, f.deviceErr
 	}
@@ -525,7 +525,7 @@ func (f *fakeBackend) RemoveDeviceCredential(_ context.Context, id string) (appl
 	f.removedCredentials++
 	return application.Device{ID: id, TargetID: "keenetic", Name: "Роутер", Address: "http://192.0.2.1"}, nil
 }
-func (f *fakeBackend) EnableAutoDelivery(_ context.Context, id, secret string) (application.Device, error) {
+func (f *fakeBackend) EnableAutoDelivery(_ context.Context, id, secret string, _ *application.DeviceConnectionSnapshot) (application.Device, error) {
 	if f.deviceErr != nil {
 		return application.Device{}, f.deviceErr
 	}

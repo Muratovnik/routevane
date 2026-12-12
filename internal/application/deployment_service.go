@@ -166,6 +166,11 @@ type DeviceConnectionSnapshot struct {
 	Interface string `json:"interface"`
 }
 
+func (s *DeviceConnectionSnapshot) matches(device Device) bool {
+	current := DeviceConnectionSnapshot{Address: device.Address, Account: device.Account, Interface: device.Interface}
+	return s == nil || *s == current
+}
+
 type deploymentDeviceSource interface {
 	Device(context.Context, string) (Device, error)
 	DeviceCredential(context.Context, string) (string, error)
@@ -190,8 +195,7 @@ func (s *DeploymentService) ResolveDeviceConnection(ctx context.Context, command
 	if err != nil {
 		return DeployCommand{}, err
 	}
-	current := DeviceConnectionSnapshot{Address: device.Address, Account: device.Account, Interface: device.Interface}
-	if *command.ExpectedConnection != current {
+	if !command.ExpectedConnection.matches(device) {
 		return DeployCommand{}, ErrConnectionInvalid
 	}
 	_, target, err := s.artifactTarget(ctx, command.ArtifactID, command.Compare)

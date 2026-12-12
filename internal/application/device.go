@@ -469,13 +469,16 @@ const maxCredentialBytes = 1024
 // 0059). A password the device refuses is not kept and nothing is written; any
 // other outcome keeps it and is reported in the returned check.
 func (s *DeviceService) SaveCredential(ctx context.Context, id, secret string) (Device, CredentialCheck, error) {
-	return s.SaveTypedCredential(ctx, id, secret, "")
+	return s.SaveTypedCredential(ctx, id, secret, "", nil)
 }
 
-func (s *DeviceService) SaveTypedCredential(ctx context.Context, id, secret, kind string) (Device, CredentialCheck, error) {
+func (s *DeviceService) SaveTypedCredential(ctx context.Context, id, secret, kind string, expected *DeviceConnectionSnapshot) (Device, CredentialCheck, error) {
 	device, err := s.Device(ctx, id)
 	if err != nil {
 		return Device{}, CredentialCheck{}, err
+	}
+	if !expected.matches(device) {
+		return Device{}, CredentialCheck{}, ErrConnectionInvalid
 	}
 	if !s.config.Deployable(device.TargetID) {
 		return Device{}, CredentialCheck{}, fmt.Errorf("%w: %q", ErrDeployerUnavailable, device.TargetID)
@@ -672,10 +675,13 @@ func (s *DeviceService) clearCredential(ctx context.Context, device Device, disa
 // that sends both in one request still works and a password the device refuses
 // enables nothing. A deployer that takes no credential removes an obsolete
 // entry and records only the consent flag.
-func (s *DeviceService) EnableAutoDelivery(ctx context.Context, id, secret string) (Device, error) {
+func (s *DeviceService) EnableAutoDelivery(ctx context.Context, id, secret string, expected *DeviceConnectionSnapshot) (Device, error) {
 	device, err := s.Device(ctx, id)
 	if err != nil {
 		return Device{}, err
+	}
+	if !expected.matches(device) {
+		return Device{}, ErrConnectionInvalid
 	}
 	if !s.config.Deployable(device.TargetID) {
 		return Device{}, fmt.Errorf("%w: %q", ErrDeployerUnavailable, device.TargetID)

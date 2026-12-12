@@ -147,23 +147,16 @@ const settle = async (): Promise<void> => {
 
 const renderComposer = () => render(CreateProfile)
 
-// A row states its own priority in its handle. The rows are drawn in the order
-// the operator arranged them rather than in priority order, so the composition
-// is read back through that stated position.
+// The table and the announced priority must agree, including after a reread.
 const composition = (screen: RenderResult<unknown>): string[] =>
   screen
     .getByRole('button', { name: CHOSEN })
     .elements()
-    .map(
-      (handle) =>
-        CHOSEN.exec(handle.getAttribute('aria-label') ?? '')?.groups ?? {},
-    )
-    .map((groups) => ({
-      list: groups.list ?? '',
-      position: Number(groups.position ?? 0),
-    }))
-    .sort((first, second) => first.position - second.position)
-    .map((row) => row.list)
+    .map((handle, index) => {
+      const row = CHOSEN.exec(handle.getAttribute('aria-label') ?? '')?.groups
+      expect(Number(row?.position)).toBe(index + 1)
+      return row?.list ?? ''
+    })
 
 const chooseList = (screen: RenderResult<unknown>, title: string) =>
   screen.getByRole('checkbox', { name: `Add ${title} to the profile` }).click()
@@ -395,8 +388,6 @@ describe('CreateProfile forecast', () => {
     window.dispatchEvent(new Event('focus'))
     // Returning to the window re-reads the catalog, which is a round trip
     // through the browser's own queue rather than a tick of the fake clock.
-    // Returning to the window re-reads the catalog, which is a round trip
-    // through the browser's own queue rather than a tick of the fake clock.
     await vi.waitFor(async () => {
       await settle()
       expect(composition(screen)).toEqual(['Discord', 'Limit fixture'])
@@ -412,6 +403,9 @@ describe('CreateProfile forecast', () => {
 
     window.dispatchEvent(new Event('focus'))
     await settle()
+    expect(composition(screen)).toEqual(['Limit fixture', 'Discord'])
+    await dropList(screen, 'Limit fixture')
+    await chooseList(screen, 'Limit fixture')
     expect(composition(screen)).toEqual(['Limit fixture', 'Discord'])
   })
 

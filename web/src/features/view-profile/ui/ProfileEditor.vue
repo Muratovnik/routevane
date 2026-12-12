@@ -61,13 +61,6 @@ const storedComposition = (): ProfileComposition =>
 
 const draftName = ref(props.name)
 const draftComposition = ref<ProfileComposition>(storedComposition())
-// Membership may temporarily take a list out of the draft, but that gesture
-// does not say to move it. Remember the order independently of the normalized
-// draft, whose priority can contain included lists only, so putting the same
-// list back also puts it back in the same place.
-const preferredPriority = ref(
-  resolvedComposition(draftComposition.value, props.categories),
-)
 // Keep overrides for unchecked lists outside the forecast and save payload.
 // An explicit empty list of domains is also an override.
 const removedDomains = new Map<string, string[]>()
@@ -169,11 +162,6 @@ const picker = useTemplateRef<{ focus: () => void; resetOrder: () => void }>(
 
 const setComposition = (composition: ProfileComposition): void => {
   const next = normalizeComposition(composition, props.categories)
-  const remembered = new Set(preferredPriority.value)
-  const newlySelected = (next.priority ?? []).filter(
-    (id) => !remembered.has(id),
-  )
-  preferredPriority.value = [...preferredPriority.value, ...newlySelected]
   const included = new Set(resolvedComposition(next, props.categories))
   for (const id of resolved.value) {
     if (included.has(id)) continue
@@ -185,23 +173,15 @@ const setComposition = (composition: ProfileComposition): void => {
     next.listDomains[id] ??= domains
     removedDomains.delete(id)
   }
-  draftComposition.value = normalizeComposition(
-    {
-      ...next,
-      priority: preferredPriority.value.filter((id) => included.has(id)),
-    },
-    props.categories,
-  )
+  draftComposition.value = next
 }
 
 const setPriority = (ids: string[]): void => {
   if (props.busy) return
-  const next = normalizeComposition(
+  draftComposition.value = normalizeComposition(
     { ...cloneComposition(draftComposition.value), priority: ids },
     props.categories,
   )
-  preferredPriority.value = [...(next.priority ?? [])]
-  draftComposition.value = next
 }
 
 const retryForecast = (): void => {
@@ -233,10 +213,6 @@ const reset = (): void => {
   removedDomains.clear()
   draftName.value = props.name
   draftComposition.value = storedComposition()
-  preferredPriority.value = resolvedComposition(
-    draftComposition.value,
-    props.categories,
-  )
   picker.value?.resetOrder()
 }
 

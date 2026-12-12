@@ -56,6 +56,28 @@ describe('ProfilesView archive', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
+  it('keeps other menu actions from masking an archive refusal', async () => {
+    const archive = Promise.withResolvers<Response>()
+    installShelfService({
+      profiles: [live(NEWEST, 'Newest'), live(OLDER, 'Older')],
+      archiveResponse: archive.promise,
+    })
+    const screen = await renderShelf()
+    const other = menuOf(screen, 'Older')
+    await expect.element(other).toBeEnabled()
+    await menuOf(screen, 'Newest').click()
+    await screen.getByRole('menuitem', { name: 'Archive' }).click()
+    try {
+      await expect.element(other).toBeDisabled()
+    } finally {
+      archive.resolve(Response.json({ error: 'unavailable' }, { status: 503 }))
+    }
+    await expect
+      .element(screen.getByText('Profile Newest was not archived. Try again.'))
+      .toBeVisible()
+    await expect.element(other).toBeEnabled()
+  })
+
   it('names the archived profile when Undo fails after the row disappeared', async () => {
     installShelfService({
       profiles: [live(NEWEST, 'Newest')],

@@ -16,7 +16,7 @@ import {
   type DeployOutcome,
   type DeployPlan,
 } from '@/shared/api/deploy'
-import { saveDeviceCredential } from '@/shared/api/devices'
+import { connectionSnapshot, saveDeviceCredential } from '@/shared/api/devices'
 import {
   decode,
   failureKind,
@@ -318,11 +318,9 @@ export const useDeployment = (
         ...(tokenMode.value && password.value !== ''
           ? { token: password.value }
           : {}),
-        expectedConnection: {
-          device: selected?.address ?? '',
-          username: selected?.account ?? '',
-          interfaceName: selected?.interfaceName ?? '',
-        },
+        expectedConnection: connectionSnapshot(
+          selected ?? { address: '', account: '', interfaceName: '' },
+        ),
       }
     }
     const needed = requirements.value
@@ -386,13 +384,12 @@ export const useDeployment = (
     )
       return
     try {
-      const written = submitted.token
-        ? await saveDeviceCredential(
-            submitted.deviceID,
-            submitted.token,
-            'token',
-          )
-        : await saveDeviceCredential(submitted.deviceID, submitted.password)
+      const written = await saveDeviceCredential(
+        submitted.deviceID,
+        submitted.expectedConnection,
+        submitted.token ?? submitted.password,
+        submitted.token ? 'token' : 'password',
+      )
       if (written.credentialStored === false) throw new Error('not stored')
       connections.markCredentialStored(
         submitted.deviceID,
@@ -707,6 +704,8 @@ export const useDeployment = (
 // statement that it was not kept.
 const passwordSaveFailureKey = (error: unknown, token: boolean): string => {
   switch (refusalCode(error)) {
+    case 'connection_invalid':
+      return 'devices.work.connectionInvalid'
     case 'secret_store_unavailable':
       return token ? 'auth.token.saveFailed' : 'devices.credential.unavailable'
     case 'credential_invalid':

@@ -76,13 +76,14 @@ func (h *handler) forgetDevice(w http.ResponseWriter, r *http.Request, id string
 // logged. A password the device refused answers 422 and is not kept.
 func (h *handler) saveDeviceCredential(w http.ResponseWriter, r *http.Request, id string) {
 	var request struct {
-		Kind       string `json:"credential_kind"`
-		Credential string `json:"credential"`
+		Kind               string                                `json:"credential_kind"`
+		Credential         string                                `json:"credential"`
+		ExpectedConnection *application.DeviceConnectionSnapshot `json:"expected_connection"`
 	}
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	device, check, err := h.backend.SaveTypedDeviceCredential(r.Context(), id, request.Credential, request.Kind)
+	device, check, err := h.backend.SaveTypedDeviceCredential(r.Context(), id, request.Credential, request.Kind, request.ExpectedConnection)
 	if errors.Is(err, application.ErrDeviceAuthRejected) {
 		h.logCredentialCheck("rejected", "device_auth_rejected")
 	}
@@ -123,8 +124,9 @@ func (h *handler) removeDeviceCredential(w http.ResponseWriter, r *http.Request,
 // logged.
 func (h *handler) autoDelivery(w http.ResponseWriter, r *http.Request, id string) {
 	var request struct {
-		Enabled    bool   `json:"enabled"`
-		Credential string `json:"credential"`
+		Enabled            bool                                  `json:"enabled"`
+		Credential         string                                `json:"credential"`
+		ExpectedConnection *application.DeviceConnectionSnapshot `json:"expected_connection"`
 	}
 	if !decodeJSON(w, r, &request) {
 		return
@@ -132,7 +134,7 @@ func (h *handler) autoDelivery(w http.ResponseWriter, r *http.Request, id string
 	var device application.Device
 	var err error
 	if request.Enabled {
-		device, err = h.backend.EnableAutoDelivery(r.Context(), id, request.Credential)
+		device, err = h.backend.EnableAutoDelivery(r.Context(), id, request.Credential, request.ExpectedConnection)
 	} else {
 		device, err = h.backend.DisableAutoDelivery(r.Context(), id)
 	}

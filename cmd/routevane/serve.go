@@ -504,13 +504,13 @@ func (b serveBackend) ForgetDevice(ctx context.Context, id string) error {
 // SaveDeviceCredential holds the delivery gate through the check as well as the
 // write, as a preview holds it through its probe: an address edit between the
 // two would keep a password checked against a destination it no longer names.
-func (b serveBackend) SaveTypedDeviceCredential(ctx context.Context, id, secret, kind string) (application.Device, application.CredentialCheck, error) {
+func (b serveBackend) SaveTypedDeviceCredential(ctx context.Context, id, secret, kind string, expected *application.DeviceConnectionSnapshot) (application.Device, application.CredentialCheck, error) {
 	release, err := b.deliveryGate.Acquire(ctx)
 	if err != nil {
 		return application.Device{}, application.CredentialCheck{}, err
 	}
 	defer release()
-	return b.devices.SaveTypedCredential(ctx, id, secret, kind)
+	return b.devices.SaveTypedCredential(ctx, id, secret, kind, expected)
 }
 
 func (b serveBackend) RemoveDeviceCredential(ctx context.Context, id string) (application.Device, error) {
@@ -522,13 +522,13 @@ func (b serveBackend) RemoveDeviceCredential(ctx context.Context, id string) (ap
 	return b.devices.RemoveCredential(ctx, id)
 }
 
-func (b serveBackend) EnableAutoDelivery(ctx context.Context, id, secret string) (application.Device, error) {
+func (b serveBackend) EnableAutoDelivery(ctx context.Context, id, secret string, expected *application.DeviceConnectionSnapshot) (application.Device, error) {
 	release, err := b.deliveryGate.Acquire(ctx)
 	if err != nil {
 		return application.Device{}, err
 	}
 	defer release()
-	return b.devices.EnableAutoDelivery(ctx, id, secret)
+	return b.devices.EnableAutoDelivery(ctx, id, secret, expected)
 }
 
 // journaledDeployments records every scheduled send in the deployment attempt

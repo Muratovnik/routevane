@@ -5,6 +5,7 @@ import { useSortable } from '@vueuse/integrations/useSortable'
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 
 import {
+  applyDefaultPriority,
   overlapListIDs,
   resolvedComposition,
   listIdentityLabels,
@@ -82,8 +83,7 @@ const dropMissingCategory = (): void => {
   const id = missingCategory.value
   if (!id || props.disabled) return
   categoryFilter.value = categoryFilter.value.filter((value) => value !== id)
-  emit(
-    'update:modelValue',
+  updateSelection(
     setCompositionCategoryReference(
       props.modelValue,
       props.categories,
@@ -156,8 +156,8 @@ const resetOrder = (): void => {
   orderRevision.value += 1
 }
 watch(
-  [allRows, orderRevision],
-  ([rows, revision], [, previousRevision]) => {
+  [allRows, orderRevision, () => props.initialPriority?.join('\0')],
+  ([rows, revision, seed], [, previousRevision, previousSeed]) => {
     const catalogOrder = [
       ...new Set(props.categories.flatMap((category) => category.lists)),
     ]
@@ -169,33 +169,44 @@ watch(
           (rank.get(a) ?? catalogOrder.length) -
           (rank.get(b) ?? catalogOrder.length),
       )
-    if (revision !== previousRevision || rowOrder.value.length === 0) {
-      const initial = props.initialPriority ?? props.modelValue.priority ?? []
-      const ranked = initial.filter((id) => ids.includes(id))
-      const known = new Set(ranked)
-      let index = 0
-      rowOrder.value = ids.map((id) => (known.has(id) ? ranked[index++]! : id))
-      return
-    }
-    rowOrder.value = [
-      ...rowOrder.value.filter((id) => ids.includes(id)),
-      ...ids.filter((id) => !rowOrder.value.includes(id)),
-    ]
+    const reset =
+      revision !== previousRevision ||
+      seed !== previousSeed ||
+      rowOrder.value.length === 0
+    // A stored priority precedes additions. Legacy profiles keep catalog slots.
+    const initial =
+      props.initialPriority ??
+      (props.modelValue.priority?.length ? resolved.value : [])
+    const remaining = new Set(ids)
+    const ranked = (reset ? initial : rowOrder.value).filter((id) =>
+      remaining.delete(id),
+    )
+    // Live categories can include an existing row without a checkbox event.
+    // Keep unchecked slots, but show selected rows in the resolved priority.
+    let index = 0
+    rowOrder.value = [...ranked, ...remaining].map((id) =>
+      resolvedSet.value.has(id) ? resolved.value[index++]! : id,
+    )
   },
   { immediate: true },
 )
 const tableBody = useTemplateRef<HTMLElement>('tableBody')
-// The filter can hide a row between two visible neighbours. Inserting the
-// moved list beside the same neighbour in both orders keeps the hidden row
-// on the correct side when the filter is cleared.
+// The full table owns the order, including unchecked and filtered rows.
+// Forecasts and saves use just the selected rows in that same order.
+const updateSelection = (next: ProfileComposition): void => {
+  emit(
+    'update:modelValue',
+    applyDefaultPriority(next, props.categories, rowOrder.value),
+  )
+}
 const placeBeside = (id: string, target: string, after: boolean): void => {
-  const place = (ids: string[]): string[] => {
-    const remaining = ids.filter((row) => row !== id)
-    remaining.splice(remaining.indexOf(target) + (after ? 1 : 0), 0, id)
-    return remaining
-  }
-  rowOrder.value = place(rowOrder.value)
-  emit('reorder', place(resolved.value))
+  const order = rowOrder.value.filter((row) => row !== id)
+  order.splice(order.indexOf(target) + (after ? 1 : 0), 0, id)
+  rowOrder.value = order
+  emit(
+    'reorder',
+    order.filter((row) => resolvedSet.value.has(row)),
+  )
 }
 
 let draggedID = ''
@@ -353,12 +364,11 @@ const toggleVisible = (): void => {
     if (listIncluded(next, props.categories, row.id) !== select)
       next = toggleCompositionList(next, props.categories, row.id)
   }
-  emit('update:modelValue', next)
+  updateSelection(next)
 }
 
 const toggleList = (listID: string): void => {
-  emit(
-    'update:modelValue',
+  updateSelection(
     toggleCompositionList(props.modelValue, props.categories, listID),
   )
 }
@@ -371,8 +381,7 @@ const toggleCategoryReference = (follow: boolean): void => {
     followsSelectedCategory.value === follow
   )
     return
-  emit(
-    'update:modelValue',
+  updateSelection(
     setCompositionCategoryReference(
       props.modelValue,
       props.categories,

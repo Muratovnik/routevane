@@ -1261,7 +1261,7 @@ const ru: Dictionary = {
   'error.address_rejected': 'Сервис не принял адрес этого подключения.',
   'devices.work.credentialRequired': 'Автоотправке нужен сохранённый пароль.',
   'devices.work.connectionInvalid':
-    'Параметры подключения не подходят этому формату.',
+    'Проверьте адрес, учётную запись и интерфейс в разделе «Подключения» и повторите попытку.',
   'devices.credential.invalid': 'Пароль пустой или слишком длинный.',
   'deploy.field.interface.keenetic.placeholder': 'Wireguard0',
   'deploy.field.interface.keenetic-dns.placeholder': 'Wireguard0',
@@ -2475,7 +2475,7 @@ const en: Dictionary = {
   'devices.work.credentialRequired':
     'Automatic delivery needs a saved password.',
   'devices.work.connectionInvalid':
-    'These connection details do not suit this format.',
+    'Check the address, account and interface in Connections, then try again.',
   'devices.credential.invalid': 'The password is empty or too long.',
   'deploy.field.interface.keenetic.placeholder': 'Wireguard0',
   'deploy.field.interface.keenetic-dns.placeholder': 'Wireguard0',

@@ -173,6 +173,11 @@ describe('DevicesView credential ownership', () => {
     expect(request?.[1]?.method).toBe('POST')
     expect(JSON.parse(String(request?.[1]?.body))).toEqual({
       credential: DUMMY_SECOND,
+      expected_connection: {
+        device: 'http://10.255.0.2',
+        username: 'admin',
+        interface: 'Wireguard0',
+      },
     })
   })
 

@@ -410,6 +410,7 @@ export const useProfiles = () => {
     card: ProfileCard,
     output: OutputCard,
   ): Promise<void> => {
+    if (changingShelf.value) return
     const action = clearOutcomes()
     const copy = ++copyRevision
     if (output.latest === null) return
@@ -435,7 +436,7 @@ export const useProfiles = () => {
     card: ProfileCard,
     formatID: string,
   ): Promise<void> => {
-    if (exporting.value !== '') return
+    if (changingShelf.value || exporting.value !== '') return
     exporting.value = `${card.id}:${formatID}`
     const action = clearOutcomes()
     try {

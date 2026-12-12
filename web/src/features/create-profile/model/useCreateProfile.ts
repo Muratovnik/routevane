@@ -158,9 +158,8 @@ export const useCreateProfile = (initialList = '') => {
           initialSelection.value),
   )
 
-  // A new profile starts in the library's order. Once the operator moves a row,
-  // that profile owns its snapshot and later selections append through the
-  // ordinary composition normalizer instead of rewriting the chosen order.
+  // A new profile follows the library until the first manual reorder.
+  // From then on the picker keeps even unchecked rows in the draft order.
   watch([resolvedListIDs, defaultPriority], () => {
     if (priorityCustomized.value) return
     const next = applyDefaultPriority(
@@ -348,8 +347,9 @@ export const useCreateProfile = (initialList = '') => {
    */
   const registerCatalog = (next: Catalog): void => {
     catalog.value = next
-    defaultPriority.value =
-      next.defaultPriority ?? next.listDetails.map((list) => list.id)
+    if (!priorityCustomized.value)
+      defaultPriority.value =
+        next.defaultPriority ?? next.listDetails.map((list) => list.id)
   }
 
   const catalogRefresh = useFreshCatalog(registerCatalog, () => busy.value)

@@ -958,9 +958,22 @@ describe('confirmed automatic-delivery changes', () => {
       .toHaveValue('My draft')
   })
 
-  it.each([{ enabled: true }, { enabled: false }])(
+  it.each([
+    {
+      enabled: true,
+      body: {
+        enabled: true,
+        expected_connection: {
+          device: 'http://10.255.0.1',
+          username: 'admin',
+          interface: 'Wireguard0',
+        },
+      },
+    },
+    { enabled: false, body: { enabled: false } },
+  ])(
     'keeps the confirmed enabled=$enabled state when the registry reread fails',
-    async ({ enabled }) => {
+    async ({ enabled, body }) => {
       const endpoint = `${DEVICES}/device-1/auto-delivery`
       // The password is saved either way: delivery only follows it.
       const before = { ...AUTO_DEVICE, auto_deliver: !enabled }
@@ -1008,7 +1021,7 @@ describe('confirmed automatic-delivery changes', () => {
       const written = callsTo(fetchMock, endpoint)
       expect(written).toHaveLength(1)
       expect(JSON.parse(String((written[0]?.[1] as RequestInit).body))).toEqual(
-        { enabled },
+        body,
       )
       expect(callsTo(fetchMock, DEVICES)).toHaveLength(3)
     },

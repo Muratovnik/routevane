@@ -205,16 +205,18 @@ const applyAndRead = async (
     )
 }
 
+const destination = (selected: ReturnType<typeof scenario>['selected']) => ({
+  device: selected.address,
+  username: selected.account,
+  interface: selected.interface,
+})
+
 const expectedPreview = (
   selected: ReturnType<typeof scenario>['selected'],
   password: string,
 ) => ({
   device_id: selected.id,
-  expected_connection: {
-    device: selected.address,
-    username: selected.account,
-    interface: selected.interface,
-  },
+  expected_connection: destination(selected),
   password,
   confirm: false,
 })
@@ -322,7 +324,10 @@ it('keeps a typed password in the connection only when asked, once the send succ
   expect(saved().map(([input]) => String(input))).toEqual([
     `/v1/devices/${selected.id}/credential`,
   ])
-  expect(JSON.parse(String(saved()[0]?.[1]?.body))).toEqual({ credential })
+  expect(JSON.parse(String(saved()[0]?.[1]?.body))).toEqual({
+    credential,
+    expected_connection: destination(selected),
+  })
 })
 
 it('reports a confirmed delivery failure to the profile only after apply', async () => {
@@ -430,7 +435,10 @@ it('says the saved password was not accepted and takes a new one in its place', 
   expect(saves.map(([input]) => String(input))).toEqual([
     `/v1/devices/${selected.id}/credential`,
   ])
-  expect(JSON.parse(String(saves[0]?.[1]?.body))).toEqual({ credential })
+  expect(JSON.parse(String(saves[0]?.[1]?.body))).toEqual({
+    credential,
+    expected_connection: destination(selected),
+  })
 })
 
 it.each(['changed', 'removed'])(

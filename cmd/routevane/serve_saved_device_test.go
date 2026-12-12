@@ -199,7 +199,7 @@ func TestRegisteredDeploymentReadsTheSavedCredentialOnlyAfterAcquiringTheDeliver
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "saved-secret"); err != nil {
+			if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "saved-secret", nil); err != nil {
 				t.Fatal(err)
 			}
 			attempts, err := application.NewDeploymentAttemptService(application.DeploymentAttemptConfig{Deployments: deployments, Journal: store, Clock: clock})

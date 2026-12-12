@@ -10,6 +10,7 @@ import { useConnectionFields } from '@/features/devices/model/useConnectionField
 import { useCredentialNotice } from '@/features/devices/model/useCredentialNotice'
 import ConnectionFields from '@/features/devices/ui/ConnectionFields.vue'
 import {
+  connectionSnapshot,
   registerDevice,
   saveDeviceCredential,
   enableAutoDelivery,
@@ -101,6 +102,7 @@ watch(
     saveCredential,
     () => draft.value.address,
     () => draft.value.account,
+    () => draft.value.interfaceName,
   ],
   () => {
     password.value = ''
@@ -141,6 +143,7 @@ const saveAccess = async (): Promise<void> => {
   password.value = ''
   const result = await saveDeviceCredential(
     registered.value,
+    connectionSnapshot(trimmed.value),
     secret,
     tokenMode.value ? 'token' : 'password',
   )
@@ -162,6 +165,11 @@ const handleFailure = (
   if (!registered.value && addressRefused(failure)) {
     refusedAddress.value = true
     return 'address'
+  }
+  if (registered.value && failure.code === 'connection_invalid') {
+    automatically.value = false
+    error.value = t('devices.work.connectionInvalid')
+    return undefined
   }
   if (saveRequested.value && registered.value) {
     automatically.value = false
@@ -198,7 +206,10 @@ const submit = async (): Promise<void> => {
     }
     if (saveRequested.value) await saveAccess()
     if (automatically.value && canEnable.value && !enabled.value) {
-      await enableAutoDelivery(registered.value)
+      await enableAutoDelivery(
+        registered.value,
+        connectionSnapshot(trimmed.value),
+      )
       enabled.value = true
     }
     await setOutputDevice(props.outputId, registered.value)

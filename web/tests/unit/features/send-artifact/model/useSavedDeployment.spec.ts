@@ -516,6 +516,11 @@ it('saves the password the operator asked to keep only once the send succeeded',
   expect(writes()).toHaveLength(1)
   expect(JSON.parse(String(writes()[0]![1]?.body))).toEqual({
     credential: 'router-secret',
+    expected_connection: {
+      device: 'http://10.255.0.1',
+      username: 'admin',
+      interface: 'Wireguard0',
+    },
   })
   expect(deployment.state.value).toBe('applied')
   expect(deployment.connections.storedCredential.value).toBe(true)
@@ -707,6 +712,7 @@ it('states the refusal at the address when a confirmed send stopped before any a
 it.each([
   ['secret_store_unavailable', 503, 'devices.credential.unavailable'],
   ['credential_invalid', 422, 'devices.credential.invalid'],
+  ['connection_invalid', 422, 'devices.work.connectionInvalid'],
   ['something_else', 422, 'send.password.save.failed'],
 ])(
   'reads the refusal %s of a password kept after a send',

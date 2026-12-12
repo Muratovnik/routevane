@@ -1423,7 +1423,16 @@ savedTest(
       }),
     ).toBeVisible()
     expect(applies).toHaveLength(1)
-    expect(saves).toEqual([{ credential: kept }])
+    expect(saves).toEqual([
+      {
+        credential: kept,
+        expected_connection: {
+          device: 'http://192.0.2.1',
+          username: 'admin',
+          interface: 'Wireguard0',
+        },
+      },
+    ])
     const stored = await page.evaluate(() =>
       JSON.stringify({
         local: { ...localStorage },

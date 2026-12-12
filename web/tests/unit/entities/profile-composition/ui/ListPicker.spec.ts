@@ -385,9 +385,12 @@ describe('ListPicker', () => {
         for (const width of [1024, 1280, 1440]) {
           await page.viewport(width, 640)
           const cell = screen.getByRole('rowheader', { name: title }).element()
-          const chip = screen
-            .getByRole('button', { name: new RegExp(category) })
-            .element()
+          // ResizeObserver determines how many category buttons fit.
+          const categoryButton = screen.getByRole('button', {
+            name: new RegExp(category),
+          })
+          await expect.element(categoryButton).toBeVisible()
+          const chip = categoryButton.element()
           expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth + 1)
           expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1)
         }

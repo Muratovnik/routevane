@@ -1,5 +1,6 @@
 import * as v from 'valibot'
 
+import { expectedConnection, type ConnectionSnapshot } from './devices'
 import {
   count,
   decode,
@@ -45,11 +46,7 @@ export type DeployConnection =
       deviceID: string
       token?: string
       password: string
-      expectedConnection: {
-        device: string
-        username: string
-        interfaceName: string
-      }
+      expectedConnection: ConnectionSnapshot
     }
 
 const comparisonSchema = fields({
@@ -181,11 +178,7 @@ const deployBody = (
   'deviceID' in connection
     ? {
         device_id: connection.deviceID,
-        expected_connection: {
-          device: connection.expectedConnection.device,
-          username: connection.expectedConnection.username,
-          interface: connection.expectedConnection.interfaceName,
-        },
+        expected_connection: expectedConnection(connection.expectedConnection),
         ...(connection.token
           ? { token: connection.token }
           : { password: connection.password }),

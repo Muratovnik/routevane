@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
 import { render } from 'vitest-browser-vue'
 
 import ProfilesView from '@/features/profiles/ui/ProfilesView.vue'
@@ -179,14 +178,7 @@ describe('ProfilesView row outcomes', () => {
     await screen.getByRole('menuitem', { name: 'Archive' }).click()
     const archive = screen.getByRole('button', { name: 'Archive 1' })
     expect(archive.element()).toBeDisabled()
-    await actions.click()
-    await expect
-      .element(screen.getByRole('menuitem', { name: 'Archive' }))
-      .toHaveAttribute('aria-disabled', 'true')
-    await expect
-      .element(screen.getByRole('menuitem', { name: 'Rebuild files' }))
-      .toHaveAttribute('aria-disabled', 'true')
-    await userEvent.keyboard('{Escape}')
+    await expect.element(actions).toBeDisabled()
 
     held.resolve(json({ error: 'controlled refusal' }, 503))
     await expect

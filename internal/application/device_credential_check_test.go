@@ -94,7 +94,7 @@ func TestAPasswordTheDeviceRefusesIsNotKept(t *testing.T) {
 	if !store.devices[0].CredentialStored || secrets.secrets[secretKey(device.ID)] != "right" {
 		t.Fatalf("a refused replacement changed the saved password: device = %#v secrets = %#v", store.devices[0], secrets.secrets)
 	}
-	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "wrong"); !errors.Is(err, ErrDeviceAuthRejected) {
+	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "wrong", nil); !errors.Is(err, ErrDeviceAuthRejected) {
 		t.Fatalf("enable with a refused password: err = %v", err)
 	}
 	if store.devices[0].AutoDeliver || secrets.secrets[secretKey(device.ID)] != "right" {

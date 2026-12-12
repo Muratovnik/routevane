@@ -474,7 +474,7 @@ const onMenu = (card: ProfileCard, key: string): void => {
           >
             <div class="profiles__actions">
               <RvMenu
-                :disabled="library.rebuilding.value !== ''"
+                :disabled="library.changingShelf.value"
                 :items="menuItems(card)"
                 :label="t('profiles.menu', { name: displayName(card) })"
                 @select="(key) => onMenu(card, key)"

@@ -7,6 +7,11 @@ import { useNotify } from '@/shared/model/useNotify'
 
 const DEVICES = '/v1/devices'
 const REQUIREMENTS = '/v1/deployments/targets'
+const DESTINATION = {
+  device: 'http://10.255.0.1',
+  username: 'admin',
+  interface: 'Wireguard0',
+}
 const TYPED = 'dummy-router-value'
 
 const json = (payload: unknown, status = 200): Response =>
@@ -205,7 +210,10 @@ describe('a connection password', () => {
     await screen.getByRole('button', { name: 'Save password' }).click()
     await expect.element(screen.getByText('Password saved')).toBeVisible()
     expect(registry.writes).toEqual([
-      { path: 'device-1/credential', body: { credential: TYPED } },
+      {
+        path: 'device-1/credential',
+        body: { credential: TYPED, expected_connection: DESTINATION },
+      },
     ])
     // The password is held for the one request and not kept in the page.
     await expect
@@ -223,7 +231,7 @@ describe('a connection password', () => {
     await expect.element(toggle).toHaveAttribute('aria-checked', 'true')
     expect(registry.writes.at(-1)).toEqual({
       path: 'device-1/auto-delivery',
-      body: { enabled: true },
+      body: { enabled: true, expected_connection: DESTINATION },
     })
 
     // Removing the password asks first, and the question says that delivery
@@ -273,7 +281,10 @@ describe('a connection password', () => {
     await screen.getByRole('button', { name: 'Save password' }).click()
     await expect.element(screen.getByText('Password saved')).toBeVisible()
     expect(registry.writes).toEqual([
-      { path: 'device-1/credential', body: { credential: TYPED } },
+      {
+        path: 'device-1/credential',
+        body: { credential: TYPED, expected_connection: DESTINATION },
+      },
     ])
   })
 
@@ -499,11 +510,19 @@ describe('changing a saved connection', () => {
     expect(registry.writes).toEqual([
       {
         path: 'device-1/credential',
-        body: { credential: 'revoked', credential_kind: 'token' },
+        body: {
+          credential: 'revoked',
+          credential_kind: 'token',
+          expected_connection: DESTINATION,
+        },
       },
       {
         path: 'device-1/credential',
-        body: { credential: TYPED, credential_kind: 'token' },
+        body: {
+          credential: TYPED,
+          credential_kind: 'token',
+          expected_connection: DESTINATION,
+        },
       },
     ])
   })

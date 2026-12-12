@@ -169,9 +169,9 @@ type Backend interface {
 	ForgetDevice(context.Context, string) error
 	// SaveDeviceCredential checks the password with a read-only login before
 	// keeping it (ADR 0059) and answers what the check found.
-	SaveTypedDeviceCredential(context.Context, string, string, string) (application.Device, application.CredentialCheck, error)
+	SaveTypedDeviceCredential(ctx context.Context, id, secret, kind string, expected *application.DeviceConnectionSnapshot) (application.Device, application.CredentialCheck, error)
 	RemoveDeviceCredential(context.Context, string) (application.Device, error)
-	EnableAutoDelivery(ctx context.Context, id, secret string) (application.Device, error)
+	EnableAutoDelivery(ctx context.Context, id, secret string, expected *application.DeviceConnectionSnapshot) (application.Device, error)
 	DisableAutoDelivery(context.Context, string) (application.Device, error)
 	DeployableTargets() []application.DeployableTarget
 	DeployPlan(context.Context, application.DeployCommand) (application.DeployPlan, error)

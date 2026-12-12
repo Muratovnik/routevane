@@ -50,7 +50,15 @@ for (const locale of ['en', 'ru'] as const) {
       expect(registry.writes).toEqual([
         {
           path: 'fake-router/credential',
-          body: { credential: 'test-reissued', credential_kind: 'token' },
+          body: {
+            credential: 'test-reissued',
+            credential_kind: 'token',
+            expected_connection: {
+              device: 'http://10.255.0.1',
+              username: 'admin',
+              interface: 'Wireguard0',
+            },
+          },
         },
       ])
       await page.reload()

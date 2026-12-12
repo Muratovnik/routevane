@@ -238,7 +238,9 @@ describe('browser product ownership', () => {
       await writeFile(join(dataRoot, 'owned-data.txt'), 'owned data')
       const exited = once(product.process, 'exit')
       product.process.stdin!.end()
-      await expect(resolvesWithin(exited, 1000)).resolves.toBe(true)
+      // A spawn event can precede Node startup. This case needs a confirmed
+      // exit before cleanup, independent of how fast the child starts.
+      await exited
       expect(product.process.exitCode).toBe(0)
       expect(product.isAlive()).toBe(false)
       await expect(

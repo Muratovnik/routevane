@@ -86,6 +86,7 @@ const renderEditor = (
   overrides: Partial<{
     outputs: typeof OUTPUTS
     busy: boolean
+    categories: typeof CATEGORIES
     exclusions: string[]
     priority: string[]
     listDomains: Record<string, string[]>
@@ -728,6 +729,75 @@ describe('ProfileEditor', () => {
     expect(composition(screen)).toEqual(['Discord', 'Telegram', 'YouTube'])
     await expect.element(handle).toHaveFocus()
     await expect.element(screen.getByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('appends an existing row newly included by a live category after a reorder', async () => {
+    const preview = stubPreview()
+    const screen = await renderEditor({
+      categories: [{ ...CATEGORIES[0]!, lists: ['discord'] }],
+    })
+    await settle()
+    screen
+      .getByRole('button', { name: /^Change priority of list Discord/ })
+      .element()
+      .focus()
+    await userEvent.keyboard('{ArrowDown}')
+    await screen.rerender({ categories: CATEGORIES })
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    expect(
+      screen
+        .getByRole('button', { name: COMPOSED })
+        .elements()
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual([
+      'Change priority of list YouTube, position 1',
+      'Change priority of list Discord, position 2',
+      'Change priority of list Telegram, position 3',
+    ])
+
+    // The server appends new members after the explicit priority (ADR 0036).
+    const selection = {
+      categories: ['communication'],
+      priority: ['youtube', 'discord'],
+    }
+    const last = preview.mock.lastCall as unknown[] | undefined
+    expect(JSON.parse(String((last?.[1] as RequestInit).body))).toMatchObject(
+      selection,
+    )
+    await screen.getByRole('button', { name: SAVE }).click()
+    expect(screen.emitted('save')?.at(-1)?.[1]).toMatchObject(selection)
+  })
+
+  it('saves the displayed order after moving past an unchecked list and selecting it again', async () => {
+    stubPreview()
+    const screen = await renderEditor()
+    await settle()
+    await screen
+      .getByRole('checkbox', { name: 'Remove Telegram from the profile' })
+      .click()
+    screen
+      .getByRole('button', { name: /^Change priority of list Discord/ })
+      .element()
+      .focus()
+    await userEvent.keyboard('{ArrowDown}')
+    await screen
+      .getByRole('checkbox', { name: 'Add Telegram to the profile' })
+      .click()
+    expect(
+      screen
+        .getByRole('button', { name: COMPOSED })
+        .elements()
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual([
+      'Change priority of list Telegram, position 1',
+      'Change priority of list YouTube, position 2',
+      'Change priority of list Discord, position 3',
+    ])
+    await screen.getByRole('button', { name: SAVE }).click()
+    expect(screen.emitted('save')?.at(-1)?.[1]).toMatchObject({
+      priority: ['telegram', 'youtube', 'discord'],
+    })
   })
 
   it('saves the priority changed with the keyboard drag handle', async () => {

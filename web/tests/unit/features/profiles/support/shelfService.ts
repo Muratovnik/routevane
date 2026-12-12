@@ -42,6 +42,7 @@ type ServiceOptions = {
   profileReadFails?: boolean
   nextCursor?: string
   holdRefresh?: Promise<void>
+  archiveResponse?: Promise<Response>
   /** Archived profiles beyond the ones listed, which the server counts. */
   archivedElsewhere?: number
   /** What a profile's formats left on routers (ADR 0060). */
@@ -278,6 +279,8 @@ export const installShelfService = (options: ServiceOptions) => {
     })
     const decoration = decorations[input]
     if (decoration !== undefined) return Promise.resolve(json(decoration))
+    if (input.endsWith('/archive') && options.archiveResponse)
+      return options.archiveResponse
     const answered = route(input, method)
     if (answered !== null && input.endsWith('/refresh') && options.holdRefresh)
       return options.holdRefresh.then(() => answered)

@@ -6,6 +6,7 @@ import {
   type DeployableTarget,
 } from '@/shared/api/deploy'
 import {
+  connectionSnapshot,
   disableAutoDelivery,
   enableAutoDelivery,
   forgetDevice,
@@ -224,10 +225,13 @@ export const useDevices = () => {
         code: refusalCode(error),
         field: refusalField(error),
       }
-      // The refusal says the registry moved on without this tab: another
-      // window removed the password. Read it again so the screen states what
-      // the server holds rather than what this tab last saw.
-      if (failure.value.status === 409) void initialize()
+      // Another window may have removed the password or edited the
+      // destination. Show the current registry before the next attempt.
+      if (
+        failure.value.status === 409 ||
+        failure.value.code === 'connection_invalid'
+      )
+        void initialize()
       return false
     }
   }
@@ -295,14 +299,13 @@ export const useDevices = () => {
     credential: string,
     kind: 'password' | 'token' = 'password',
   ): Promise<boolean> => {
-    if (!secretStoreAvailable.value || credential === '')
+    const device = devices.value.find((candidate) => candidate.id === id)
+    if (!device || !secretStoreAvailable.value || credential === '')
       return Promise.resolve(false)
     credentialCheck.value = null
     return run(
       () =>
-        kind === 'token'
-          ? saveDeviceCredential(id, credential, kind)
-          : saveDeviceCredential(id, credential),
+        saveDeviceCredential(id, connectionSnapshot(device), credential, kind),
       (saved) => {
         credentialCheck.value = saved.verification ?? null
         applyWrite(saved, {})
@@ -332,7 +335,7 @@ export const useDevices = () => {
     )
       return Promise.resolve(false)
     return run(
-      () => enableAutoDelivery(id),
+      () => enableAutoDelivery(id, connectionSnapshot(device)),
       (saved) => applyWrite(saved, {}),
     )
   }

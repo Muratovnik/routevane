@@ -57,6 +57,11 @@ const test = served.extend<{ credentialFreeClient: string }>({
   },
 })
 
+const DESTINATION = {
+  device: 'http://10.255.0.1',
+  username: 'admin',
+  interface: 'Wireguard0',
+}
 const TYPED = 'dummy-router-value'
 
 // A page that starts from a registry of its own, empty: what the product behind
@@ -129,7 +134,10 @@ test('saving a password, switching delivery on, and removing the password are se
   ).toBeVisible()
   // The password goes to the server once, and the page keeps no field for it.
   expect(registry.writes).toEqual([
-    { path: 'fake-router/credential', body: { credential: TYPED } },
+    {
+      path: 'fake-router/credential',
+      body: { credential: TYPED, expected_connection: DESTINATION },
+    },
   ])
   await expect(
     deviceField(credential, 'deploy.field.password.keenetic'),
@@ -142,7 +150,7 @@ test('saving a password, switching delivery on, and removing the password are se
   await expect(toggle).toBeChecked()
   expect(registry.writes.at(-1)).toEqual({
     path: 'fake-router/auto-delivery',
-    body: { enabled: true },
+    body: { enabled: true, expected_connection: DESTINATION },
   })
   await expect(
     page.getByRole('button', { name: /^Home router / }),

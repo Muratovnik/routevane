@@ -251,7 +251,7 @@ func TestChangingAConnectionRevokesConsentCredentialAndOldRouteOwnership(t *test
 		retiredTarget, retiredConnection = target, connection
 		return nil
 	}
-	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "password"); err != nil {
+	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "password", nil); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := devices.UpdateDevice(context.Background(), device.ID, "New name", "http://10.255.0.2", "operator", "Wireguard1")
@@ -276,7 +276,7 @@ func TestRenamingADeviceKeepsConsentForTheSameConnection(t *testing.T) {
 	secrets := &fakeSecretStore{available: true}
 	devices, _ := deviceService(t, secrets)
 	device := registered(t, devices)
-	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "password"); err != nil {
+	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "password", nil); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := devices.UpdateDevice(context.Background(), device.ID, "New name", device.Address, device.Account, device.Interface)
@@ -292,7 +292,7 @@ func TestAConnectionChangeStopsWhenItsCredentialCannotBeRevoked(t *testing.T) {
 	secrets := &fakeSecretStore{available: true}
 	devices, store := deviceService(t, secrets)
 	device := registered(t, devices)
-	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "password"); err != nil {
+	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "password", nil); err != nil {
 		t.Fatal(err)
 	}
 	secrets.deleteErr = errors.New("credential store locked")
@@ -314,7 +314,7 @@ func TestUnattendedDeliveryIsOnlyOnWhenTheStoreHoldsTheSecretAndDisablingKeepsIt
 	devices, _ := deviceService(t, secrets)
 	device := registered(t, devices)
 
-	enabled, err := devices.EnableAutoDelivery(context.Background(), device.ID, "пароль")
+	enabled, err := devices.EnableAutoDelivery(context.Background(), device.ID, "пароль", nil)
 	if err != nil || !enabled.AutoDeliver || !enabled.CredentialStored {
 		t.Fatalf("device = %#v err = %v", enabled, err)
 	}
@@ -355,7 +355,7 @@ func TestADeviceWithoutCredentialRequirementsCanOptInWithoutAStoredSecret(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	device, err := devices.EnableAutoDelivery(context.Background(), id, "")
+	device, err := devices.EnableAutoDelivery(context.Background(), id, "", nil)
 	if err != nil || !device.AutoDeliver {
 		t.Fatalf("device = %#v err = %v", device, err)
 	}
@@ -381,7 +381,7 @@ func TestADeviceWithoutADeployerCannotOptInToAutomaticDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := devices.EnableAutoDelivery(context.Background(), id, ""); !errors.Is(err, ErrDeployerUnavailable) {
+	if _, err := devices.EnableAutoDelivery(context.Background(), id, "", nil); !errors.Is(err, ErrDeployerUnavailable) {
 		t.Fatalf("err = %v", err)
 	}
 	if store.devices[0].AutoDeliver {
@@ -411,7 +411,7 @@ func TestWithoutAStoreUnattendedDeliveryIsRefused(t *testing.T) {
 	if devices.SecretStoreAvailable() {
 		t.Fatal("availability must reflect the platform")
 	}
-	_, err := devices.EnableAutoDelivery(context.Background(), device.ID, "пароль")
+	_, err := devices.EnableAutoDelivery(context.Background(), device.ID, "пароль", nil)
 	if !errors.Is(err, ErrSecretStoreUnavailable) {
 		t.Fatalf("err = %v", err)
 	}
@@ -424,7 +424,7 @@ func TestAFailedFlagWriteTakesTheStoredSecretWithIt(t *testing.T) {
 	devices, store := deviceService(t, secrets)
 	device := registered(t, devices)
 	store.updateErr = errors.New("disk full")
-	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "пароль"); err == nil {
+	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "пароль", nil); err == nil {
 		t.Fatal("expected the write to fail")
 	}
 	if _, held := secrets.secrets[secretKey(device.ID)]; held {
@@ -446,7 +446,7 @@ func TestForgettingADeviceRemovesItsCredentialFirst(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "пароль"); err != nil {
+	if _, err := devices.EnableAutoDelivery(context.Background(), device.ID, "пароль", nil); err != nil {
 		t.Fatal(err)
 	}
 	secrets.deleteErr = errors.New("store locked")
@@ -506,7 +506,7 @@ func TestAFailedCompensationIsReportedAlongsideTheOriginalFailure(t *testing.T) 
 	secrets.deleteErr = errors.New("store locked")
 
 	const secret = "топ-секретный-пароль"
-	_, err := devices.EnableAutoDelivery(context.Background(), device.ID, secret)
+	_, err := devices.EnableAutoDelivery(context.Background(), device.ID, secret, nil)
 	if err == nil {
 		t.Fatal("expected the write to fail")
 	}

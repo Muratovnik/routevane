@@ -109,6 +109,11 @@ describe('useDevices saved password', () => {
     const [write] = writesTo('/v1/devices/device-1/credential')
     expect(JSON.parse(String((write?.[1] as RequestInit).body))).toEqual({
       credential: 'dummy-secret',
+      expected_connection: {
+        device: 'http://10.255.0.1',
+        username: 'admin',
+        interface: 'Wireguard0',
+      },
     })
     expect(devices.devices.value[0]?.credentialStored).toBe(true)
     expect(JSON.stringify(devices.devices.value)).not.toContain('dummy-secret')
@@ -162,6 +167,11 @@ describe('useDevices saved password', () => {
     const [write] = writesTo('/v1/devices/device-1/auto-delivery')
     expect(JSON.parse(String((write?.[1] as RequestInit).body))).toEqual({
       enabled: true,
+      expected_connection: {
+        device: 'http://10.255.0.1',
+        username: 'admin',
+        interface: 'Wireguard0',
+      },
     })
   })
 
@@ -231,23 +241,29 @@ describe('useDevices saved password', () => {
     },
   )
 
-  it('reads the registry again when delivery was refused for a missing password', async () => {
-    let reads = 0
-    install(
-      () => {
-        reads += 1
-        return json({ devices: [wire()], secret_store_available: true })
-      },
-      () => json({ error: 'credential_required' }, 409),
-    )
-    const devices = useDevices()
-    await devices.initialize()
+  it.each([
+    ['credential_required', 409],
+    ['connection_invalid', 422],
+  ] as const)(
+    'reads the registry again when delivery returns %s',
+    async (code, status) => {
+      let reads = 0
+      install(
+        () => {
+          reads += 1
+          return json({ devices: [wire()], secret_store_available: true })
+        },
+        () => json({ error: code }, status),
+      )
+      const devices = useDevices()
+      await devices.initialize()
 
-    await expect(devices.enable('device-1')).resolves.toBe(false)
+      await expect(devices.enable('device-1')).resolves.toBe(false)
 
-    expect(devices.failure.value?.status).toBe(409)
-    await vi.waitFor(() => expect(reads).toBe(2))
-  })
+      expect(devices.failure.value).toMatchObject({ code, status })
+      await vi.waitFor(() => expect(reads).toBe(2))
+    },
+  )
 })
 
 describe('useDevices requirements', () => {
