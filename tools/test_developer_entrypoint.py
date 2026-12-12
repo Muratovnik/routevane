@@ -205,19 +205,23 @@ class DeveloperEntrypointTests(unittest.TestCase):
         self.assertIn(malformed.name, rejected.stdout + rejected.stderr)
         self.assertEqual(malformed.read_bytes(), original.encode("utf-8"))
 
-    def test_installed_heavy_gate_owns_the_outer_check_and_its_refusal(self):
+    def test_installed_heavy_gate_owns_the_heavy_entrypoints_and_their_refusal(self):
         entrypoint, bin_dir = self.entrypoint_with_path_probe()
         (bin_dir / "heavy-gate.ps1").write_text(
             "ConvertTo-Json -Compress -InputObject @($args)\nexit 75\n", encoding="utf-8")
         env = {**self.env, "PATH": os.pathsep.join([str(bin_dir), self.env["PATH"]])}
-        for verb in ("check", "test-browser"):
-            result = subprocess.run([PWSH, "-NoProfile", "-File", str(entrypoint), verb],
-                                    env=env, cwd=self.root, capture_output=True, text=True, timeout=15)
-            self.assertEqual(75, result.returncode, result.stdout + result.stderr)
-            arguments = json.loads(result.stdout)
-            self.assertEqual(["run", "--kind", verb, "--"], arguments[:4])
-            self.assertEqual(["pwsh", "-NoLogo", "-NoProfile", "-File", str(entrypoint),
-                              verb, "-InsideHeavyGate"], arguments[-7:])
+        for verb in ("check", "Check-Web", "test-browser"):
+            with self.subTest(verb=verb):
+                result = subprocess.run([PWSH, "-NoProfile", "-File", str(entrypoint), verb],
+                                        env=env, cwd=self.root, capture_output=True, text=True, timeout=15)
+                self.assertEqual(75, result.returncode, result.stdout + result.stderr)
+                arguments = json.loads(result.stdout)
+                self.assertEqual(["run", "--kind", verb.lower(), "--"], arguments[:4])
+                self.assertEqual(["pwsh", "-NoLogo", "-NoProfile", "-File", str(entrypoint),
+                                  verb, "-InsideHeavyGate"], arguments[-7:])
+        result = subprocess.run([PWSH, "-NoProfile", "-File", str(entrypoint), "doctor"],
+                                env=env, cwd=self.root, capture_output=True, text=True, timeout=15)
+        self.assert_ok(result)
 
     def test_granted_worker_count_reaches_the_child_without_reentering_the_gate(self):
         entrypoint, bin_dir = self.entrypoint_with_path_probe()
@@ -236,6 +240,27 @@ class DeveloperEntrypointTests(unittest.TestCase):
         result = subprocess.run([PWSH, "-NoProfile", "-File", str(entrypoint), "check"],
                                 env=env, cwd=self.root, capture_output=True, text=True, timeout=15)
         self.assertIn('{"flags": "-trimpath -p=2"}', result.stdout, result.stderr)
+        self.assertIn("Command failed with exit code 29", result.stderr)
+
+    def test_check_web_runs_its_npm_gate_with_the_lease_worker_count(self):
+        entrypoint, bin_dir = self.entrypoint_with_path_probe()
+        web = self.root / "web"
+        web.mkdir()
+        browser = web / "fake chromium"
+        browser.touch()
+        (bin_dir / "heavy-gate.ps1").write_text(
+            "if ($env:HEAVY_GATE_K) { exit 75 }\n"
+            "$env:HEAVY_GATE_K = $env:VITEST_MAX_WORKERS = 2\n"
+            "& $args[4] @($args[5..($args.Count - 1)])\nexit $LASTEXITCODE\n", encoding="utf-8")
+        (bin_dir / "node.ps1").write_text("Write-Output $env:TEST_BROWSER\nexit 0\n", encoding="utf-8")
+        (bin_dir / "npm.ps1").write_text(
+            "ConvertTo-Json -Compress -InputObject @($args + $env:VITEST_MAX_WORKERS + $env:GOFLAGS)\n"
+            "exit 29\n", encoding="utf-8")
+        env = {**self.env, "HEAVY_GATE_K": "", "VITEST_MAX_WORKERS": "", "GOFLAGS": "-trimpath",
+               "TEST_BROWSER": str(browser), "PATH": os.pathsep.join([str(bin_dir), self.env["PATH"]])}
+        result = subprocess.run([PWSH, "-NoProfile", "-File", str(entrypoint), "check-web"],
+                                env=env, cwd=self.root, capture_output=True, text=True, timeout=15)
+        self.assertIn('["run","check","2","-trimpath"]', result.stdout, result.stderr)
         self.assertIn("Command failed with exit code 29", result.stderr)
 
     def test_browser_cache_is_shared_with_the_primary_checkout(self):

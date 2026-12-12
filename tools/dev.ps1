@@ -754,7 +754,7 @@ function Install-Hooks {
 # The installed host gate owns the lease. A clean checkout also runs on
 # machines without it. Mark the child explicitly because the gate can run a
 # command without a lease after an internal failure.
-if ($Command -in @('check', 'test-browser') -and -not $InsideHeavyGate) {
+if ($Command -in @('check', 'check-web', 'test-browser') -and -not $InsideHeavyGate) {
     $Gate = Get-Command heavy-gate.ps1 -CommandType ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
     $Shim = if ($Gate) { $Gate.Source } elseif ($IsWindows) {
         Join-Path ([Environment]::GetFolderPath('UserProfile')) '.agent-host-runtime/bin/heavy-gate.ps1'
@@ -762,7 +762,7 @@ if ($Command -in @('check', 'test-browser') -and -not $InsideHeavyGate) {
     if ($Shim -and (Test-Path -LiteralPath $Shim -PathType Leaf)) {
         Push-Location $RepositoryRoot
         try {
-            & $Shim run --kind $Command '--' pwsh -NoLogo -NoProfile -File $PSCommandPath $Command -InsideHeavyGate
+            & $Shim run --kind $Command.ToLowerInvariant() '--' pwsh -NoLogo -NoProfile -File $PSCommandPath $Command -InsideHeavyGate
             exit $LASTEXITCODE
         } finally { Pop-Location }
     }
