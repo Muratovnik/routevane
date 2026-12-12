@@ -7,7 +7,6 @@ commands = [
   "tools/dev.ps1 check",
   "pwsh -File tools/dev.ps1 check",
   "pwsh -NoLogo -NoProfile -File tools/dev.ps1 check",
-  "dev.cmd check",
 ]
 self_gated = true
 level = "integration"
@@ -31,8 +30,59 @@ commands = [
   "tools/dev.ps1 test-browser",
   "pwsh -File tools/dev.ps1 test-browser",
   "pwsh -NoLogo -NoProfile -File tools/dev.ps1 test-browser",
-  "dev.cmd test-browser",
 ]
 self_gated = true
 level = "integration"
 workers = { min = 1, want = 4, env = ["GOMAXPROCS"] }
+
+# In web/, npm run check matches through its first TypeScript check.
+# Desktop's npm run check has no Nuxt step and remains a quick check.
+[[kind]]
+name = "web-check-direct"
+commands = [
+  "npm --prefix web run check",
+  "npm --prefix=web run check",
+  "npm --prefix web run typecheck",
+  "npm --prefix=web run typecheck",
+  "nuxt typecheck",
+  "nuxi typecheck",
+  "node web/node_modules/@nuxt/cli/bin/nuxi.mjs typecheck",
+]
+except = ["-h", "--help", "-v", "--version"]
+level = "handoff"
+workers = { min = 1, want = 4, env = ["VITEST_MAX_WORKERS"], per_worker = false }
+seed = { cores = 6, memory_gb = 5 }
+
+[[kind]]
+name = "web-build"
+commands = [
+  "npm run build",
+  "npm run-script build",
+  "npm --prefix web run build",
+  "npm --prefix=web run build",
+  "npm --prefix web run generate",
+  "npm --prefix=web run generate",
+  "nuxt build",
+  "nuxt generate",
+  "nuxi build",
+  "nuxi generate",
+  "node web/node_modules/@nuxt/cli/bin/nuxi.mjs build",
+  "node web/node_modules/@nuxt/cli/bin/nuxi.mjs generate",
+]
+except = ["-h", "--help", "-v", "--version"]
+level = "handoff"
+seed = { cores = 5, memory_gb = 4 }
+
+[[kind]]
+name = "web-lint"
+commands = [
+  "npm --prefix web run lint",
+  "npm --prefix=web run lint",
+  "eslint .",
+  "eslint web",
+  "node web/node_modules/eslint/bin/eslint.js .",
+  "node web/node_modules/eslint/bin/eslint.js web",
+]
+except = ["-h", "--help", "-v", "--version", "--print-config", "--inspect-config"]
+level = "handoff"
+seed = { cores = 4, memory_gb = 4 }
