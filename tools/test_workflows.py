@@ -26,9 +26,12 @@ class WorkflowContracts(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.go = shutil.which("go") or "C:/Program Files/Go/bin/go.exe"
-        self.env = {key: value for key, value in os.environ.items()
-                    if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR")}
-        self.env["AGENTMEMORY_INJECT_CONTEXT"] = "false"
+        # Isolate only the parent checkout. Clearing and repopulating the
+        # process environment drops empty Git config values on Windows.
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"):
+            if key in os.environ:
+                self.addCleanup(os.environ.__setitem__, key, os.environ.pop(key))
+        self.env = {**os.environ, "AGENTMEMORY_INJECT_CONTEXT": "false"}
         for relative in ("go.mod", "go.sum", "tools/workflowcheck/main.go"):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -51,8 +54,7 @@ class WorkflowContracts(unittest.TestCase):
         )
 
     def check(self):
-        with patch.dict(os.environ, self.env, clear=True):
-            return workflow_problems(self.root, self.go)
+        return workflow_problems(self.root, self.go)
 
     def test_quotes_comments_and_run_text_need_no_frontend_installation(self):
         text = self.workflow(f"uses: '{PIN}'")
