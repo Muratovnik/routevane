@@ -11,6 +11,27 @@ This file starts at the first published version, 0.1.0.
 
 ## [Unreleased]
 
+## [0.4.4](https://github.com/Muratovnik/routevane/compare/v0.4.3...v0.4.4) (2026-12-13)
+
+### Highlights
+
+You can combine pasted entries, files and live links in one list, then compare the published routes with a Keenetic router before sending changes.
+
+Before updating, stop Routevane and back up `data/`. This release upgrades the database to schema 25. To return to 0.4.3, restore the backup and the previous executable with its matching catalog. Older versions reject the new catalog fields.
+
+### Features
+
+- **Lists** ([95d5f95](https://github.com/Muratovnik/routevane/commit/95d5f95be2d87858bebffec90d363d560b1ef702)) Check up to eight HTTPS links alongside manual entries. Review duplicates and rejected networks, then keep the links for future refreshes or save a one-time copy. Configuration exports omit the links, so re-enter them after a transfer.
+- **Keenetic** ([95d5f95](https://github.com/Muratovnik/routevane/commit/95d5f95be2d87858bebffec90d363d560b1ef702)) Compare manual routes and domain groups with the published file. Copy eligible groups into the profile without deleting the originals. Choose which lists should block traffic when the tunnel goes down. KeeneticOS 5.2 and later also support access tokens over HTTPS.
+- **Desktop** ([95d5f95](https://github.com/Muratovnik/routevane/commit/95d5f95be2d87858bebffec90d363d560b1ef702), [634787f](https://github.com/Muratovnik/routevane/commit/634787f06ee91c4a672d6ab1dcf72979083dc09a)) If the saved port is in use, quit and retry later or choose a new port. After changing ports, update previously copied subscription URLs.
+- **Development** ([7570434](https://github.com/Muratovnik/routevane/commit/7570434a0417dc04fc7179d73b7ad40bc9a40d93)) Contributors can prepare checks for staged changes before committing.
+
+### Bug Fixes
+
+- **Profiles and connections** ([634787f](https://github.com/Muratovnik/routevane/commit/634787f06ee91c4a672d6ab1dcf72979083dc09a), [4992e39](https://github.com/Muratovnik/routevane/commit/4992e39d5dc648961f22444339ea3f64d07f6563)) Editing keeps unsaved drafts when a refresh fails. Profile actions and device confirmations stay tied to the selection you reviewed.
+- **Accessibility** ([6fe61b6](https://github.com/Muratovnik/routevane/commit/6fe61b699cbf6dee82f1ffbc3902ea1e34206356)) Screen readers can read the rule forecast on mobile layouts.
+- **Development** ([d7d0168](https://github.com/Muratovnik/routevane/commit/d7d0168dc5b14f760e40a0c0adc08e5362c04d26), [503cbd2](https://github.com/Muratovnik/routevane/commit/503cbd21bd0e5ee6c1c09979225f77952168b24a), [d476de2](https://github.com/Muratovnik/routevane/commit/d476de22fe04b1b0a65d43616a0680afe80d5df0), [74d5435](https://github.com/Muratovnik/routevane/commit/74d5435f8655adfc9b8357d5fb6224e5b009bfc0)) Commit checks follow the staged paths and verify the staged content. Standalone web checks also enforce the project checks.
+
 ## [0.4.3](https://github.com/Muratovnik/routevane/compare/v0.4.2...v0.4.3) (2026-10-31)
 
 ### Features
