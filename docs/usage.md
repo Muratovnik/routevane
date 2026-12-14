@@ -420,6 +420,12 @@ preferences. A preview warning tells you when custom sources were omitted; add
 them again after transfer. Local catalog discoveries are also excluded because
 another installation may not have the same files.
 
+Profiles keep their category selections even if a category is currently empty.
+Priorities, exclusions, and domain edits for lists that temporarily left a
+category are preserved while those lists remain in the library. Preferences for
+deleted lists are omitted. An empty profile needs lists added back before it
+can publish a file.
+
 After import, publish each format to create a new artifact and subscription.
 Imported connections start with no saved password and automatic delivery off. Set up
 [delivery](#applying-an-artifact-to-a-device) again where wanted: saving a router

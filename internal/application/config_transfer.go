@@ -510,22 +510,9 @@ func (s *PublicationService) ExportConfigTransfer(ctx context.Context) ([]byte, 
 		return nil, fmt.Errorf("export configuration: %w", err)
 	}
 	doc.Version = ConfigTransferVersion
-	// A repository may not know the live catalog (and therefore cannot filter
-	// stale rows). Always project this field through the application accessor so
-	// the writer preserves known stored order, drops removed ids and appends
-	// current ids canonically before portable reference remapping.
-	priority, priorityErr := s.DefaultPriority(ctx)
-	if priorityErr != nil {
-		return nil, priorityErr
-	}
-	doc.Settings.DefaultPriority = priority
-	for i := range doc.Outputs {
-		// A removed custom or catalog list can no longer supply a route policy.
-		doc.Outputs[i].FQDNRejectLists = slices.DeleteFunc(doc.Outputs[i].FQDNRejectLists, func(id string) bool { return !slices.Contains(priority, id) })
-	}
+	s.prepareTransferExport(&doc)
 	omitCustomSources(&doc)
 	canonicalizeTransferReferences(&doc)
-	s.completeTransferDefaultPriority(&doc)
 	if err := s.validateTransferShape(&doc, nil); err != nil {
 		return nil, err
 	}
@@ -1008,66 +995,50 @@ func canonicalizeTransferReferences(d *ConfigTransferDocument) {
 	canonicalizeTransfer(d)
 }
 
-// completeTransferDefaultPriority fills custom-list refs that a repository
-// export may not know how to order (for example, an older repository adapter
-// that predates the global table). The live application accessor normally
-// already supplies them; appending here keeps the v1.3 writer a full
-// permutation without inventing an order for unrelated catalog ids.
-func (s *PublicationService) completeTransferDefaultPriority(d *ConfigTransferDocument) {
-	if d.Version != ConfigTransferVersion || d.Settings.DefaultPriority == nil {
-		return
-	}
-	removed := make(map[string]struct{}, len(d.Removals))
-	for _, removal := range d.Removals {
-		if removal.Kind == RemovalList {
-			removed[removal.ID] = struct{}{}
-		}
-	}
-	allowed := make(map[string]struct{}, len(s.config.Definitions)+len(d.CustomLists))
+// prepareTransferExport resolves stored preferences against the same snapshot
+// as the exported profiles. A category edit may leave dormant priorities and
+// overrides, which must survive a transfer if their list still exists. Only
+// references to deleted lists are discarded; explicit composition references
+// are validated later rather than silently changing the author's selection.
+func (s *PublicationService) prepareTransferExport(d *ConfigTransferDocument) {
+	lists := make(map[string]bool, len(s.config.Definitions)+len(d.CustomLists))
 	for id := range s.config.Definitions {
-		if _, local := s.config.LocalListIDs[id]; !local {
-			if _, gone := removed[id]; gone {
-				continue
+		lists[id] = true
+	}
+	for _, list := range d.CustomLists {
+		lists[list.Ref] = true
+	}
+	categories := make(map[string]bool, len(s.config.Categories)+len(d.CustomCategories))
+	for id := range s.config.Categories {
+		categories[id] = true
+	}
+	for _, category := range d.CustomCategories {
+		categories[category.Ref] = true
+	}
+	lists, categories, members := s.transferCompositionCatalog(*d, lists, categories)
+	known := slices.Sorted(maps.Keys(lists))
+	for i := range d.Profiles {
+		profile := &d.Profiles[i]
+		profile.Priority = filterKnownPriority(profile.Priority, known)
+		profile.Exclusions = filterKnownPriority(profile.Exclusions, known)
+		profile.ListDomains = maps.Clone(profile.ListDomains)
+		maps.DeleteFunc(profile.ListDomains, func(id string, _ []string) bool { return !lists[id] })
+	}
+	for i := range d.Outputs {
+		d.Outputs[i].FQDNRejectLists = filterKnownPriority(d.Outputs[i].FQDNRejectLists, known)
+	}
+	// Match DefaultPriority's grouped fallback without reading a second, newer
+	// store or registry snapshot while an edit is in progress.
+	grouped := []string{}
+	for _, categoryID := range slices.Sorted(maps.Keys(categories)) {
+		for _, listID := range slices.Sorted(maps.Keys(members[categoryID])) {
+			if members[categoryID][listID] == MembershipAdded && lists[listID] {
+				grouped = append(grouped, listID)
 			}
-			allowed[id] = struct{}{}
 		}
 	}
-	for _, list := range d.CustomLists {
-		allowed[list.Ref] = struct{}{}
-	}
-	ordered := make([]string, 0, len(allowed))
-	seen := make(map[string]struct{}, len(allowed))
-	for _, id := range d.Settings.DefaultPriority {
-		if _, ok := allowed[id]; !ok {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		ordered = append(ordered, id)
-		seen[id] = struct{}{}
-	}
-	for _, id := range slices.Sorted(maps.Keys(s.config.Definitions)) {
-		if _, local := s.config.LocalListIDs[id]; local {
-			continue
-		}
-		if _, gone := removed[id]; gone {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		ordered = append(ordered, id)
-		seen[id] = struct{}{}
-	}
-	for _, list := range d.CustomLists {
-		if _, ok := seen[list.Ref]; ok {
-			continue
-		}
-		ordered = append(ordered, list.Ref)
-		seen[list.Ref] = struct{}{}
-	}
-	d.Settings.DefaultPriority = ordered
+	portable := slices.DeleteFunc(known, func(id string) bool { _, local := s.config.LocalListIDs[id]; return local })
+	d.Settings.DefaultPriority = mergePriority(d.Settings.DefaultPriority, mergePriority(grouped, portable))
 }
 
 func nilSlices(d *ConfigTransferDocument) {
@@ -1264,7 +1235,7 @@ func (s *PublicationService) validateTransferShape(d *ConfigTransferDocument, va
 		if len(t.DisabledSources) > maxCustomSourcesTotal || len(t.Includes)+len(t.Excludes) > maxListVerdicts || len(d.Memberships)+verdictTotal > maxTransferRows {
 			return transferError("limit_exceeded", p)
 		}
-		definition, _ := s.baseDefinition(t.ListRef)
+		definition := s.config.Definitions[t.ListRef]
 		available := map[string]bool{}
 		for _, src := range definition.Sources {
 			available[src.ID] = true
@@ -1278,7 +1249,7 @@ func (s *PublicationService) validateTransferShape(d *ConfigTransferDocument, va
 			return transferError("invalid_shape", p)
 		}
 	}
-	effectiveLists, effectiveCategories, members := s.transferCompositionCatalog(*d, lists, categories)
+	effectiveLists, effectiveCategories, _ := s.transferCompositionCatalog(*d, lists, categories)
 	if carriesDefaultPriority(d.Version) && d.Settings.DefaultPriority != nil {
 		available := slices.Sorted(maps.Keys(effectiveLists))
 		if !validPriorityPermutation(d.Settings.DefaultPriority, available) {
@@ -1327,7 +1298,7 @@ func (s *PublicationService) validateTransferShape(d *ConfigTransferDocument, va
 			Exclusions: r.Exclusions, ListDomains: r.ListDomains,
 			Priority: r.Priority,
 		}
-		validated, err := validTransferComposition(composition, effectiveLists, effectiveCategories, members)
+		validated, err := validTransferComposition(composition, effectiveLists, effectiveCategories)
 		if err != nil {
 			return transferError("invalid_reference", p)
 		}
@@ -1467,15 +1438,19 @@ func (s *PublicationService) transferCompositionCatalog(d ConfigTransferDocument
 	return effectiveLists, effectiveCategories, members
 }
 
-// validTransferComposition applies the same rules as validComposition to the
-// catalog that the transfer will install. In particular, a category is not a
-// substitute for a list unless its effective memberships resolve to one.
-func validTransferComposition(c ProfileComposition, lists, categories map[string]bool, members map[string]map[string]MembershipState) (ProfileComposition, error) {
+// validTransferComposition validates persisted state, not a request to create
+// a profile. Live categories can become empty, and a detached list's overrides
+// and priority remain meaningful if it is later added back. Unknown references,
+// contradictory selections and malformed domain sets are still refused.
+func validTransferComposition(c ProfileComposition, lists, categories map[string]bool) (ProfileComposition, error) {
 	listIDs := domain.StableStrings(c.Lists)
 	categoryIDs := domain.StableStrings(c.Categories)
 	exclusions := domain.StableStrings(c.Exclusions)
-	if len(listIDs) > maxCompositionItems || len(categoryIDs) > maxCompositionItems || len(exclusions) > maxCompositionItems {
+	if len(listIDs) > maxCompositionItems || len(categoryIDs) > maxCompositionItems || len(exclusions) > maxCompositionItems || len(c.Priority) > maxCompositionItems {
 		return ProfileComposition{}, errors.New("limit")
+	}
+	if len(listIDs) == 0 && len(categoryIDs) == 0 {
+		return ProfileComposition{}, errors.New("empty")
 	}
 	for _, id := range listIDs {
 		if domain.ValidateSlug(id) != nil || !lists[id] {
@@ -1499,33 +1474,18 @@ func validTransferComposition(c ProfileComposition, lists, categories map[string
 			return ProfileComposition{}, errors.New("contradiction")
 		}
 	}
-	resolved := append([]string(nil), listIDs...)
-	for _, categoryID := range categoryIDs {
-		for listID, state := range members[categoryID] {
-			if state == MembershipAdded && lists[listID] {
-				resolved = append(resolved, listID)
-			}
-		}
-	}
-	excluded := make(map[string]struct{}, len(exclusions))
-	for _, id := range exclusions {
-		excluded[id] = struct{}{}
-	}
-	withoutExcluded := resolved[:0]
-	for _, id := range resolved {
-		if _, dropped := excluded[id]; !dropped {
-			withoutExcluded = append(withoutExcluded, id)
-		}
-	}
-	resolved = domain.StableStrings(withoutExcluded)
-	if len(resolved) == 0 {
-		return ProfileComposition{}, errors.New("empty")
-	}
-	listDomains, err := normalizeListDomains(c.ListDomains, resolved)
+	listDomains, err := normalizeListDomains(c.ListDomains, slices.Sorted(maps.Keys(lists)))
 	if err != nil {
 		return ProfileComposition{}, err
 	}
-	priority, err := normalizePriority(c.Priority, resolved)
+	for _, id := range c.Priority {
+		if !lists[id] {
+			return ProfileComposition{}, errors.New("priority")
+		}
+	}
+	// Unstored positions are resolved at build time. Materializing them here
+	// would change their order relative to lists added after the transfer.
+	priority, err := normalizePriority(c.Priority, c.Priority)
 	if err != nil {
 		return ProfileComposition{}, err
 	}
@@ -1580,12 +1540,30 @@ func (s *PublicationService) prepareApply(d ConfigTransferDocument) (ConfigTrans
 		}
 		return "", transferError("identity_exhausted", "")
 	}
+	listRefs := make([]string, 0, len(d.CustomLists))
+	listIDs := make([]string, 0, len(d.CustomLists))
+	ordinalRefs := true
 	for _, v := range d.CustomLists {
 		id, e := gen("custom-")
 		if e != nil {
 			return a, e
 		}
-		a.CustomListIDs[v.Ref] = id
+		listRefs = append(listRefs, v.Ref)
+		listIDs = append(listIDs, id)
+		ordinalRefs = ordinalRefs && validTransferReference(v.Ref, "custom-list")
+	}
+	// Unranked category members use canonical ID order. Keep that order while
+	// assigning fresh identities, including ordinal refs above nine. Earlier
+	// documents with nonordinal refs retain their lexical reference order.
+	slices.Sort(listIDs)
+	slices.SortFunc(listRefs, func(left, right string) int {
+		if ordinalRefs && len(left) != len(right) {
+			return cmp.Compare(len(left), len(right))
+		}
+		return cmp.Compare(left, right)
+	})
+	for i, ref := range listRefs {
+		a.CustomListIDs[ref] = listIDs[i]
 	}
 	for _, v := range d.CustomCategories {
 		id, e := gen("custom-")

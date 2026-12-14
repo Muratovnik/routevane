@@ -12,7 +12,7 @@ subscriptions, or source-machine database identities. Reusing SQLite ids would
 also make a transfer an accidental persistence protocol rather than a portable
 configuration document.
 
-## Decision
+## Decision at v1.3
 
 `config-transfer-v1.3` exports strict canonical JSON from one read snapshot.
 Operator-owned records use deterministic transfer-local references; catalog
@@ -35,7 +35,7 @@ portable. A v1 document containing a custom source URL is refused.
 The importer still recognizes a legacy `config-transfer-v1.0` document only
 when it has neither a custom source URL nor the v1.1 omission field. This lets a
 non-sensitive old file move forward. V1.1 and v1.2 files remain readable;
-current exports use v1.3 so importers that do not understand the library default
+v1.3 exports use that version so importers that do not understand the library default
 priority fail cleanly rather than silently discarding the order.
 
 Device metadata may transfer, but credentials and automatic delivery do not;
@@ -44,7 +44,7 @@ receive the same raw UTF-8 JSON document. The preview digest travels in the
 `X-Routevane-Transfer-Digest` request header during apply, so an envelope cannot
 rewrite duplicate keys or reduce the document's own size budget. Duplicate keys
 at any depth are refused. Export, preview, apply, and the browser share a 64 MiB
-limit. This covers the current stored maximum — including 200 routes with up to
+limit. This covered the stored maximum at that revision — including 200 routes with up to
 512 list-local domains each and 16,384 membership/verdict rows — with headroom;
 export refuses a document above it instead of creating an unusable file.
 
@@ -59,3 +59,28 @@ installation. Operators preview before apply and re-enter device credentials
 before enabling automatic delivery. They also recreate operator-added HTTP
 sources after transfer. A future schema revision requires a new versioned
 document contract rather than silently accepting extra fields.
+
+## Current contract
+
+The writer now emits `config-transfer-v1.4`, using the profile/list vocabulary
+from [ADR 0039](0039-one-product-vocabulary-across-binary-api-and-storage.md).
+The current shared size limit is 96 MiB; see the
+[transfer guide](../usage.md#moving-configuration-to-another-computer) for the
+operator procedure and compatibility rules.
+
+Validation preserves supported stored states. A live category can become empty,
+and a list can leave it while the profile retains that list's priority, exclusion
+or domain override. These preferences travel unchanged while the list still
+exists. Deleted-list preferences are omitted from the document; explicit list
+and category selections must still resolve. The importer does not materialize
+new category members into a stored priority: doing so would change their order
+relative to members added after the transfer. Profile creation retains its
+nonempty-composition requirement.
+
+Fresh custom-list identities preserve the relative order encoded by the
+exporter's numbered references. This keeps the canonical fallback order of
+unranked category members stable without adding authored priority positions.
+
+Default priority and catalog-source choices are projected from the exported
+snapshot, without consulting a newer mutable library overlay. Export leaves the
+source's saved profiles unchanged.

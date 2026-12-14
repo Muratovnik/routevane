@@ -77,9 +77,11 @@ func TestConfigTransferExportCarriesAndRemapsDefaultPriority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.globalPriority = []string{custom.ID, "example", "stale"}
+	// The live priority has already changed after the exported snapshot.
+	// Export must keep the order read with the rest of the document.
+	store.globalPriority = []string{"example", custom.ID}
 	transferFakeStates.Store(store, &transferFakeState{document: ConfigTransferDocument{
-		Settings:    TransferSettings{RefreshInterval: RefreshOff},
+		Settings:    transferSettings(custom.ID, "example", "stale"),
 		CustomLists: []TransferCustomList{{Ref: custom.ID, Title: custom.Title, Domains: custom.Domains}},
 	}})
 	t.Cleanup(func() { transferFakeStates.Delete(store) })
@@ -400,8 +402,8 @@ func TestConfigTransferValidatesEffectiveCompositionsBeforeApply(t *testing.T) {
 		profile TransferProfile
 	}{
 		{"direct list contradiction", TransferProfile{Ref: "profile-1", Name: "Profile", Lists: []string{"example"}, Exclusions: []string{"example"}, RefreshInterval: RefreshOff}},
-		{"category excluded to empty", TransferProfile{Ref: "profile-1", Name: "Profile", Categories: []string{"collection"}, Exclusions: []string{"example"}, RefreshInterval: RefreshOff}},
-		{"empty category", TransferProfile{Ref: "profile-1", Name: "Profile", Categories: []string{"empty"}, RefreshInterval: RefreshOff}},
+		{"no selection", TransferProfile{Ref: "profile-1", Name: "Profile", RefreshInterval: RefreshOff}},
+		{"unknown category", TransferProfile{Ref: "profile-1", Name: "Profile", Categories: []string{"absent"}, RefreshInterval: RefreshOff}},
 		{"domain key outside effective composition", TransferProfile{Ref: "profile-1", Name: "Profile", Lists: []string{"example"}, ListDomains: map[string][]string{"absent": {"example.test"}}, RefreshInterval: RefreshOff}},
 		{"unnormalizable domain", TransferProfile{Ref: "profile-1", Name: "Profile", Lists: []string{"example"}, ListDomains: map[string][]string{"example": {"bad domain"}}, RefreshInterval: RefreshOff}},
 		{"too many profile domains", TransferProfile{Ref: "profile-1", Name: "Profile", Lists: []string{"example"}, ListDomains: map[string][]string{"example": domains}, RefreshInterval: RefreshOff}},
@@ -470,6 +472,63 @@ func TestConfigTransferNormalizesValidRouteDomainsBeforeApply(t *testing.T) {
 	}
 	if title := applied.CustomCategories[0].Title; title != "Custom category" {
 		t.Fatalf("persisted custom category title = %q", title)
+	}
+}
+
+func TestConfigTransferKeepsSparsePriorityForFutureCategoryEdits(t *testing.T) {
+	for _, priority := range [][]string{nil, {"example"}, {"gamma", "example"}} {
+		t.Run(fmt.Sprint(priority), func(t *testing.T) {
+			publication := newPublicationTestService(t, &publicationFakeStore{}, &publicationFakeFiles{}, mutatingRenderer{}, bytes.NewReader(bytes.Repeat([]byte{0x49}, 256)))
+			for _, id := range []string{"beta", "gamma"} {
+				definition := publication.config.Definitions["example"]
+				definition.ID = id
+				publication.config.Definitions[id] = definition
+			}
+			publication.config.Categories = map[string]domain.CategoryDefinition{
+				"collection": {ID: "collection", Lists: []string{"example", "gamma"}},
+			}
+			payload, err := json.Marshal(ConfigTransferDocument{
+				Version: ConfigTransferVersion, Settings: transferSettings("beta", "example", "gamma"),
+				Profiles: []TransferProfile{{Ref: "profile-1", Name: "Live category", Categories: []string{"collection"}, Priority: priority, RefreshInterval: RefreshOff}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, transferred, err := publication.PreviewConfigTransfer(payload, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := transferred.Profiles[0].Priority
+			if !slices.Equal(got, priority) {
+				t.Fatalf("transfer materialized live category membership: got=%v want=%v", got, priority)
+			}
+			publication.config.Categories["collection"] = domain.CategoryDefinition{ID: "collection", Lists: []string{"example", "beta", "gamma"}}
+			original := publication.resolveComposition(ProfileComposition{Categories: []string{"collection"}, Priority: priority})
+			imported := publication.resolveComposition(ProfileComposition{Categories: []string{"collection"}, Priority: got})
+			if !slices.Equal(imported, original) {
+				t.Fatalf("future category edit changes order after transfer: got=%v want=%v", imported, original)
+			}
+		})
+	}
+}
+
+func TestConfigTransferValidatesSourcesAgainstItsOwnSnapshot(t *testing.T) {
+	store := &publicationFakeStore{}
+	publication := newPublicationTestService(t, store, &publicationFakeFiles{}, mutatingRenderer{}, bytes.NewReader(bytes.Repeat([]byte{0x50}, 256)))
+	definition := publication.config.Definitions["example"]
+	definition.Sources = []domain.SourceDefinition{{ID: "community", Type: domain.SourceHTTP}}
+	publication.config.Definitions["example"] = definition
+	if err := publication.RemoveList(context.Background(), "example"); err != nil {
+		t.Fatal(err)
+	}
+	// This snapshot precedes the removal now visible in the live registry.
+	transferFakeStates.Store(store, &transferFakeState{document: ConfigTransferDocument{
+		Settings: transferSettings("example"),
+		Tunings:  []TransferTuning{{ListRef: "example", DisabledSources: []string{"community"}}},
+	}})
+	t.Cleanup(func() { transferFakeStates.Delete(store) })
+	if _, err := publication.ExportConfigTransfer(context.Background()); err != nil {
+		t.Fatalf("live removal invalidated an earlier coherent snapshot: %v", err)
 	}
 }
 
