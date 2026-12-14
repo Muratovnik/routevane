@@ -20,6 +20,7 @@ import electronUpdater from 'electron-updater'
 import { createUpdates } from './updates.mjs'
 import { createRecovery } from './recovery.mjs'
 import { startBackend } from './backend.mjs'
+import { desktopPaths } from './paths.mjs'
 import { appURL, createTransport, externalURL, isAppURL } from './transport.mjs'
 
 app.setName('Routevane')
@@ -178,20 +179,11 @@ async function recoverHang() {
 
 async function start() {
   const here = fileURLToPath(new URL('.', import.meta.url))
-  const root = resolve(here, '../..')
-  const resources = app.isPackaged
-    ? process.resourcesPath
-    : join(root, '../.cache/build')
-  const assets = app.isPackaged
-    ? join(app.getAppPath(), 'assets')
-    : join(root, '../.cache/desktop/assets')
-  const binary = join(
-    resources,
-    process.platform === 'win32' ? 'routevane.exe' : 'routevane',
-  )
-  const catalog = app.isPackaged
-    ? join(resources, 'catalog')
-    : join(root, '../catalog')
+  const { resources, assets, binary, catalog } = desktopPaths({
+    isPackaged: app.isPackaged,
+    appPath: app.getAppPath(),
+    resourcesPath: process.resourcesPath,
+  })
   const data = process.env.ROUTEVANE_DESKTOP_DATA
     ? resolve(process.env.ROUTEVANE_DESKTOP_DATA)
     : join(app.getPath('userData'), 'data')
