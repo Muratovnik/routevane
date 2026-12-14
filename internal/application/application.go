@@ -220,8 +220,7 @@ func rendererWithContext(ctx context.Context, renderer Renderer) Renderer {
 }
 
 // OutputRenderer optionally gives a renderer the stable output identity needed
-// by formats whose names must remain distinct across outputs. Generic previews
-// and forecasts continue to use Renderer.Render because no stored output exists.
+// by formats whose names must remain distinct across outputs.
 type OutputRenderer interface {
 	RenderOutput(domain.RoutingPlan, string, string) ([]byte, error)
 }
@@ -282,9 +281,8 @@ type BuildOutput interface {
 // PreparedPlan is the immutable handoff between coherent planning/preflight
 // and rendering. Callers may encode Plan before invoking an untrusted renderer.
 type PreparedPlan struct {
-	Plan                domain.RoutingPlan
-	Target              domain.TargetDefinition
-	compositionOverlaps CompositionOverlaps
+	Plan   domain.RoutingPlan
+	Target domain.TargetDefinition
 }
 
 // PrepareLists reads all selected lists at one cutoff and completes
@@ -334,7 +332,11 @@ func prepareLists(ctx context.Context, definitions []domain.ListDefinition, acti
 			return PreparedPlan{}, fmt.Errorf("build routing plan set: %w", err)
 		}
 	}
-	plan.SemanticHash = planner.SemanticHash(plan, target)
+	// BuildPlanSetWith hashes the unbounded target. Only a restored limit
+	// changes the target identity that preflight must check.
+	if target.Constraints.MaxRules != 0 {
+		plan.SemanticHash = planner.SemanticHash(plan, target)
+	}
 	wantLists := make([]string, len(ordered))
 	for i := range ordered {
 		wantLists[i] = ordered[i].ID
@@ -342,7 +344,7 @@ func prepareLists(ctx context.Context, definitions []domain.ListDefinition, acti
 	if !equalStrings(plan.Lists, wantLists) {
 		return PreparedPlan{}, fmt.Errorf("%w: list set mismatch", ErrPreflight)
 	}
-	if err := preflightPlan(plan, target, renderer, cutoff, enforceRuleLimit); err != nil {
+	if _, err := preflightPlan(plan, target, renderer, cutoff, enforceRuleLimit); err != nil {
 		return PreparedPlan{}, err
 	}
 	return PreparedPlan{Plan: plan, Target: target}, nil

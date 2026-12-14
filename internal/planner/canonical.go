@@ -174,17 +174,23 @@ type hashPayload struct {
 }
 
 func SemanticHash(plan domain.RoutingPlan, target domain.TargetDefinition) string {
-	plan = cloneRoutingPlan(plan)
-	CanonicalizePlan(&plan)
+	// Sort only the rules and observations used in the hash. Diagnostic
+	// exclusions can be large. StableStrings copies nested rule metadata.
+	rules := slices.Clone(plan.Rules)
+	sortRules(rules)
 	payload := hashPayload{InterfaceVersion: plan.InterfaceVersion, TargetID: plan.TargetID, FormatKey: plan.FormatKey, PolicyVersion: plan.PolicyVersion, CatalogRevision: plan.CatalogRevision,
 		Target: hashTarget{target.Constraints.SupportsDomainExact, target.Constraints.SupportsDomainSuffix, target.Constraints.SupportsDynamicDNSSet, target.Constraints.SupportsIPv4, target.Constraints.SupportsIPv6, target.Constraints.SupportsPrefixes, target.Constraints.MaxRules, target.Constraints.MaxArtifactSize}}
-	for _, rule := range plan.Rules {
+	// A plan with no rules has always hashed a null rules field.
+	if len(rules) > 0 {
+		payload.Rules = make([]hashRule, 0, len(rules))
+	}
+	for _, rule := range rules {
 		payload.Rules = append(payload.Rules, hashRule{string(rule.Kind), rule.CanonicalValue(), string(rule.Action), rule.ListID, rule.ComponentID, string(rule.SourceClass), domain.StableStrings(rule.Labels), domain.StableStrings(rule.ReasonCodes), domain.StableStrings(rule.ProvenanceRefs)})
 	}
-	for _, sighting := range plan.Sightings {
+	for _, sighting := range canonicalSightings(plan.Sightings) {
 		payload.SightingFingerprints = append(payload.SightingFingerprints, sighting.Fingerprint())
 	}
-	for _, relation := range plan.Relations {
+	for _, relation := range canonicalRelations(plan.Relations) {
 		payload.RelationFingerprints = append(payload.RelationFingerprints, relation.Fingerprint())
 	}
 	slices.Sort(payload.SightingFingerprints)
@@ -192,31 +198,4 @@ func SemanticHash(plan domain.RoutingPlan, target domain.TargetDefinition) strin
 	encoded, _ := json.Marshal(payload)
 	hash := sha256.Sum256(encoded)
 	return hex.EncodeToString(hash[:])
-}
-
-func cloneRoutingPlan(plan domain.RoutingPlan) domain.RoutingPlan {
-	clone := plan
-	clone.Lists = append([]string(nil), plan.Lists...)
-	clone.Rules = append([]domain.RouteRule(nil), plan.Rules...)
-	for i := range clone.Rules {
-		clone.Rules[i].Labels = append([]string(nil), plan.Rules[i].Labels...)
-		clone.Rules[i].ReasonCodes = append([]string(nil), plan.Rules[i].ReasonCodes...)
-		clone.Rules[i].ProvenanceRefs = append([]string(nil), plan.Rules[i].ProvenanceRefs...)
-		if plan.Rules[i].ExpiresAt != nil {
-			expires := *plan.Rules[i].ExpiresAt
-			clone.Rules[i].ExpiresAt = &expires
-		}
-	}
-	clone.Excluded = append([]domain.Excluded(nil), plan.Excluded...)
-	for i := range clone.Excluded {
-		clone.Excluded[i].Candidate.ReasonCodes = append([]string(nil), plan.Excluded[i].Candidate.ReasonCodes...)
-		clone.Excluded[i].Candidate.ProvenanceRefs = append([]string(nil), plan.Excluded[i].Candidate.ProvenanceRefs...)
-		clone.Excluded[i].ReasonCodes = append([]string(nil), plan.Excluded[i].ReasonCodes...)
-		clone.Excluded[i].ProvenanceRefs = append([]string(nil), plan.Excluded[i].ProvenanceRefs...)
-	}
-	clone.Warnings = append([]string(nil), plan.Warnings...)
-	clone.Coverage = append([]domain.Coverage(nil), plan.Coverage...)
-	clone.Relations = append([]domain.Relation(nil), plan.Relations...)
-	clone.Sightings = append([]domain.Sighting(nil), plan.Sightings...)
-	return clone
 }

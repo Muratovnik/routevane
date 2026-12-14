@@ -5,24 +5,25 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Muratovnik/routevane/internal/domain"
+	"github.com/Muratovnik/routevane/internal/planjson"
 	"github.com/Muratovnik/routevane/internal/planner"
 )
 
-// CompositionForecast is what one target would receive from a composition that
-// does not exist yet: the rule budget the device declares, the count the
-// renderer would project into the file, and whether the two fit. The product
-// knows both numbers before anything is created, so it states them instead of
-// letting the first build discover the refusal.
+// CompositionForecast measures one composition against the target's rule
+// budget, any file bounds the renderer can project, and the publication
+// snapshot size. A fit is measured at the planning cutoff.
 type CompositionForecast struct {
 	TargetID string `json:"target_id"`
-	// MaximumRules is the target's own bound. Zero means the target declares
-	// none, and the pair then always fits.
+	// Zero means the target declares no rule bound.
 	MaximumRules   int  `json:"maximum_rules"`
 	ProjectedRules int  `json:"projected_rules"`
 	Fits           bool `json:"fits"`
+	// CapacityLimit explains a refusal when the rule count alone fits.
+	CapacityLimit *CapacityLimit `json:"capacity_limit,omitempty"`
 	// PerList attributes the planned rules to the lists that produced
 	// them, so an overflowing composition is reduced by name rather than by
 	// guesswork. Its sum may be larger than ProjectedRules: a renderer collapses
@@ -33,6 +34,14 @@ type CompositionForecast struct {
 	// Missing lists are excluded from this partial calculation, never counted
 	// as zero. Fits is false until the entire composition can be measured.
 	IncompleteLists []string `json:"incomplete_lists,omitempty"`
+}
+
+// CapacityLimit distinguishes a format refusal (groups or bytes) from the
+// snapshot_bytes needed to retain a publication's routing decisions.
+type CapacityLimit struct {
+	Kind      string `json:"kind"`
+	Projected int    `json:"projected"`
+	Maximum   int    `json:"maximum"`
 }
 
 type OverlapValue struct {
@@ -104,6 +113,17 @@ type ListRuleForecast struct {
 	Rules  int    `json:"rules"`
 }
 
+// ForecastRequest describes a draft and the output settings that affect
+// planning or size. ProfileID selects the same composition checks as editing
+// that profile. An omitted ID uses the defaults for a new profile.
+type ForecastRequest struct {
+	ProfileComposition
+	ProfileID            string   `json:"profile_id,omitempty"`
+	Targets              []string `json:"targets,omitempty"`
+	KeepAddressesTargets []string `json:"keep_addresses_targets,omitempty"`
+	FQDNGroupPrefix      string   `json:"fqdn_group_prefix,omitempty"`
+}
+
 // ForecastComposition answers what a composition would cost on each requested
 // target, before a profile, an output, an attempt, or an artifact exists. It is a
 // read: the composition travels as an argument, the profile it builds is a value
@@ -113,7 +133,30 @@ type ListRuleForecast struct {
 // offering the choice needs; a named set is answered in sorted order, so the
 // same request always produces the same document.
 func (s *PublicationService) ForecastComposition(ctx context.Context, requested ProfileComposition, targetIDs []string) ([]CompositionForecast, error) {
-	return s.ForecastCompositionKeeping(ctx, requested, targetIDs, nil)
+	return s.ForecastCompositionKeeping(ctx, ForecastRequest{ProfileComposition: requested, Targets: targetIDs})
+}
+
+func (s *PublicationService) forecastProfile(ctx context.Context, request ForecastRequest) (Profile, error) {
+	if request.ProfileID != "" {
+		current, err := s.Profile(ctx, request.ProfileID)
+		if err != nil {
+			return Profile{}, err
+		}
+		return s.editedProfile(current, request.ProfileComposition)
+	}
+	composition, err := s.validCompositionWithDefaultPriority(ctx, request.ProfileComposition)
+	if err != nil {
+		return Profile{}, err
+	}
+	// A profile-local domain override carries the 32 hex characters of its
+	// profile ID in its provenance. Reserve the same width for the snapshot
+	// without generating or storing a new identity.
+	return Profile{
+		ID:    strings.Repeat("0", 32),
+		Lists: composition.Lists, Categories: composition.Categories,
+		Exclusions: composition.Exclusions, ListDomains: composition.ListDomains,
+		Priority: composition.Priority,
+	}, nil
 }
 
 // ForecastCompositionKeeping is ForecastComposition for a profile some of whose
@@ -121,35 +164,36 @@ func (s *PublicationService) ForecastComposition(ctx context.Context, requested 
 // formats plan the way their build will, so the forecast counts the addresses the
 // file will hold. Each named format must be among the forecast targets and able
 // to take both kinds of rule: a setting the format cannot have is refused, not
-// silently forecast as off.
-func (s *PublicationService) ForecastCompositionKeeping(ctx context.Context, requested ProfileComposition, targetIDs, keepAddresses []string) ([]CompositionForecast, error) {
-	// The composition passes exactly the checks profile creation applies, so a
-	// forecast can never describe a composition the product would then refuse to
-	// store, and a composition resolving to nothing is refused here by name.
-	composition, err := s.validCompositionWithDefaultPriority(ctx, requested)
+// silently forecast as off. The optional prefix sizes the FQDN output using
+// the same names that its next build will write.
+func (s *PublicationService) ForecastCompositionKeeping(ctx context.Context, request ForecastRequest) ([]CompositionForecast, error) {
+	profile, err := s.forecastProfile(ctx, request)
 	if err != nil {
 		return nil, err
 	}
-	targets, err := s.forecastTargets(targetIDs)
+	targets, err := s.forecastTargets(request.Targets)
 	if err != nil {
 		return nil, err
 	}
-	keep, err := s.forecastKeepAddresses(targets, keepAddresses)
+	keep, err := s.forecastKeepAddresses(targets, request.KeepAddressesTargets)
 	if err != nil {
 		return nil, err
 	}
-	// An ephemeral profile carries no identity because there is no profile: it is the
-	// argument shape prepareProfile already accepts, not a row waiting to be
-	// written.
-	profile := Profile{
-		Lists: composition.Lists, Categories: composition.Categories,
-		Exclusions: composition.Exclusions, ListDomains: composition.ListDomains,
-		Priority: composition.Priority,
+	fqdnPrefix := request.FQDNGroupPrefix
+	if fqdnPrefix != "" && (!slices.Contains(targets, "keenetic-dns") || ValidateFQDNPrefix("keenetic-dns", fqdnPrefix) != nil) {
+		return nil, ErrFQDNPrefix
 	}
 	cutoff := s.config.Clock.Now().UTC()
 	forecasts := make([]CompositionForecast, 0, len(targets))
 	for _, targetID := range targets {
-		forecast, err := s.forecastTarget(ctx, profile, targetID, cutoff, planner.Options{KeepAddressesBesideNames: keep[targetID]})
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		output := Output{TargetID: targetID, KeepAddresses: keep[targetID]}
+		if targetID == "keenetic-dns" {
+			output.FQDNGroupPrefix = fqdnPrefix
+		}
+		forecast, err := s.forecastTarget(ctx, profile, output, cutoff)
 		if err != nil {
 			return nil, err
 		}
@@ -208,15 +252,17 @@ func (s *PublicationService) forecastKeepAddresses(targets, requested []string) 
 // changes nothing about which rules the plan holds and only decides whether
 // that refusal fires — and predicting that refusal is the whole point, which it
 // cannot do from behind it.
-func (s *PublicationService) forecastTarget(ctx context.Context, profile Profile, targetID string, cutoff time.Time, options planner.Options) (CompositionForecast, error) {
-	target, renderer, err := s.target(targetID)
+func (s *PublicationService) forecastTarget(ctx context.Context, profile Profile, output Output, cutoff time.Time) (CompositionForecast, error) {
+	target, renderer, err := s.target(output.TargetID)
 	if err != nil {
 		return CompositionForecast{}, fmt.Errorf("invalid forecast target")
 	}
 	renderer = rendererWithContext(ctx, renderer)
+	forecast := CompositionForecast{TargetID: target.ID, MaximumRules: target.Constraints.MaxRules}
+	options := output.PlannerOptions()
 	unbounded := target
 	unbounded.Constraints.MaxRules = 0
-	prepared, _, err := s.prepareProfileAt(ctx, profile, unbounded, renderer, cutoff, options)
+	prepared, _, err := s.prepareProfileAt(ctx, profile, unbounded, renderer, cutoff, options, &forecast)
 	var incomplete []string
 	if unavailableForecastCoverage(err) {
 		// Publication is still all-or-nothing. Inspection can retain the complete
@@ -224,7 +270,7 @@ func (s *PublicationService) forecastTarget(ctx context.Context, profile Profile
 		var available []string
 		for _, id := range s.ResolvedLists(profile) {
 			one := Profile{Lists: []string{id}, ListDomains: profile.ListDomains}
-			_, _, listErr := s.prepareProfileAt(ctx, one, unbounded, renderer, cutoff, options)
+			_, _, listErr := s.prepareProfileAt(ctx, one, unbounded, renderer, cutoff, options, nil)
 			if unavailableForecastCoverage(listErr) {
 				incomplete = append(incomplete, id)
 			} else if listErr != nil {
@@ -239,33 +285,98 @@ func (s *PublicationService) forecastTarget(ctx context.Context, profile Profile
 				Overlaps: CompositionOverlaps{Items: []CompositionOverlap{}}}, nil
 		}
 		subset := Profile{Lists: available, Priority: available, ListDomains: profile.ListDomains}
-		prepared, _, err = s.prepareProfileAt(ctx, subset, unbounded, renderer, cutoff, options)
+		prepared, _, err = s.prepareProfileAt(ctx, subset, unbounded, renderer, cutoff, options, &forecast)
 	}
 	if err != nil {
 		return CompositionForecast{}, err
 	}
-	projected, err := renderer.ProjectedRuleCount(cloneRoutingPlan(prepared.Plan))
-	if err != nil {
-		return CompositionForecast{}, fmt.Errorf("%w: invalid renderer projection: %w", ErrPreflight, err)
-	}
-	if projected < 0 {
-		return CompositionForecast{}, fmt.Errorf("%w: invalid renderer projection", ErrPreflight)
-	}
 	// A zero contribution is useful inside a larger plan. An entirely empty
 	// artifact is refused by every file renderer and must not be offered as a fit.
-	if projected == 0 {
+	if forecast.ProjectedRules == 0 {
 		return CompositionForecast{TargetID: target.ID, MaximumRules: target.Constraints.MaxRules,
 			IncompleteLists: s.ResolvedLists(profile), PerList: []ListRuleForecast{},
 			Overlaps: CompositionOverlaps{Items: []CompositionOverlap{}}}, nil
 	}
-	maximum := target.Constraints.MaxRules
-	return CompositionForecast{
-		TargetID: target.ID, MaximumRules: maximum, ProjectedRules: projected,
-		Fits:            len(incomplete) == 0 && (maximum == 0 || projected <= maximum),
-		IncompleteLists: incomplete,
-		PerList:         rulesPerList(prepared.Plan),
-		Overlaps:        prepared.compositionOverlaps,
-	}, nil
+	forecast.IncompleteLists = incomplete
+	forecast.PerList = rulesPerList(prepared.Plan)
+	if len(incomplete) != 0 || forecast.MaximumRules > 0 && forecast.ProjectedRules > forecast.MaximumRules {
+		return forecast, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return CompositionForecast{}, err
+	}
+	limit, err := forecastArtifactLimit(prepared, renderer, output.FQDNGroupPrefix)
+	if err != nil {
+		return CompositionForecast{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return CompositionForecast{}, err
+	}
+	if limit != nil {
+		if limit.Kind == domain.ArtifactRules {
+			// A catalog alias can declare a looser budget than the format.
+			forecast.MaximumRules = limit.Maximum
+		} else {
+			forecast.CapacityLimit = &CapacityLimit{Kind: limit.Kind, Projected: limit.Projected, Maximum: limit.Maximum}
+		}
+		return forecast, nil
+	}
+	// Only otherwise publishable targets need a snapshot measurement. Count
+	// the same encoding Build saves: exclusions, sightings and labels make
+	// rule counts or final file sizes unreliable proxies for this bound.
+	snapshot, err := planjson.Encode(prepared.Plan)
+	if err != nil {
+		return CompositionForecast{}, fmt.Errorf("%w: encode plan snapshot: %w", ErrPreflight, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return CompositionForecast{}, err
+	}
+	// A diagnostic alias publishes this exact JSON as its file. The alias
+	// can impose a smaller byte budget than the snapshot store does.
+	if maximum := target.Constraints.MaxArtifactSize; target.RendererID == domain.RawJSONTargetDefinition().RendererID &&
+		maximum > 0 && maximum < planjson.MaxBytes && len(snapshot) > maximum {
+		forecast.CapacityLimit = &CapacityLimit{Kind: domain.ArtifactBytes, Projected: len(snapshot), Maximum: maximum}
+		return forecast, nil
+	}
+	if len(snapshot) > planjson.MaxBytes {
+		forecast.CapacityLimit = &CapacityLimit{Kind: "snapshot_bytes", Projected: len(snapshot), Maximum: planjson.MaxBytes}
+		return forecast, nil
+	}
+	forecast.Fits = true
+	return forecast, nil
+}
+
+// Only pure renderers opt in. Forecasts must not start a plugin's Render
+// operation to find a file size that its projection contract cannot express.
+type artifactSizer interface {
+	ProjectedArtifactSize(domain.RoutingPlan, string) (int, error)
+}
+
+func forecastArtifactLimit(prepared PreparedPlan, renderer Renderer, prefix string) (*domain.ArtifactLimitError, error) {
+	sizer, ok := renderer.(artifactSizer)
+	if !ok {
+		return nil, nil
+	}
+	size, err := sizer.ProjectedArtifactSize(cloneRoutingPlan(prepared.Plan), prefix)
+	maximum := prepared.Target.Constraints.MaxArtifactSize
+	var limit *domain.ArtifactLimitError
+	if err != nil {
+		if !errors.As(err, &limit) {
+			return nil, fmt.Errorf("%w: invalid artifact projection: %w", ErrPreflight, err)
+		}
+		if limit.Kind != domain.ArtifactBytes || maximum == 0 || maximum >= limit.Maximum {
+			return limit, nil
+		}
+		// The catalog alias declares a tighter byte budget than its renderer.
+		size = limit.Projected
+	}
+	if size <= 0 {
+		return nil, fmt.Errorf("%w: invalid projected artifact size", ErrPreflight)
+	}
+	if maximum > 0 && size > maximum {
+		return &domain.ArtifactLimitError{Kind: domain.ArtifactBytes, Projected: size, Maximum: maximum}, nil
+	}
+	return nil, nil
 }
 
 // rulesPerList groups a plan's rules by the list each rule is attributed

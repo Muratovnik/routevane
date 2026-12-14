@@ -26,23 +26,24 @@ func (h *handler) createProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"profile": profile})
 }
 
-// previewComposition forecasts a composition that has not been created. It
-// decodes the same composition fields creation accepts, so a screen forecasts
-// exactly what it is about to create rather than a summary of it, and the
-// answer costs no stored row. targets is optional: an absent or empty set asks
+// previewComposition accepts the same composition fields as create and edit.
+// A profile_id selects an edit. Echoing its stored composition preserves
+// dormant preferences and sparse priority. Nothing is written.
+// targets is optional: an absent or empty set asks
 // about every target in the catalog. keep_addresses_targets names the targets
 // whose format keeps addresses beside domains (ADR 0057), so their forecast
-// counts what their build will publish.
+// counts what their build will publish. fqdn_group_prefix selects the name
+// prefix that will be repeated in every line of a saved FQDN output.
 func (h *handler) previewComposition(w http.ResponseWriter, r *http.Request) {
-	var request struct {
-		application.ProfileComposition
-		Targets              []string `json:"targets"`
-		KeepAddressesTargets []string `json:"keep_addresses_targets"`
-	}
+	var request application.ForecastRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	forecasts, err := h.backend.ForecastCompositionKeeping(r.Context(), request.ProfileComposition, request.Targets, request.KeepAddressesTargets)
+	forecasts, err := h.backend.ForecastCompositionKeeping(r.Context(), request)
+	if errors.Is(err, application.ErrFQDNPrefix) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_fqdn_prefix"})
+		return
+	}
 	if err != nil {
 		h.backendError(w, err)
 		return

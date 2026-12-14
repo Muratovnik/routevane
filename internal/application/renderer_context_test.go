@@ -11,13 +11,14 @@ import (
 )
 
 type rendererContextProbe struct {
-	wantCtx    context.Context
-	cancel     context.CancelFunc
-	stopMethod string
-	stopCall   int
-	calls      map[string]int
-	outputID   string
-	prefix     string
+	wantCtx     context.Context
+	cancel      context.CancelFunc
+	stopMethod  string
+	stopCall    int
+	calls       map[string]int
+	outputID    string
+	prefix      string
+	afterCancel []string
 }
 
 // This test renderer models request-scoped I/O while retaining OutputRenderer.
@@ -38,6 +39,7 @@ func (r contextualTestRenderer) check(method string) error {
 		return errors.New("renderer was not bound to its caller")
 	}
 	if err := r.ctx.Err(); err != nil {
+		r.probe.afterCancel = append(r.probe.afterCancel, method)
 		return err
 	}
 	r.probe.calls[method]++
@@ -76,8 +78,8 @@ func TestPublicationRendererCancellationReachesEveryIOPhase(t *testing.T) {
 		{"export", "projection", 2},
 		{"export", "render", 1},
 		{"export", "validate", 1},
+		{"forecast", "projection", 1},
 		{"forecast", "projection", 2},
-		{"forecast", "projection", 3},
 	} {
 		t.Run(fmt.Sprintf("%s/%s/%d", test.operation, test.method, test.call), func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -100,6 +102,9 @@ func TestPublicationRendererCancellationReachesEveryIOPhase(t *testing.T) {
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("operation lost cancellation: %v (calls=%v)", err, probe.calls)
 			}
+			if len(probe.afterCancel) != 0 {
+				t.Fatalf("renderer called after cancellation: %v", probe.afterCancel)
+			}
 			if len(store.published) != 0 {
 				t.Fatal("canceled operation committed a publication")
 			}
@@ -111,6 +116,22 @@ func TestPublicationRendererCancellationReachesEveryIOPhase(t *testing.T) {
 				t.Fatal("operation mutated the registry renderer")
 			}
 		})
+	}
+}
+
+func TestForecastOnlyInvokesThePluginProjection(t *testing.T) {
+	ctx := t.Context()
+	probe := &rendererContextProbe{wantCtx: ctx, calls: map[string]int{}}
+	renderer := contextualTestRenderer{probe: probe}
+	profile, output := testProfileAndOutput()
+	store := &publicationFakeStore{profile: profile, output: output}
+	publication := newPublicationTestService(t, store, &publicationFakeFiles{}, renderer, bytes.NewReader(bytes.Repeat([]byte{0x61}, 256)))
+	forecasts, err := publication.ForecastComposition(ctx, ProfileComposition{Lists: profile.Lists}, []string{output.TargetID})
+	if err != nil || len(forecasts) != 1 || !forecasts[0].Fits || forecasts[0].ProjectedRules == 0 {
+		t.Fatalf("forecast=%v, error=%v", forecasts, err)
+	}
+	if len(probe.calls) != 1 || probe.calls["projection"] != 2 {
+		t.Fatalf("expected just the two preflight projections, got %v", probe.calls)
 	}
 }
 

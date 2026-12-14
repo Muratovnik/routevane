@@ -38,6 +38,11 @@ func (Renderer) SupportedRuleKinds() []domain.RuleKind {
 func (Renderer) ProjectedRuleCount(plan domain.RoutingPlan) (int, error) {
 	return ProjectedRuleCount(plan)
 }
+func (Renderer) ProjectedArtifactSize(plan domain.RoutingPlan, _ string) (int, error) {
+	payload, err := Render(plan)
+	return len(payload), err
+}
+
 func (Renderer) Render(plan domain.RoutingPlan) ([]byte, error) { return Render(plan) }
 func (Renderer) Validate(payload []byte) error                  { return Validate(payload) }
 
@@ -182,7 +187,7 @@ func renderRules(input []Rule) ([]byte, error) {
 		return nil, err
 	}
 	if len(rules) > MaxLines {
-		return nil, fmt.Errorf("keenetic BAT projection exceeds the line bound")
+		return nil, &domain.ArtifactLimitError{Kind: domain.ArtifactRules, Projected: len(rules), Maximum: MaxLines}
 	}
 	var output bytes.Buffer
 	for _, rule := range rules {
@@ -194,7 +199,7 @@ func renderRules(input []Rule) ([]byte, error) {
 		output.WriteString(line)
 	}
 	if output.Len() > MaxArtifactSize {
-		return nil, fmt.Errorf("keenetic BAT projection exceeds the byte bound")
+		return nil, &domain.ArtifactLimitError{Kind: domain.ArtifactBytes, Projected: output.Len(), Maximum: MaxArtifactSize}
 	}
 	return output.Bytes(), nil
 }

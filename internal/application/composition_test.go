@@ -170,3 +170,45 @@ func TestCompositionRootRefusesACategoryWithAnUnknownList(t *testing.T) {
 		t.Fatal("expected the composition to be refused")
 	}
 }
+
+// A live category can lose a member and later regain it. Echoing a saved
+// composition under another name must not reassign the unranked members.
+func TestRenamePreservesStoredComposition(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		members, priority []string
+		domains           map[string][]string
+	}{
+		{"dormant", []string{"discord"}, []string{"roblox", "discord"}, map[string][]string{"roblox": {}}},
+		{"sparse", []string{"discord", "roblox"}, []string{"discord"}, nil},
+		{"legacy", []string{"discord", "roblox"}, nil, nil},
+		{"temporarily empty", nil, []string{"discord"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := categoryTestService(t)
+			s.config.Categories["games"] = domain.CategoryDefinition{ID: "games", Title: "Games", Lists: tc.members}
+			old := profileWith(nil, []string{"games"}, nil)
+			old.Priority = tc.priority
+			old.ListDomains = tc.domains
+			store := s.config.Store.(*publicationFakeStore)
+			store.profile = old
+			prior := ProfilePublicationRevision(old)
+			request := ProfileComposition{Categories: []string{"games"}, Priority: tc.priority, ListDomains: tc.domains}
+			got, err := s.UpdateProfile(t.Context(), old.ID, "Renamed", request)
+			if err != nil || got.Name != "Renamed" || store.profile.Name != got.Name || ProfilePublicationRevision(store.profile) != prior {
+				t.Fatalf("renamed=%+v err=%v saved=%+v", got, err, store.profile)
+			}
+			for _, bad := range []ProfileComposition{
+				{Categories: []string{"games"}, Priority: []string{"youtube"}},
+				{Categories: []string{"games"}, ListDomains: map[string][]string{"youtube": {"invalid.example"}}},
+				{Categories: []string{"absent"}, Priority: tc.priority, ListDomains: tc.domains},
+				{Categories: []string{"games"}, Exclusions: []string{"gone"}, Priority: tc.priority, ListDomains: tc.domains},
+				{Categories: []string{"games"}, Lists: []string{"gone"}, Priority: tc.priority, ListDomains: tc.domains},
+			} {
+				if _, err := s.UpdateProfile(t.Context(), old.ID, "Changed", bad); err == nil || store.profile.Name != got.Name || ProfilePublicationRevision(store.profile) != prior {
+					t.Fatalf("invalid change persisted: %+v", bad)
+				}
+			}
+		})
+	}
+}

@@ -326,8 +326,9 @@ func (f *fakeBackend) CreateProfile(_ context.Context, _ string, composition app
 // ForecastCompositionKeeping answers the way the application does: an unknown target
 // is refused with a plain error rather than answered with silence, and a known
 // one comes back with the numbers a screen refuses on.
-func (f *fakeBackend) ForecastCompositionKeeping(_ context.Context, composition application.ProfileComposition, targets, keepAddresses []string) ([]application.CompositionForecast, error) {
-	f.forecastComposition, f.forecastTargets, f.forecastKeepAddresses = composition, targets, keepAddresses
+func (f *fakeBackend) ForecastCompositionKeeping(_ context.Context, request application.ForecastRequest) ([]application.CompositionForecast, error) {
+	targets := request.Targets
+	f.forecastComposition, f.forecastTargets, f.forecastKeepAddresses = request.ProfileComposition, targets, request.KeepAddressesTargets
 	known := map[string]application.CompositionForecast{
 		"keenetic": {
 			TargetID: "keenetic", MaximumRules: 1024, ProjectedRules: 1742, Fits: false,

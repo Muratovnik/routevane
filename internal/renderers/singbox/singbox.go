@@ -52,6 +52,11 @@ func (Renderer) SupportedRuleKinds() []domain.RuleKind {
 func (Renderer) ProjectedRuleCount(plan domain.RoutingPlan) (int, error) {
 	return ProjectedRuleCount(plan)
 }
+func (Renderer) ProjectedArtifactSize(plan domain.RoutingPlan, _ string) (int, error) {
+	payload, err := Render(plan)
+	return len(payload), err
+}
+
 func (Renderer) Render(plan domain.RoutingPlan) ([]byte, error) { return Render(plan) }
 func (Renderer) Validate(payload []byte) error                  { return Validate(payload) }
 
@@ -187,7 +192,7 @@ func renderRule(input Rule) ([]byte, error) {
 		return nil, fmt.Errorf("encode sing-box rule set: %w", err)
 	}
 	if output.Len() > MaxArtifactSize {
-		return nil, fmt.Errorf("sing-box rule set projection exceeds the byte bound")
+		return nil, &domain.ArtifactLimitError{Kind: domain.ArtifactBytes, Projected: output.Len(), Maximum: MaxArtifactSize}
 	}
 	return output.Bytes(), nil
 }
@@ -207,7 +212,7 @@ func canonicalRule(input Rule) (Rule, error) {
 		return Rule{}, fmt.Errorf("projection contains no entries")
 	}
 	if total > MaxEntries {
-		return Rule{}, fmt.Errorf("projection exceeds entry bound")
+		return Rule{}, &domain.ArtifactLimitError{Kind: domain.ArtifactRules, Projected: total, Maximum: MaxEntries}
 	}
 	return result, nil
 }

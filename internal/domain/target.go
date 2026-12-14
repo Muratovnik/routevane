@@ -1,5 +1,26 @@
 package domain
 
+import "fmt"
+
+const (
+	ArtifactRules  = "rules"
+	ArtifactGroups = "groups"
+	ArtifactBytes  = "bytes"
+)
+
+// ArtifactLimitError records the actual cost at the format's refusal point.
+// The same numbers can explain a failed projection without exposing any of
+// the entries that would have gone into the file.
+type ArtifactLimitError struct {
+	Kind      string
+	Projected int
+	Maximum   int
+}
+
+func (e *ArtifactLimitError) Error() string {
+	return fmt.Sprintf("artifact needs %d %s, maximum %d", e.Projected, e.Kind, e.Maximum)
+}
+
 type TargetConstraints struct {
 	SupportsDomainExact   bool
 	SupportsDomainSuffix  bool

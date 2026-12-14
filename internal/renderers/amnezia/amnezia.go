@@ -56,6 +56,11 @@ func (Renderer) SupportedRuleKinds() []domain.RuleKind {
 func (Renderer) ProjectedRuleCount(plan domain.RoutingPlan) (int, error) {
 	return ProjectedRuleCount(plan)
 }
+func (Renderer) ProjectedArtifactSize(plan domain.RoutingPlan, _ string) (int, error) {
+	payload, err := Render(plan)
+	return len(payload), err
+}
+
 func (Renderer) Render(plan domain.RoutingPlan) ([]byte, error) { return Render(plan) }
 func (Renderer) Validate(payload []byte) error                  { return Validate(payload) }
 
@@ -176,7 +181,7 @@ func renderSites(input []Site) ([]byte, error) {
 		return nil, fmt.Errorf("encode split-tunnel list: %w", err)
 	}
 	if output.Len() > MaxArtifactSize {
-		return nil, fmt.Errorf("split-tunnel list projection exceeds the byte bound")
+		return nil, &domain.ArtifactLimitError{Kind: domain.ArtifactBytes, Projected: output.Len(), Maximum: MaxArtifactSize}
 	}
 	return output.Bytes(), nil
 }
@@ -196,7 +201,7 @@ func canonicalSites(input []Site) ([]Site, error) {
 		return nil, fmt.Errorf("projection contains no entries")
 	}
 	if total > MaxEntries {
-		return nil, fmt.Errorf("projection exceeds entry bound")
+		return nil, &domain.ArtifactLimitError{Kind: domain.ArtifactRules, Projected: total, Maximum: MaxEntries}
 	}
 	return result, nil
 }

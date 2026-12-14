@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -556,8 +557,20 @@ func (s *PublicationService) target(id string) (domain.TargetDefinition, Rendere
 const maxObjectNameRunes = 120
 
 // maxCompositionItems bounds each stored part of a composition independently.
-// The resolved set is bounded by the catalog, which is itself bounded.
+// A new composition ranks every resolved list. A live category can grow later
+// without consuming another stored priority position.
 const maxCompositionItems = 128
+
+// ProfilePriorityLimitError reports the total number of positions needed
+// to store a composition that exceeds SQLite's priority budget.
+type ProfilePriorityLimitError struct {
+	Projected int
+	Maximum   int
+}
+
+func (e ProfilePriorityLimitError) Error() string {
+	return fmt.Sprintf("profile needs %d priority positions, maximum %d", e.Projected, e.Maximum)
+}
 
 // A domain override is deliberately smaller than the request body limit. It
 // is an operator-authored correction to one catalog list, not another feed
@@ -581,7 +594,7 @@ func (s *PublicationService) validComposition(requested ProfileComposition) (Pro
 	lists := domain.StableStrings(requested.Lists)
 	categories := domain.StableStrings(requested.Categories)
 	exclusions := domain.StableStrings(requested.Exclusions)
-	if len(lists) > maxCompositionItems || len(categories) > maxCompositionItems || len(exclusions) > maxCompositionItems {
+	if len(categories) > maxCompositionItems || len(exclusions) > maxCompositionItems {
 		return ProfileComposition{}, fmt.Errorf("invalid profile composition")
 	}
 	for _, id := range lists {
@@ -621,6 +634,11 @@ func (s *PublicationService) validComposition(requested ProfileComposition) (Pro
 	resolved := s.resolveComposition(composition)
 	if len(resolved) == 0 {
 		return ProfileComposition{}, fmt.Errorf("invalid profile composition")
+	}
+	// Count the complete distinct selection, after category expansion and
+	// exclusions. The direct IDs themselves also have to fit in storage.
+	if positions := max(len(lists), len(resolved)); positions > maxCompositionItems {
+		return ProfileComposition{}, ProfilePriorityLimitError{Projected: positions, Maximum: maxCompositionItems}
 	}
 	listDomains, err := normalizeListDomains(requested.ListDomains, resolved)
 	if err != nil {
@@ -966,6 +984,33 @@ func (s *PublicationService) Profile(ctx context.Context, id string) (Profile, e
 	return s.config.Store.Profile(ctx, id)
 }
 
+// The editor echoes all five stored fields even for a rename. A live category
+// may have lost a member since that profile was created. Its saved position
+// and domain override still belong to the profile if that member returns.
+func (c ProfileComposition) matchesStored(p Profile) bool {
+	return equalStrings(c.Lists, p.Lists) &&
+		equalStrings(c.Categories, p.Categories) &&
+		equalStrings(c.Exclusions, p.Exclusions) &&
+		equalStrings(c.Priority, p.Priority) &&
+		maps.EqualFunc(c.ListDomains, p.ListDomains, equalStrings)
+}
+
+// Forecast and save share this check. Only a complete echo can keep dormant
+// preferences. An actual edit must form a valid composition on today's catalog.
+func (s *PublicationService) editedProfile(current Profile, requested ProfileComposition) (Profile, error) {
+	if requested.matchesStored(current) {
+		return current, nil
+	}
+	composition, err := s.validComposition(requested)
+	if err != nil {
+		return Profile{}, err
+	}
+	current.Lists, current.Categories = composition.Lists, composition.Categories
+	current.Exclusions, current.ListDomains = composition.Exclusions, composition.ListDomains
+	current.Priority = composition.Priority
+	return current, nil
+}
+
 // UpdateProfile replaces a profile's name and composition. It does not rebuild: the
 // caller decides whether the edit is followed by a build, because a rebuild
 // reaches the network and a rename does not.
@@ -983,7 +1028,7 @@ func (s *PublicationService) UpdateProfile(ctx context.Context, id, name string,
 	if !ok {
 		return Profile{}, fmt.Errorf("invalid profile name")
 	}
-	composition, err := s.validComposition(requested)
+	updated, err := s.editedProfile(current, requested)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -991,14 +1036,7 @@ func (s *PublicationService) UpdateProfile(ctx context.Context, id, name string,
 	if now.IsZero() {
 		return Profile{}, fmt.Errorf("clock returned zero time")
 	}
-	// The schedule is not part of a composition edit: it is carried through so
-	// renaming a profile never resets when it last refreshed.
-	updated := Profile{
-		ID: current.ID, Name: cleanName,
-		Lists: composition.Lists, Categories: composition.Categories, Exclusions: composition.Exclusions, ListDomains: composition.ListDomains, Priority: composition.Priority,
-		RefreshInterval: current.RefreshInterval, LastRefreshedAt: current.LastRefreshedAt, LastRefreshFailed: current.LastRefreshFailed,
-		CreatedAt: current.CreatedAt, UpdatedAt: now,
-	}
+	updated.Name, updated.UpdatedAt = cleanName, now
 	if err := s.config.Store.UpdateProfile(ctx, updated); err != nil {
 		return Profile{}, err
 	}

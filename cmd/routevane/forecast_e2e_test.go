@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -167,6 +168,134 @@ func TestServeForecastsACompositionBeforeItIsCreated(t *testing.T) {
 	status, body = postForecast(t, origin, `{}`)
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("empty composition status=%d body=%s", status, body)
+	}
+}
+
+// Changing just the group prefix can turn a valid file into an oversized one.
+// The preview and the build must agree without changing the last good bytes.
+func TestServeForecastAccountsForSavedFQDNPrefixAndPreservesPublication(t *testing.T) {
+	catalog := writeAlphaBetaCatalog(t)
+	target, err := os.ReadFile(filepath.Join("..", "..", "catalog", "targets", "keenetic-dns.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(catalog, "targets", "keenetic-dns.yaml"), target, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origin, cancel, done, stderr := startAlphaBetaServeServer(t, catalog, filepath.Join(t.TempDir(), "data"), time.Date(2026, 8, 28, 12, 0, 0, 0, time.UTC))
+	defer func() {
+		cancel()
+		if code := <-done; code != 0 {
+			t.Fatalf("server code=%d stderr=%s", code, stderr.String())
+		}
+	}()
+	suffix := strings.Repeat(strings.Repeat("a", 54)+".", 3) + "example"
+	values := make([]string, 1024)
+	for i := range values {
+		values[i] = fmt.Sprintf("site-%04d.%s", i, suffix)
+	}
+	payload, err := json.Marshal(map[string]any{"title": "Long names", "domains": values})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created struct{ List struct{ ID string } }
+	if err := json.Unmarshal(postJSON(t, origin+"/v1/lists", string(payload)), &created); err != nil {
+		t.Fatal(err)
+	}
+	_, outputID, link := createProfileOutput(t, origin, "Forecast", "keenetic-dns", created.List.ID)
+	published := string(httpGet(t, link, nil).body)
+	if strings.Count(published, " include ") != 1024 || strings.Count(published, " description ") != 4 {
+		t.Fatalf("unexpected initial publication (%d bytes)", len(published))
+	}
+	request := fmt.Sprintf(`{"lists":[%q],"targets":["keenetic-dns"]`, created.List.ID)
+	if status, body := postForecast(t, origin, request+`}`); status != http.StatusOK || !strings.Contains(body, `"fits":true`) || strings.Contains(body, "capacity_limit") {
+		t.Fatalf("default forecast %d %s", status, body)
+	}
+	if status, body := postForecast(t, origin, request+`,"fqdn_group_prefix":"Not a slug"}`); status != http.StatusBadRequest || !strings.Contains(body, "invalid_fqdn_prefix") {
+		t.Fatalf("invalid prefix %d %s", status, body)
+	}
+	prefix := strings.Repeat("x", 24)
+	outputURL := origin + "/v1/outputs/" + outputID
+	if saved := putGuardedBody(t, outputURL+"/fqdn-prefix", `{"fqdn_group_prefix":"`+prefix+`"}`); saved.status != http.StatusOK {
+		t.Fatalf("save prefix: %d %s", saved.status, saved.body)
+	}
+	status, body := postForecast(t, origin, request+`,"fqdn_group_prefix":"`+prefix+`"}`)
+	// Each line contains its group name once. The short list ID still fits
+	// intact, so the exact increase is the prefix delta times the line count.
+	size := len(published) + (len(prefix)-len("routevane"))*strings.Count(published, "\n")
+	limit := fmt.Sprintf(`"capacity_limit":{"kind":"bytes","projected":%d,"maximum":262144}`, size)
+	if status != http.StatusOK || !strings.Contains(body, `"projected_rules":1024,"fits":false`) || !strings.Contains(body, limit) {
+		t.Fatalf("saved-prefix forecast %d %s, want %s", status, body, limit)
+	}
+	if failed := postGuarded(t, outputURL+"/build"); failed.status != http.StatusUnprocessableEntity {
+		t.Fatalf("oversized build status=%d", failed.status)
+	}
+	if last := httpGet(t, link, nil); last.status != http.StatusOK || string(last.body) != published {
+		t.Fatalf("oversized build changed the publication: status=%d bytes=%d", last.status, len(last.body))
+	}
+}
+
+func TestServeForecastRejectsAnOversizedSnapshotOfASmallFile(t *testing.T) {
+	origin, cancel, done, stderr := startAlphaBetaServeServer(t, writeAlphaBetaCatalog(t), filepath.Join(t.TempDir(), "data"), time.Date(2026, 8, 28, 12, 0, 0, 0, time.UTC))
+	defer func() {
+		cancel()
+		if code := <-done; code != 0 {
+			t.Fatalf("server code=%d stderr=%s", code, stderr.String())
+		}
+	}()
+	lists := make([]string, 12)
+	for i := range lists {
+		// Just the address reaches the BAT file. Every excluded name still
+		// belongs in the plan that must be stored with a publication.
+		values := []string{fmt.Sprintf("192.0.2.%d", 2*i+1)}
+		for j := range 1023 {
+			values = append(values, fmt.Sprintf("site-%02d-%04d.example", i, j))
+		}
+		payload, err := json.Marshal(map[string]any{"title": "Mixed", "domains": values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var created struct{ List struct{ ID string } }
+		if err := json.Unmarshal(postJSON(t, origin+"/v1/lists", string(payload)), &created); err != nil {
+			t.Fatal(err)
+		}
+		lists[i] = created.List.ID
+	}
+	profile, output, link := createProfileOutput(t, origin, "Mixed", "keenetic", lists[:10]...)
+	before := string(httpGet(t, link, nil).body)
+	if strings.Count(before, "route ADD ") != 10 {
+		t.Fatalf("initial file = %s", before)
+	}
+	encoded, err := json.Marshal(lists)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profileURL := origin + "/v1/profiles/" + profile
+	postJSON(t, profileURL+"/update", `{"name":"Mixed","lists":`+string(encoded)+`}`)
+	postJSON(t, profileURL+"/refresh", `{}`)
+	var forecast struct {
+		Targets []struct {
+			Fits  bool `json:"fits"`
+			Rules int  `json:"projected_rules"`
+			Limit struct {
+				Kind               string
+				Projected, Maximum int
+			} `json:"capacity_limit"`
+		} `json:"targets"`
+	}
+	payload := postJSON(t, origin+"/v1/profiles/preview", `{"targets":["keenetic"],"lists":`+string(encoded)+`}`)
+	if err := json.Unmarshal(payload, &forecast); err != nil || len(forecast.Targets) != 1 {
+		t.Fatalf("forecast=%s err=%v", payload, err)
+	}
+	got := forecast.Targets[0]
+	if got.Fits || got.Rules != 12 || got.Limit.Kind != "snapshot_bytes" || got.Limit.Maximum != 4<<20 || got.Limit.Projected <= got.Limit.Maximum {
+		t.Fatalf("snapshot limit missing in %s", payload)
+	}
+	if failed := postGuarded(t, origin+"/v1/outputs/"+output+"/build"); failed.status != http.StatusUnprocessableEntity {
+		t.Fatalf("oversized snapshot accepted: status=%d", failed.status)
+	}
+	if last := httpGet(t, link, nil); last.status != http.StatusOK || string(last.body) != before {
+		t.Fatalf("failed build changed publication: status=%d bytes=%d", last.status, len(last.body))
 	}
 }
 

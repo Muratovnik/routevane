@@ -98,6 +98,13 @@ func (Renderer) ProjectedRuleCount(plan domain.RoutingPlan) (int, error) {
 	return total, nil
 }
 
+// The output code is a fixed-width hash. Only the readable prefix can
+// change the length of a group name between preview and publication.
+func (r Renderer) ProjectedArtifactSize(plan domain.RoutingPlan, prefix string) (int, error) {
+	payload, err := r.RenderOutput(plan, "", prefix)
+	return len(payload), err
+}
+
 func (Renderer) Render(plan domain.RoutingPlan) ([]byte, error) { return Render(plan) }
 func (Renderer) Validate(payload []byte) error                  { return Validate(payload) }
 
@@ -241,7 +248,7 @@ func renderGroups(input []Group) ([]byte, error) {
 	}
 	slices.SortFunc(groups, func(a, b Group) int { return cmp.Compare(a.Name, b.Name) })
 	if len(groups) > MaxGroups {
-		return nil, fmt.Errorf("keenetic FQDN projection needs %d groups and the device holds %d", len(groups), MaxGroups)
+		return nil, &domain.ArtifactLimitError{Kind: domain.ArtifactGroups, Projected: len(groups), Maximum: MaxGroups}
 	}
 	var output bytes.Buffer
 	for _, group := range groups {
@@ -268,7 +275,7 @@ func renderGroups(input []Group) ([]byte, error) {
 		}
 	}
 	if output.Len() > MaxArtifactSize {
-		return nil, fmt.Errorf("keenetic FQDN projection exceeds the byte bound")
+		return nil, &domain.ArtifactLimitError{Kind: domain.ArtifactBytes, Projected: output.Len(), Maximum: MaxArtifactSize}
 	}
 	return output.Bytes(), nil
 }

@@ -217,16 +217,16 @@ func (s *PublicationService) Build(ctx context.Context, id string) (result Publi
 // output, subscription or artifact record just to select another renderer,
 // but it must make exactly the same composition and preflight decisions.
 func (s *PublicationService) prepareProfile(ctx context.Context, profile Profile, target domain.TargetDefinition, renderer Renderer) (PreparedPlan, time.Time, error) {
-	return s.prepareProfileAt(ctx, profile, target, renderer, s.config.Clock.Now().UTC(), planner.Options{})
+	return s.prepareProfileAt(ctx, profile, target, renderer, s.config.Clock.Now().UTC(), planner.Options{}, nil)
 }
 
 // prepareOutputProfile prepares a profile for one of its outputs, under the
 // policy choices the operator made for that output.
 func (s *PublicationService) prepareOutputProfile(ctx context.Context, profile Profile, output Output, target domain.TargetDefinition, renderer Renderer) (PreparedPlan, time.Time, error) {
-	return s.prepareProfileAt(ctx, profile, target, renderer, s.config.Clock.Now().UTC(), output.PlannerOptions())
+	return s.prepareProfileAt(ctx, profile, target, renderer, s.config.Clock.Now().UTC(), output.PlannerOptions(), nil)
 }
 
-func (s *PublicationService) prepareProfileAt(ctx context.Context, profile Profile, target domain.TargetDefinition, renderer Renderer, cutoff time.Time, options planner.Options) (PreparedPlan, time.Time, error) {
+func (s *PublicationService) prepareProfileAt(ctx context.Context, profile Profile, target domain.TargetDefinition, renderer Renderer, cutoff time.Time, options planner.Options, forecast *CompositionForecast) (PreparedPlan, time.Time, error) {
 	renderer = rendererWithContext(ctx, renderer)
 	// References are expanded, exclusions applied and duplicates dropped once
 	// here, so every renderer sees the same current list set.
@@ -257,15 +257,21 @@ func (s *PublicationService) prepareProfileAt(ctx context.Context, profile Profi
 	if err != nil {
 		return PreparedPlan{}, time.Time{}, err
 	}
-	// Keep the source-profile relationship visible to forecasts even though the
-	// finished plan below has already assigned every overlap to its winner.
-	prepared.compositionOverlaps = forecastOverlaps(prepared.Plan)
+	// Only the forecast needs the overlap graph, before rules are assigned
+	// to their winners. Publication and coverage probes need just the plan.
+	if forecast != nil {
+		forecast.Overlaps = forecastOverlaps(prepared.Plan)
+	}
 	planner.ApplyListPriority(&prepared.Plan, lists)
 	applyRouteLabels(&prepared.Plan, routeLabelsByList(definitions, s.mergedCategories()))
 	planner.CanonicalizePlan(&prepared.Plan)
 	prepared.Plan.SemanticHash = planner.SemanticHash(prepared.Plan, target)
-	if err := PreflightPlan(prepared.Plan, target, renderer, cutoff); err != nil {
+	projected, err := preflightPlan(prepared.Plan, target, renderer, cutoff, true)
+	if err != nil {
 		return PreparedPlan{}, time.Time{}, err
+	}
+	if forecast != nil {
+		forecast.ProjectedRules = projected
 	}
 	return prepared, cutoff, nil
 }

@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,5 +128,170 @@ func TestProfileEditsReachEveryOutputThroughTheSameSubscription(t *testing.T) {
 	}
 	if strings.Contains(string(library.body), "rv1.") {
 		t.Fatalf("the library repeats a subscription secret: %s", library.body)
+	}
+}
+
+// The editor sends the stored fields on a rename, including a dormant member
+// that may come back to this category later.
+func TestProfileRenamePreservesLiveCategoryPreferences(t *testing.T) {
+	catalog := writeAlphaBetaCatalog(t)
+	data := filepath.Join(t.TempDir(), "data")
+	start := func() (string, func()) {
+		t.Helper()
+		origin, cancel, done, stderr := startAlphaBetaServeServer(t, catalog, data, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+		return origin, func() {
+			cancel()
+			if code := <-done; code != 0 {
+				t.Errorf("server exited %d: %s", code, stderr.String())
+			}
+		}
+	}
+	var category struct{ Category struct{ ID string } }
+	var saved struct{ Profile struct{ ID string } }
+	func() {
+		origin, stop := start()
+		defer stop()
+		raw := postJSON(t, origin+"/v1/categories", `{"title":"Games","lists":["alpha","beta"]}`)
+		if err := json.Unmarshal(raw, &category); err != nil || category.Category.ID == "" {
+			t.Fatalf("category=%s err=%v", raw, err)
+		}
+		create := `{"name":"Games","categories":["` + category.Category.ID + `"],"priority":["beta","alpha"],"list_domains":{"beta":["old.example"]}}`
+		raw = postJSON(t, origin+"/v1/profiles", create)
+		if err := json.Unmarshal(raw, &saved); err != nil || saved.Profile.ID == "" {
+			t.Fatalf("profile=%s err=%v", raw, err)
+		}
+		profileURL := origin + "/v1/profiles/" + saved.Profile.ID
+		postJSON(t, origin+"/v1/categories/"+category.Category.ID+"/update", `{"lists":["alpha"]}`)
+		postJSON(t, profileURL+"/refresh", "{}")
+		preview := origin + "/v1/profiles/preview"
+		request := func(id string) string { return strings.Replace(create, `"name":"Games"`, `"profile_id":"`+id+`"`, 1) }
+		for _, badID := range []string{"malformed", strings.Repeat("0", 32)} {
+			if r := postGuardedBody(t, preview, request(badID)); r.status != http.StatusNotFound {
+				t.Fatalf("unknown profile forecast status=%d", r.status)
+			}
+		}
+		forecast := postJSON(t, preview, request(saved.Profile.ID))
+		if !strings.Contains(string(forecast), `"fits":true`) {
+			t.Fatalf("forecast=%s", forecast)
+		}
+		forged := strings.Replace(request(saved.Profile.ID), "old.example", "changed.example", 1)
+		if r := postGuardedBody(t, preview, forged); r.status != http.StatusUnprocessableEntity {
+			t.Fatalf("unsaved dormant override accepted: %d", r.status)
+		}
+		if refused := postGuardedBody(t, origin+"/v1/profiles", create); refused.status != http.StatusUnprocessableEntity {
+			t.Fatalf("new profile accepted dormant preferences: %d", refused.status)
+		}
+		postJSON(t, profileURL+"/update", strings.Replace(create, `"Games"`, `"Partial"`, 1))
+		postJSON(t, origin+"/v1/categories/"+category.Category.ID+"/update", `{"lists":[]}`)
+		empty := `{"name":"Empty","categories":["` + category.Category.ID + `"]}`
+		if refused := postGuardedBody(t, origin+"/v1/profiles", empty); refused.status != http.StatusUnprocessableEntity {
+			t.Fatalf("new empty profile status=%d", refused.status)
+		}
+		postJSON(t, profileURL+"/update", strings.Replace(create, `"Games"`, `"Renamed"`, 1))
+	}()
+	origin, stop := start()
+	defer stop()
+	postJSON(t, origin+"/v1/categories/"+category.Category.ID+"/update", `{"lists":["alpha","beta"]}`)
+	detail := httpGet(t, origin+"/v1/profiles/"+saved.Profile.ID, nil)
+	var got struct {
+		Profile struct {
+			Name        string
+			ListDomains map[string][]string `json:"list_domains"`
+		}
+		Resolved []string
+	}
+	if err := json.Unmarshal(detail.body, &got); err != nil || got.Profile.Name != "Renamed" || strings.Join(got.Resolved, ",") != "beta,alpha" || strings.Join(got.Profile.ListDomains["beta"], ",") != "old.example" {
+		t.Fatalf("restored profile=%s err=%v", detail.body, err)
+	}
+}
+
+// SQLite stores 128 priority positions. A live category can grow after a
+// profile was created, without claiming another stored position.
+func TestProfilePriorityLimitSeparatesNewDraftsFromLiveMembership(t *testing.T) {
+	origin, cancel, done, stderr := startAlphaBetaServeServer(t, writeAlphaBetaCatalog(t), filepath.Join(t.TempDir(), "data"), time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	defer func() {
+		cancel()
+		if code := <-done; code != 0 {
+			t.Errorf("server exited %d: %s", code, stderr.String())
+		}
+	}()
+	var direct []string
+	for i := 1; i <= 127; i++ {
+		var item struct{ List struct{ ID string } }
+		raw := postJSON(t, origin+"/v1/lists", fmt.Sprintf(`{"title":"Test %d","domains":["192.0.2.%d"]}`, i, i))
+		if err := json.Unmarshal(raw, &item); err != nil || item.List.ID == "" {
+			t.Fatalf("list=%s err=%v", raw, err)
+		}
+		direct = append(direct, item.List.ID)
+	}
+	var category struct{ Category struct{ ID string } }
+	raw := postJSON(t, origin+"/v1/categories", `{"title":"Live","lists":["alpha"]}`)
+	if err := json.Unmarshal(raw, &category); err != nil || category.Category.ID == "" {
+		t.Fatalf("category=%s err=%v", raw, err)
+	}
+	profiles := origin + "/v1/profiles"
+	// The profile stores direct selections in canonical order.
+	slices.Sort(direct)
+	lists, err := json.Marshal(direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := `{"lists":` + string(lists) + `,"categories":["` + category.Category.ID + `"]`
+	var saved struct {
+		Profile struct {
+			ID       string
+			Priority []string
+		}
+	}
+	raw = postJSON(t, profiles, selection+`,"name":"Full"}`)
+	if err := json.Unmarshal(raw, &saved); err != nil || len(saved.Profile.Priority) != 128 {
+		t.Fatalf("created %d positions, err=%v", len(saved.Profile.Priority), err)
+	}
+	profile := profiles + "/" + saved.Profile.ID
+	priority, err := json.Marshal(saved.Profile.Priority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := selection + `,"priority":` + string(priority)
+	postJSON(t, origin+"/v1/categories/"+category.Category.ID+"/update", `{"lists":["alpha","beta"]}`)
+	postJSON(t, profile+"/refresh", "{}")
+	echo := stored + `,"profile_id":"` + saved.Profile.ID + `"`
+	if forecast := postJSON(t, profiles+"/preview", echo+"}"); !strings.Contains(string(forecast), `"fits":true`) {
+		t.Fatalf("live preview=%s", forecast)
+	}
+	postJSON(t, profile+"/update", stored+`,"name":"Renamed"}`)
+
+	// A new draft or a real edit would instead have to persist all 129.
+	allDirect, err := json.Marshal(append(direct, "alpha", "beta"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []struct{ path, body string }{
+		{profiles + "/preview", `{"lists":` + string(allDirect) + "}"},
+		{profiles + "/preview", selection + "}"},
+		{profiles, selection + `,"name":"Too many"}`},
+		{profiles + "/preview", echo + `,"list_domains":{"alpha":[]}}`},
+		{profile + "/update", stored + `,"name":"Edited","list_domains":{"alpha":[]}}`},
+	} {
+		r := postGuardedBody(t, action.path, action.body)
+		var refusal struct {
+			Code      string
+			Projected int `json:"projected_lists"`
+			Maximum   int `json:"maximum_lists"`
+		}
+		if err := json.Unmarshal(r.body, &refusal); err != nil || r.status != http.StatusUnprocessableEntity || refusal.Code != "profile_priority_limit" || refusal.Projected != 129 || refusal.Maximum != 128 {
+			t.Fatalf("%s status=%d refusal=%+v err=%v", action.path, r.status, refusal, err)
+		}
+	}
+	detail := httpGet(t, profile, nil)
+	var got struct {
+		Profile struct {
+			Name     string
+			Priority []string
+		}
+		Resolved []string
+	}
+	if err := json.Unmarshal(detail.body, &got); err != nil || got.Profile.Name != "Renamed" || len(got.Resolved) != 129 || !slices.Equal(got.Profile.Priority, saved.Profile.Priority) {
+		t.Fatalf("profile after refusals=%s err=%v", detail.body, err)
 	}
 }

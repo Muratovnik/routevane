@@ -2,6 +2,8 @@ package planner
 
 import (
 	"net/netip"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +101,89 @@ func TestCollapseKeepsTheLatestExpiry(t *testing.T) {
 	rules := collapseObserved([]domain.RouteRule{early, late})
 	if len(rules) != 1 || rules[0].ExpiresAt == nil || !rules[0].ExpiresAt.Equal(lateAt) {
 		t.Fatalf("collapsed = %#v", rules)
+	}
+}
+
+func TestCollapseKeepsEvidenceWithinEachRange(t *testing.T) {
+	first := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
+	last := first.Add(time.Hour)
+	next := last.Add(time.Hour)
+	rule := func(value, origin string, expiry *time.Time, reasons ...string) domain.RouteRule {
+		t.Helper()
+		var r domain.RouteRule
+		var err error
+		if addr, parseErr := netip.ParseAddr(value); parseErr == nil {
+			r, err = domain.NewAddrRule(addr, "example", "web", domain.SourceCommunity, reasons, []string{origin})
+		} else {
+			r = prefixRule(t, value, domain.SourceCommunity)
+			r.ProvenanceRefs, r.ReasonCodes = []string{origin}, reasons
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.ExpiresAt = expiry
+		return r
+	}
+	input := []domain.RouteRule{
+		rule("2001:db8::2", "v6-other", &next, ReasonFreshCommunityObservation),
+		rule("192.0.2.128/25", "b", &first, ReasonFreshCommunityObservation),
+		rule("198.51.100.10/32", "host", nil, ReasonFreshCommunityObservation),
+		rule("192.0.2.0", "a", &first, ReasonFreshCommunityObservation),
+		rule("2001:db8::1", "v6-b", &last, ReasonSourceDegraded),
+		rule("192.0.2.0/25", "a", &first, ReasonFreshCommunityObservation),
+		rule("2001:db8::/128", "v6-a", &first, ReasonFreshCommunityObservation),
+		rule("192.0.2.7", "c", &last, ReasonSourceDegraded),
+	}
+	want := []domain.RouteRule{
+		rule("192.0.2.0/24", "a", &last, ReasonFreshCommunityObservation, ReasonLosslessCollapsed, ReasonSourceDegraded),
+		rule("198.51.100.10", "host", nil, ReasonFreshCommunityObservation),
+		rule("2001:db8::/127", "v6-a", &last, ReasonFreshCommunityObservation, ReasonLosslessCollapsed, ReasonSourceDegraded),
+		rule("2001:db8::2", "v6-other", &next, ReasonFreshCommunityObservation),
+	}
+	want[0].ProvenanceRefs = []string{"a", "b", "c"}
+	want[2].ProvenanceRefs = []string{"v6-a", "v6-b"}
+	for range 2 {
+		before := slices.Clone(input)
+		if got := collapseObserved(input); !reflect.DeepEqual(got, want) {
+			t.Fatalf("collapsed rules = %#v, want %#v", got, want)
+		}
+		if !reflect.DeepEqual(input, before) {
+			t.Fatal("collapse changed its input order")
+		}
+		slices.Reverse(input)
+	}
+}
+
+func BenchmarkCollapseObserved(b *testing.B) {
+	for _, tc := range []struct {
+		name        string
+		count, step int
+		want        int
+	}{
+		{"single", 1, 1, 1},
+		{"sparse-256", 256, 2, 256},
+		{"sparse-8192", 8192, 2, 8192},
+		{"dense-8192", 8192, 1, 1},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			input := make([]domain.RouteRule, tc.count)
+			for i := range input {
+				// Permute a power-of-two range to avoid a naturally sorted input.
+				n := ((i * 4051) % tc.count) * tc.step
+				addr := netip.AddrFrom16([16]byte{0x20, 1, 0x0d, 0xb8, 14: byte(n >> 8), 15: byte(n)})
+				rule, err := domain.NewAddrRule(addr, "example", "web", domain.SourceCommunity, []string{ReasonFreshCommunityObservation}, []string{"feed"})
+				if err != nil {
+					b.Fatal(err)
+				}
+				input[i] = rule
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := collapseObserved(input); len(got) != tc.want {
+					b.Fatalf("rule count = %d, want %d", len(got), tc.want)
+				}
+			}
+		})
 	}
 }
 

@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/Muratovnik/routevane/internal/domain"
+	"github.com/Muratovnik/routevane/internal/planjson"
 	"github.com/Muratovnik/routevane/internal/renderers/amnezia"
 	"github.com/Muratovnik/routevane/internal/renderers/keenetic"
 	"github.com/Muratovnik/routevane/internal/renderers/keeneticdns"
 	"github.com/Muratovnik/routevane/internal/renderers/mikrotik"
 	"github.com/Muratovnik/routevane/internal/renderers/openwrtnftset"
+	"github.com/Muratovnik/routevane/internal/renderers/rawjson"
 	"github.com/Muratovnik/routevane/internal/renderers/singbox"
 )
 
@@ -27,7 +29,7 @@ import (
 // The bounded target's limit is deliberately small rather than a real device's
 // 1024: the arithmetic that matters is projected against maximum, and a test
 // that had to plan a thousand rules to show it would be measuring the fixture.
-func forecastTestService(t *testing.T, store interface {
+func forecastTestService(t testing.TB, store interface {
 	ObservationStore
 	PublicationRepository
 }, files PublishedArtifacts) *PublicationService {
@@ -70,6 +72,283 @@ func forecastTestService(t *testing.T, store interface {
 		t.Fatal(err)
 	}
 	return publication
+}
+
+func forecastFQDNService(t testing.TB, sizes []int, suffix string) (*PublicationService, ProfileComposition) {
+	t.Helper()
+	store := &publicationFakeStore{observedDomains: map[string][]string{}}
+	s := forecastTestService(t, store, &publicationFakeFiles{})
+	s.config.Renderers[keeneticdns.ID] = keeneticdns.Renderer{}
+	s.config.Targets["keenetic-dns"] = domain.TargetDefinition{
+		ID: "keenetic-dns", FormatKey: keeneticdns.Version, RendererID: keeneticdns.ID,
+		Constraints: domain.TargetConstraints{
+			SupportsDomainSuffix: true, MaxArtifactSize: keeneticdns.MaxArtifactSize,
+			MaxRules: keeneticdns.MaxGroups * keeneticdns.MaxEntriesPerGroup,
+			MaxLists: keeneticdns.MaxGroups, MaxEntriesPerList: keeneticdns.MaxEntriesPerGroup,
+		},
+	}
+	var composition ProfileComposition
+	for i, size := range sizes {
+		id := fmt.Sprintf("list-%03d", i)
+		def := domain.ListDefinition{
+			ID: id, Title: id, CatalogRevision: strings.Repeat("c", 64),
+			Components: []domain.ComponentDefinition{{ID: "web", Required: true}},
+		}
+		for j := range size {
+			def.Seeds = append(def.Seeds, domain.Seed{
+				Kind: domain.RuleDomainSuffix, Value: fmt.Sprintf("%s-%04d.%s", id, j, suffix),
+				ComponentID: "web", SourceID: "manual:seed", SourceClass: domain.SourceManual,
+			})
+		}
+		s.config.Definitions[id] = def
+		composition.Lists = append(composition.Lists, id)
+	}
+	return s, composition
+}
+
+// A legacy profile can carry no stored positions. Both a rename and a
+// replacement without explicit priority use canonical order. Only creation
+// inherits the library's new preference for the second contributor.
+func TestForecastKeepsLegacyEditIndependentOfGlobalPriority(t *testing.T) {
+	s := categoryTestService(t)
+	store := s.config.Store.(*publicationFakeStore)
+	saved := profileWith(nil, []string{"games"}, nil)
+	store.profile = saved
+	store.observedDomains = map[string][]string{}
+	store.globalPriority = []string{"roblox", "discord"}
+	for _, tc := range []struct {
+		name        string
+		id          string
+		composition ProfileComposition
+		discord     int
+	}{
+		{"new", "", ProfileComposition{Categories: []string{"games"}}, 0},
+		{"rename", saved.ID, ProfileComposition{Categories: []string{"games"}, Priority: []string{}}, 1},
+		{"replacement", saved.ID, ProfileComposition{Lists: []string{"discord", "roblox"}}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := s.ForecastCompositionKeeping(t.Context(), ForecastRequest{ProfileID: tc.id, ProfileComposition: tc.composition})
+			want := []ListRuleForecast{{ListID: "discord", Rules: tc.discord}, {ListID: "roblox", Rules: 1 - tc.discord}}
+			if err != nil || len(got) != 1 || !slices.Equal(got[0].PerList, want) {
+				t.Fatalf("forecast=%+v err=%v want=%+v", got, err, want)
+			}
+			if !reflect.DeepEqual(store.profile, saved) {
+				t.Fatalf("forecast wrote the profile: %+v", store.profile)
+			}
+		})
+	}
+}
+
+func TestForecastCountsDirectAndIndirectListsOnceAtThePriorityLimit(t *testing.T) {
+	s, composition := forecastFQDNService(t, make([]int, 129), "example.test")
+	s.config.Categories["members"] = domain.CategoryDefinition{ID: "members", Title: "Members", Lists: []string{composition.Lists[0], "discord", "youtube"}}
+	composition.Categories = []string{"members"}
+	composition.Exclusions = []string{"discord"}
+	_, err := s.ForecastComposition(t.Context(), composition, nil)
+	var limit ProfilePriorityLimitError
+	if !errors.As(err, &limit) || limit.Projected != 130 || limit.Maximum != 128 {
+		t.Fatalf("priority refusal=%v want 130/128", err)
+	}
+}
+
+func TestForecastRefusesUnrenderableFQDNFilesBelowTheRuleLimit(t *testing.T) {
+	sizes := make([]int, keeneticdns.MaxGroups)
+	for i := range sizes {
+		sizes[i] = 1
+	}
+	sizes[0] = keeneticdns.MaxEntriesPerGroup + 1
+	for _, tc := range []struct {
+		name   string
+		sizes  []int
+		suffix string
+		rules  int
+	}{
+		{"groups", sizes, "example", 428},
+		{"bytes", []int{1024}, strings.Repeat(strings.Repeat("a", 63)+".", 3) + "example", 1024},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, composition := forecastFQDNService(t, tc.sizes, tc.suffix)
+			target, renderer, err := s.target("keenetic-dns")
+			if err != nil {
+				t.Fatal(err)
+			}
+			prepared, _, err := s.prepareProfile(t.Context(), Profile{Lists: composition.Lists}, target, renderer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, refusal := RenderPreparedOutput(prepared, renderer, "saved-output", "")
+			var limit *domain.ArtifactLimitError
+			if !errors.As(refusal, &limit) || limit.Kind != tc.name || limit.Projected <= limit.Maximum {
+				t.Fatalf("fixture did not exceed the expected format bound: %v", refusal)
+			}
+			if tc.name == "groups" && (limit.Projected != 129 || limit.Maximum != 128) {
+				t.Fatalf("wrong group count: %v", limit)
+			}
+			answer, err := s.ForecastComposition(t.Context(), composition, []string{target.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := answer[0]
+			want := &CapacityLimit{Kind: tc.name, Projected: limit.Projected, Maximum: limit.Maximum}
+			if got.Fits || got.ProjectedRules != tc.rules || len(got.IncompleteLists) != 0 || !reflect.DeepEqual(got.CapacityLimit, want) {
+				t.Fatalf("forecast fits=%t, rules=%d/%d, incomplete=%v, capacity=%v, render error=%v", got.Fits, got.ProjectedRules, got.MaximumRules, got.IncompleteLists, got.CapacityLimit, refusal)
+			}
+		})
+	}
+}
+
+func TestForecastCountsGroupsOnlyAfterPriorityAndSharding(t *testing.T) {
+	sizes := make([]int, keeneticdns.MaxGroups)
+	for i := range sizes {
+		sizes[i] = 1
+	}
+	sizes[0] = keeneticdns.MaxEntriesPerGroup + 1
+	s, composition := forecastFQDNService(t, sizes, "example")
+	// One of the 301 entries goes to the second list. The first list now
+	// needs just one group and the whole file fits exactly.
+	one, two := composition.Lists[0], composition.Lists[1]
+	second := s.config.Definitions[two]
+	second.Seeds = append(second.Seeds, s.config.Definitions[one].Seeds[0])
+	s.config.Definitions[two] = second
+	composition.Priority = slices.Clone(composition.Lists)
+	composition.Priority[0], composition.Priority[1] = two, one
+	answers, err := s.ForecastComposition(t.Context(), composition, []string{"keenetic-dns"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := answers[0]
+	if !got.Fits || got.CapacityLimit != nil || len(got.Overlaps.Items) != 1 || got.PerList[0].Rules != 300 || got.PerList[1].Rules != 2 {
+		t.Fatalf("forecast fits=%t, capacity=%v, overlaps=%v, first lists=%v", got.Fits, got.CapacityLimit, got.Overlaps.Items, got.PerList[:2])
+	}
+}
+
+func TestForecastMatchesExactArtifactByteBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		target     string
+		renderer   Renderer
+		suffixOnly bool
+	}{
+		{"amnezia", amnezia.Renderer{}, false},
+		{"mikrotik", mikrotik.Renderer{}, false},
+		{"singbox", singbox.Renderer{}, false},
+		{"openwrt", openwrtnftset.Renderer{}, true},
+		{"keenetic", keenetic.Renderer{}, false},
+		{"keenetic-dns", keeneticdns.Renderer{}, true},
+		{"diagnostic", rawjson.Renderer{}, true},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			s, composition := forecastFQDNService(t, []int{2}, "example")
+			if !tc.suffixOnly {
+				composition = ProfileComposition{Lists: []string{"youtube", "discord"}}
+			}
+			target := domain.TargetDefinition{ID: tc.target, RendererID: tc.renderer.ID(), FormatKey: tc.renderer.Version(),
+				Constraints: domain.TargetConstraints{SupportsDomainSuffix: tc.suffixOnly, SupportsIPv4: !tc.suffixOnly}}
+			s.config.Renderers[tc.renderer.ID()] = tc.renderer
+			prepared, _, err := s.prepareProfile(t.Context(), Profile{Lists: composition.Lists}, target, tc.renderer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload, err := RenderPrepared(prepared, tc.renderer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, maximum := range []int{len(payload), len(payload) - 1} {
+				target.Constraints.MaxArtifactSize = maximum
+				s.config.Targets[target.ID] = target
+				answers, err := s.ForecastComposition(t.Context(), composition, []string{target.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := answers[0]
+				var want *CapacityLimit
+				if maximum < len(payload) {
+					want = &CapacityLimit{Kind: domain.ArtifactBytes, Projected: len(payload), Maximum: maximum}
+				}
+				if got.Fits != (want == nil) || !reflect.DeepEqual(got.CapacityLimit, want) {
+					t.Fatalf("%d-byte file at limit %d: forecast=%#v", len(payload), maximum, got)
+				}
+			}
+		})
+	}
+}
+
+// An address-only format can be tiny even though its diagnostic snapshot
+// includes every unsupported name in each mixed list.
+func TestForecastChecksThePublicationSnapshotIndependentlyOfFileSize(t *testing.T) {
+	s := forecastTestService(t, &publicationFakeStore{observedDomains: map[string][]string{}}, &publicationFakeFiles{})
+	target := s.config.Targets["keenetic"]
+	target.Constraints.MaxRules = keenetic.MaxLines
+	s.config.Targets[target.ID] = target
+	var lists []string
+	for i := range 12 {
+		id := fmt.Sprintf("custom-%016x", i)
+		values := []string{fmt.Sprintf("192.0.2.%d", i*2+1)}
+		for j := range MaxCustomListEntries - 1 {
+			values = append(values, fmt.Sprintf("site-%02d-%04d.example", i, j))
+		}
+		s.config.Definitions[id] = customListDefinition(CustomList{ID: id, Title: "Mixed", Domains: values}, strings.Repeat("c", 64))
+		lists = append(lists, id)
+	}
+	for _, count := range []int{10, 12} {
+		composition := ProfileComposition{Lists: lists[:count]}
+		if count == 12 {
+			// A stored override includes the profile identity in its provenance.
+			composition.ListDomains = map[string][]string{lists[0]: {"overridden.example"}}
+		}
+		profile := Profile{ID: strings.Repeat("b", 32), Lists: composition.Lists, ListDomains: composition.ListDomains}
+		prepared, _, err := s.prepareProfile(t.Context(), profile, target, keenetic.Renderer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RenderPrepared(prepared, keenetic.Renderer{}); err != nil {
+			t.Fatalf("the file itself must fit: %v", err)
+		}
+		snapshot, err := planjson.Encode(prepared.Plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fits := planjson.Validate(snapshot) == nil
+		if fits != (count == 10) {
+			t.Fatalf("%d-list fixture has the wrong snapshot size: %d bytes", count, len(snapshot))
+		}
+		answers, err := s.ForecastComposition(t.Context(), composition, []string{target.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := answers[0]
+		var want *CapacityLimit
+		if !fits {
+			want = &CapacityLimit{Kind: "snapshot_bytes", Projected: len(snapshot), Maximum: planjson.MaxBytes}
+		}
+		if got.Fits != fits || got.ProjectedRules != count || !reflect.DeepEqual(got.CapacityLimit, want) {
+			t.Fatalf("%d lists: forecast fits=%t, rules=%d, capacity=%v, want %v", count, got.Fits, got.ProjectedRules, got.CapacityLimit, want)
+		}
+	}
+}
+
+func BenchmarkFQDNPreparation(b *testing.B) {
+	s, composition := forecastFQDNService(b, []int{256, 256, 256, 256}, "example")
+	target, renderer, err := s.target("keenetic-dns")
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("profile", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, _, err := s.prepareProfile(b.Context(), Profile{Lists: composition.Lists}, target, renderer); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("forecast", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			answer, err := s.ForecastComposition(b.Context(), composition, []string{target.ID})
+			if err != nil || len(answer) != 1 || !answer[0].Fits || answer[0].ProjectedRules != 1024 {
+				b.Fatalf("forecast=%v, err=%v", answer, err)
+			}
+		}
+	})
 }
 
 // The forecast answers an overflowing pair with the real numbers instead of the

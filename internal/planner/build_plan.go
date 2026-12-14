@@ -177,7 +177,11 @@ func admissibleValue(rule domain.RouteRule) (string, bool) {
 // argument keeps the primary four-argument API small while allowing the DNS
 // source to pass terminal CNAME observations without a second planner type.
 func BuildPlan(def domain.ListDefinition, sightings []domain.Sighting, target domain.TargetDefinition, cutoff time.Time, relations ...[]domain.Relation) (domain.RoutingPlan, error) {
-	return buildPlan(ListInput{Definition: def, Sightings: sightings, Relations: firstRelations(relations)}, target, cutoff, len(relations) > 0, Options{})
+	plan, err := buildPlan(ListInput{Definition: def, Sightings: sightings, Relations: firstRelations(relations)}, target, cutoff, len(relations) > 0, Options{})
+	if err == nil {
+		plan.SemanticHash = SemanticHash(plan, target)
+	}
+	return plan, err
 }
 
 func firstRelations(relations [][]domain.Relation) []domain.Relation {
@@ -189,7 +193,8 @@ func firstRelations(relations [][]domain.Relation) []domain.Relation {
 
 // buildPlan is the single policy implementation.  withRelations preserves the
 // distinction between "no relations argument" and "an empty relation set", which
-// callers rely on for plan shape.
+// callers rely on for plan shape. The caller hashes the final plan once,
+// after composing the lists if needed.
 func buildPlan(input ListInput, target domain.TargetDefinition, cutoff time.Time, withRelations bool, options Options) (domain.RoutingPlan, error) {
 	def, sightings := input.Definition, input.Sightings
 	if def.ID == "" {
@@ -389,7 +394,6 @@ func buildPlan(input ListInput, target domain.TargetDefinition, cutoff time.Time
 	plan.Warnings = buildWarnings(plan.Rules, components, def.ID, grace)
 	plan.Coverage = buildCoverage(plan.Rules, components, def.ID)
 	CanonicalizePlan(&plan)
-	plan.SemanticHash = SemanticHash(plan, target)
 	return plan, nil
 }
 
@@ -671,14 +675,15 @@ func provenance(value string) []string {
 // would produce a route nobody could attribute, and the diagnostics state which
 // list and which kind of source each rule came from.
 func collapseObserved(rules []domain.RouteRule) []domain.RouteRule {
-	groups := make(map[string][]domain.RouteRule)
+	groups := make(map[string][]*domain.RouteRule)
 	others := make([]domain.RouteRule, 0, len(rules))
-	for _, rule := range rules {
+	for i := range rules {
+		rule := &rules[i]
 		if rule.Kind.IsIP() || rule.Kind.IsPrefix() {
 			key := rule.ListID + "\x00" + rule.ComponentID + "\x00" + string(rule.SourceClass)
 			groups[key] = append(groups[key], rule)
 		} else {
-			others = append(others, rule)
+			others = append(others, *rule)
 		}
 	}
 	// Groups are read in key order so the collapsed rules leave in one order
@@ -696,6 +701,14 @@ func collapseObserved(rules []domain.RouteRule) []domain.RouteRule {
 			inputs = append(inputs, netip.PrefixFrom(addr, addr.BitLen()))
 		}
 		prefixes := CollapseLosslessPrefixes(inputs)
+		// In the minimal disjoint cover, every input CIDR belongs wholly to
+		// one output prefix. Walk both in address order so each input gives
+		// up its evidence once, even when every address stays separate.
+		if len(prefixes) > 1 {
+			slices.SortFunc(group, func(a, b *domain.RouteRule) int {
+				return ruleStart(a).Compare(ruleStart(b))
+			})
+		}
 		listID, componentID, sourceClass := splitGroupKey(key)
 		for _, prefix := range prefixes {
 			// A collapse is lossless only if the reason codes and expiry of the
@@ -705,10 +718,9 @@ func collapseObserved(rules []domain.RouteRule) []domain.RouteRule {
 			reasons := make([]string, 0)
 			var expires *time.Time
 			merged := 0
-			for _, rule := range group {
-				if !covers(prefix, rule) {
-					continue
-				}
+			for len(group) > 0 && prefix.Contains(ruleStart(group[0])) {
+				rule := group[0]
+				group = group[1:]
 				merged++
 				refs = append(refs, rule.ProvenanceRefs...)
 				reasons = append(reasons, rule.ReasonCodes...)
@@ -745,13 +757,11 @@ func collapseObserved(rules []domain.RouteRule) []domain.RouteRule {
 	return others
 }
 
-// covers answers whether the collapsed prefix represents this rule, so the
-// rule's provenance, reasons and expiry are carried onto it.
-func covers(prefix netip.Prefix, rule domain.RouteRule) bool {
+func ruleStart(rule *domain.RouteRule) netip.Addr {
 	if rule.Kind.IsPrefix() {
-		return prefix.Bits() <= rule.Prefix.Bits() && prefix.Contains(rule.Prefix.Addr().Unmap())
+		return rule.Prefix.Addr()
 	}
-	return prefix.Contains(rule.Addr.Unmap())
+	return rule.Addr
 }
 
 func splitGroupKey(key string) (string, string, domain.SourceClass) {

@@ -110,9 +110,9 @@ type Backend interface {
 	// ForecastCompositionKeeping answers what a composition would cost on each named
 	// target before the profile exists. It reads and computes; it stores nothing,
 	// which is what lets a screen ask before the operator has committed to
-	// anything. The last argument names the targets whose format keeps
-	// addresses beside domains (ADR 0057).
-	ForecastCompositionKeeping(context.Context, application.ProfileComposition, []string, []string) ([]application.CompositionForecast, error)
+	// anything. Output options include targets keeping addresses beside
+	// domains (ADR 0057) and the FQDN group prefix.
+	ForecastCompositionKeeping(context.Context, application.ForecastRequest) ([]application.CompositionForecast, error)
 	Profile(context.Context, string) (application.Profile, error)
 	UpdateProfile(context.Context, string, string, application.ProfileComposition) (application.Profile, error)
 	// Archival is its own pair of verbs rather than a field of an update: it is
@@ -533,7 +533,15 @@ func writeBackendError(w http.ResponseWriter, err error) {
 	var categoryInUse application.CategoryInUseError
 	var listInUse application.ListInUseError
 	var invalidDestination application.InvalidDestinationError
+	var priorityLimit application.ProfilePriorityLimitError
 	switch {
+	case errors.As(err, &priorityLimit):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":           "operation failed",
+			"code":            "profile_priority_limit",
+			"projected_lists": priorityLimit.Projected,
+			"maximum_lists":   priorityLimit.Maximum,
+		})
 	case errors.As(err, &categoryInUse):
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error":    "category in use",
