@@ -12,16 +12,13 @@
 
 <p align="center"><a href="#download-and-start">Install</a> · <a href="#build-your-first-profile">Build a profile</a> · <a href="docs/README.md">Documentation</a></p>
 
-If you already route selected services through a VPN on your router, Routevane
-gives you a list of destinations to import and refresh. For example, on a
-Keenetic running KeeneticOS 5.0 or later, start with the supplied YouTube list
-and export a DNS route group for your existing routing setup.
+Want to send only YouTube traffic through a VPN? For KeeneticOS 5.0 or later,
+Routevane builds a DNS route group from the supplied YouTube list. Import it
+on a router where you already have a VPN set up.
 
-Combine built-in or custom lists in a profile, export it for more than one
-device, and refresh the lists on demand or on a schedule. If a scheduled
-build fails, the last valid file stays available. Routevane runs locally
-without an account. In this example, the router applies the exported rules
-to your existing VPN connection.
+Add your own lists, export a profile in several formats, and schedule updates.
+If a scheduled build fails, the last valid file stays available. Routevane
+runs on your computer without an account.
 
 ![The Lists screen with sample routing lists and categories](docs/images/lists.png)
 
