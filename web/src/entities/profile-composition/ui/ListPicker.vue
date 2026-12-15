@@ -409,10 +409,8 @@ const onDialogInclude = (add: boolean): void => {
   toggleList(list.id)
 }
 
-const overlapCount = (listID: string): string => {
-  const count = formatNumber(overlapTitles(listID)?.length ?? 0)
-  return count
-}
+const overlapCount = (listID: string): string =>
+  formatNumber(overlapTitles(listID)?.length ?? 0)
 
 const ruleLabel = (listID: string): string => {
   const count = ruleCounts.value.get(listID)
@@ -710,7 +708,8 @@ defineExpose({ focus, resetOrder })
               v-if="(overlapTitles(list.id)?.length ?? 0) > 0"
               numeric
               :label="
-                t('listPicker.overlap.tag', {
+                t('listPicker.overlap.counted', {
+                  count: overlapCount(list.id),
                   list: overlapTitles(list.id)?.join(', ') ?? '',
                 })
               "

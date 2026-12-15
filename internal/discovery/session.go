@@ -74,7 +74,7 @@ func RunScenario(ctx context.Context, scenario Scenario, options BrowserOptions)
 	var runErr error
 	for _, step := range scenario.Steps {
 		documentHost := ""
-		actions := make([]chromedp.Action, 0, 2)
+		actions := make([]chromedp.Action[chromedp.Void], 0, 2)
 		if step.URL != "" {
 			stepTarget, targetErr := NormalizeTarget(step.URL)
 			if targetErr != nil {
@@ -92,7 +92,7 @@ func RunScenario(ctx context.Context, scenario Scenario, options BrowserOptions)
 		// The step is announced before its actions run, so a request the step
 		// causes cannot be attributed to the previous step.
 		proxy.beginStep(step.ID, step.Component, documentHost)
-		if err := chromedp.Run(browserCtx, actions...); err != nil {
+		if err := chromedp.Do(browserCtx, actions...); err != nil {
 			runErr = fmt.Errorf("%w: step %q: %v", ErrPageLoadFailed, step.ID, err)
 			break
 		}
