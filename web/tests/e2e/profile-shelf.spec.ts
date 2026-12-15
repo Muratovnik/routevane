@@ -654,31 +654,6 @@ test('profile rows navigate from their cells while menus and links keep their ac
   await expect(page).toHaveURL(origin + '/profiles/' + profileId)
 })
 
-test('Back shows active profiles when the archive emptied while away', async ({
-  page,
-  origin,
-}) => {
-  const { profileId } = await buildProfile(page, origin)
-  const change = async (action: 'archive' | 'restore') => {
-    const response = await page.request.post(
-      `${origin}/v1/profiles/${profileId}/${action}`,
-      { data: {}, headers: mutationHeaders(origin) },
-    )
-    expect(response.ok()).toBe(true)
-  }
-  await change('archive')
-  await page.goto(origin)
-  const archive = page.getByRole('button', { name: 'Archive 1', exact: true })
-  await archive.click()
-  const profile = linkTo(page, `/profiles/${profileId}`)
-  await profile.click()
-  await expect(page.getByText('This profile is archived')).toBeVisible()
-  await change('restore')
-  await page.goBack()
-  await expect(profile).toBeVisible()
-  await expect(archive).toHaveCount(0)
-})
-
 test('Back returns to a profile on the next page, ordinary navigation opens a fresh shelf', async ({
   page,
   origin,

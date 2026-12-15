@@ -126,10 +126,6 @@ export const useProfiles = () => {
     try {
       const page = await loadProfilePage(shelf.value)
       if (generation !== readGeneration) return false
-      if (shelf.value === 'archived' && page.archivedCount === 0) {
-        shelf.value = 'active'
-        return readFirstPage(generation)
-      }
       cards.value = page.profiles
       nextCursor.value = page.nextCursor
       archivedCount.value = page.archivedCount
