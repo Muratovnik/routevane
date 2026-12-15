@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/routevane-logo.svg" alt="" width="72">
+  <img src="docs/images/routevane-icon.png" alt="" width="72" height="72">
 </p>
 <h1 align="center">Routevane</h1>
 <p align="center">Списки маршрутизации для роутера или VPN-клиента, собранные на вашем компьютере.</p>
