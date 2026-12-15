@@ -13,8 +13,8 @@
 <p align="center"><a href="#download-and-start">Install</a> · <a href="#build-your-first-profile">Build a profile</a> · <a href="docs/README.md">Documentation</a></p>
 
 Want to send only YouTube traffic through a VPN? For KeeneticOS 5.0 or later,
-Routevane builds a DNS route group from the supplied YouTube list. Import it
-on a router where you already have a VPN set up.
+Routevane builds a DNS route group from the supplied YouTube list. Your router
+must already have a VPN configured.
 
 Add your own lists, export a profile in several formats, and schedule updates.
 If a scheduled build fails, the last valid file stays available. Routevane
@@ -43,7 +43,7 @@ and Linux (x64 and ARM64) and macOS 13 or later (Apple silicon).
 On Windows, double-click `start-routevane.cmd`. On Linux or macOS, run
 `sh ./start-routevane.sh` from the extracted folder. If the browser does not open,
 go to **http://127.0.0.1:8765**. Keep the terminal open while you work.
-[CLI launch options and backups](docs/installation.md#cli-package-windows-linux-macos).
+[CLI launch options and backups](docs/installation.md#cli-package-windows-linux-macos) · [CLI basics](docs/usage.md#cli-basics)
 
 ## Build your first profile
 
@@ -52,25 +52,55 @@ go to **http://127.0.0.1:8765**. Keep the terminal open while you work.
 2. In **Format**, choose **DNS routes (FQDN groups)**, then click
    **Create and prepare**.
 3. Download the prepared `.txt` file from the profile page. You can inspect
-   it without a router. See the [device delivery guide](docs/usage.md#applying-an-artifact-to-a-device)
-   for the next step.
+   the domain groups without a router.
 
-Subscription links work only on the computer running Routevane. If you use one,
-save it when it appears because its secret is shown only once. To send rules to
-a device automatically, enable delivery separately in **Connections**.
+To route these domains through your VPN on KeeneticOS 5.0 or later, choose one method.
+
+- **From Routevane.** In **Connections**, save the router address, login and
+  VPN interface ID (for example, `Wireguard0`). Open **Send** for the DNS format
+  and select that connection. [Compare with router](docs/usage.md#comparing-a-keenetic-router-before-taking-over-a-manual-rule)
+  shows how coverage of existing manual groups would change. Choose **Preview
+  changes** and review the proposed changes before clicking **Apply**.
+- **Manually.** Import the commands from the file in the KeeneticOS command
+  line. The file defines groups only. On the router, assign each group to the
+  VPN interface. Routevane cannot take over a manually created group by name.
+
+For your own destinations, open **Lists → New list**. Combine pasted entries,
+text files and public HTTPS file links. Choose **Check sources**, review the
+results and save the list. On its card, choose
+[Create a profile with this list](docs/usage.md#creating-a-custom-list-from-text-files-and-links).
+
+Subscription links work only on the computer running Routevane. Save the link
+when it appears because its secret is shown only once.
 
 ## Supported outputs
 
-Keenetic IPv4 routes and FQDN groups, sing-box, OpenWrt, MikroTik, and AmneziaVPN.
-Check the [format guide](docs/usage.md#supported-outputs) for import methods and
-what has been verified on each platform.
+| Format | How to use it | Still unverified |
+| --- | --- | --- |
+| Keenetic DNS (FQDN groups) | CLI import or delivery as above | Physical router (protocol tested) |
+| Keenetic IPv4 routes | Import a BAT file or send from Routevane | Physical router (protocol tested) |
+| sing-box | Use a JSON rule set or deliver to a local file | Live reload |
+| OpenWrt | Install the dnsmasq nftset snippet manually | Firewall integration |
+| MikroTik | Import the address list script manually | Device execution and recovery after interruption |
+| AmneziaVPN | Import the split-tunnel JSON list | Client import |
+
+[Format guide](docs/usage.md#supported-outputs)
+
+## Scheduled delivery
+
+If the router requires a password, only Windows can save it for automatic
+delivery. On Linux and macOS, send manually and enter the password each time.
+[Local sing-box delivery](docs/usage.md#applying-a-rule-set-to-a-local-sing-box)
+needs no password on any of the three platforms.
+
+In **Connections**, save the password if required and enable automatic delivery.
+On the profile's **Publishing** tab, select the connection for the format and set
+daily or weekly refresh. Keep Routevane running. Each run sends only the
+files it successfully publishes.
 
 ## Status
 
-Keenetic delivery has protocol tests. Physical-router operation, OpenWrt firewall
-integration, MikroTik execution, AmneziaVPN import, and live sing-box reload
-remain unverified. [Open work and limits](docs/requirements.md#open-work-and-limits)
-· [Changelog](CHANGELOG.md)
+[Open work and limits](docs/requirements.md#open-work-and-limits) · [Changelog](CHANGELOG.md)
 
 ## Documentation
 
