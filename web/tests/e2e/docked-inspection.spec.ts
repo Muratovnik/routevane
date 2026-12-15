@@ -235,10 +235,16 @@ test('page inspection preserves primary actions and full-height geometry in ever
   // carries stands above both, where it stays in reach while the fields
   // scroll. A field is measured from its own caption, which is where the
   // field starts in both the composer and the editor.
+  // One caption is inline and the other can fill a grid cell. Measure the
+  // text in both so font-dependent space above the text counts equally.
   const fieldTop = async (caption: string): Promise<number> =>
-    (await composerSettings(page)
+    composerSettings(page)
       .getByText(caption, { exact: true })
-      .boundingBox())!.y
+      .evaluate((node) => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        return range.getBoundingClientRect().top
+      })
   const firstField = await fieldTop(englishCopy('create.name'))
   const secondField = await fieldTop(englishCopy('create.target'))
   expect(Math.abs(firstField - secondField)).toBeLessThanOrEqual(1)
