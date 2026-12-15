@@ -365,13 +365,11 @@ const choosePalette = (value: unknown): void => {
             {{ entry.label }}
             <span v-if="entry.mono" class="rv-mono">{{ entry.mono }}</span>
           </slot>
-        </template>
-        <!-- A stated limit of the choice stays whole at the row's end, in words
-             beside its mark, rather than in the note the library shortens. -->
-        <template #item-trailing="{ item: entry }">
-          <template v-if="entry.warning">
+          <!-- Share the label's width. A trailing warning can leave less than
+               a word of the adjacent label and description on each line. -->
+          <span v-if="entry.warning" class="rv-search-select__warning">
             <RvIcon name="warning" /><span>{{ entry.warning }}</span>
-          </template>
+          </span>
         </template>
         <template #empty>{{ empty }}</template>
       </UCommandPalette>
@@ -456,6 +454,14 @@ const choosePalette = (value: unknown): void => {
 .rv-search-select__palette [data-slot='itemLabel'] {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.rv-search-select__warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--rv-space-1);
+  overflow-wrap: anywhere;
+  font-weight: 600;
 }
 
 /* The highlighted row has a raised background. Muted text falls below

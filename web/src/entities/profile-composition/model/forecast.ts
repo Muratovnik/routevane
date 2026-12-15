@@ -6,9 +6,13 @@ import { refreshList } from '@/shared/api/catalog'
 import { RoutevaneAPIError } from '@/shared/api/http'
 import {
   previewComposition,
+  refusedProfileListLimit,
+  type PreviewSettings,
   type ProfileComposition,
+  type ProfileListLimit,
   type TargetForecast,
 } from '@/shared/api/profiles'
+import { useLocale } from '@/shared/i18n/useLocale'
 
 // A draft settles between clicks, not during them. Half a second is long enough
 // that picking three lists in a row is one question to the server, and short
@@ -43,6 +47,27 @@ type Ask = {
   resolved: string[]
   targets: string[]
   keepAddresses: string[]
+  settings: PreviewSettings
+}
+
+export const useListLimitLabel = () => {
+  const { t, formatNumber } = useLocale()
+  return (limit: ProfileListLimit): string =>
+    t('profile.priority.limit', {
+      count: formatNumber(limit.projected),
+      max: formatNumber(limit.maximum),
+    })
+}
+
+// Keep exact bytes here. Rounding both sides to kB can hide the difference
+// between a file that fits and one that exceeds the budget by one byte.
+export const useCapacityLabel = () => {
+  const { t, formatNumber } = useLocale()
+  return (limit: NonNullable<TargetForecast['capacityLimit']>): string =>
+    t(`forecast.capacity.${limit.kind}`, {
+      count: formatNumber(limit.projected),
+      max: formatNumber(limit.maximum),
+    })
 }
 
 /**
@@ -56,17 +81,19 @@ type Outcome = 'landed' | 'unread' | 'silent'
 
 // A forecast for a composition nothing has ever observed is not a malformed
 // request; it is a question the service cannot answer yet.
-const unobserved = (reason: unknown): boolean =>
+// A legacy draft 404 asked for a source read. With a saved profile ID it
+// instead means the profile is missing, which source reads cannot repair.
+const unobserved = (reason: unknown, settings: PreviewSettings): boolean =>
   reason instanceof RoutevaneAPIError &&
-  (reason.status === 404 ||
+  ((reason.status === 404 && !settings.profileID) ||
     (reason.status === 422 && reason.code === 'partial_coverage'))
 
 /**
  * What the draft would weigh, per format, kept beside the draft itself.
  *
- * The forecast is an aid and never a gate on availability. A refusal means
- * "no forecast": the screen reports unavailable data and blocks nothing; it is
- * never read as a fit.
+ * Unavailable forecasts block nothing and never count as a fit. The service
+ * can also explicitly reject a selection whose category grew since the last
+ * catalog read. This is a limit on saving, separate from a format's forecast.
  *
  * One refusal is answered rather than accepted. A list whose sources have
  * never been read cannot be weighed, so the surface reads them once — the same
@@ -76,9 +103,8 @@ const unobserved = (reason: unknown): boolean =>
  *
  * A superseded answer is dropped rather than landed, so a slow reply for an
  * earlier draft can never describe the draft on screen. The last delivered
- * answer stays visible while the next one is being asked for: a badge that
- * blinked out on every checkbox would be harder to read than one that is
- * briefly a click behind.
+ * answer is retained during a recalculation. Consumers check pending before
+ * showing its numbers or using it to block the draft.
  */
 export const useCompositionForecast = (delay = SETTLE_DELAY) => {
   const forecasts = ref<TargetForecast[]>([])
@@ -91,29 +117,26 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
   let issued = 0
   let current: Ask | null = null
   const failure = ref<'coverage' | 'unavailable' | null>(null)
-  const subscription = listChanges.on(({ listID, observed }) => {
-    if (!current?.resolved.includes(listID)) return
-    if (!observed) observedForForecast.delete(listID)
-    if (!observing.value)
-      request(
-        current.composition,
-        current.resolved,
-        current.targets,
-        current.keepAddresses,
-      )
-  })
-
-  // Returning from another library tab must also invalidate observations that
-  // can have changed without changing the selected list identifiers.
-  useEventListener(window, 'focus', () => {
+  const listLimit = ref<ProfileListLimit | null>(null)
+  const requestCurrent = (): void => {
     if (current && !observing.value)
       request(
         current.composition,
         current.resolved,
         current.targets,
         current.keepAddresses,
+        current.settings,
       )
+  }
+  const subscription = listChanges.on(({ listID, observed }) => {
+    if (!current?.resolved.includes(listID)) return
+    if (!observed) observedForForecast.delete(listID)
+    requestCurrent()
   })
+
+  // Returning from another library tab must also invalidate observations that
+  // can have changed without changing the selected list identifiers.
+  useEventListener(window, 'focus', requestCurrent)
 
   const ask = useDebounceFn((next: Ask) => read(next, false), delay)
 
@@ -128,6 +151,7 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
         next.composition,
         next.targets,
         next.keepAddresses,
+        next.settings,
       )
       if (next.attempt !== issued) return 'silent'
       forecasts.value = answer
@@ -138,8 +162,11 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
     } catch (reason) {
       if (next.attempt !== issued) return 'silent'
       forecasts.value = []
-      failure.value = unobserved(reason) ? 'coverage' : 'unavailable'
-      return unobserved(reason) ? 'unread' : 'silent'
+      listLimit.value = refusedProfileListLimit(reason)
+      if (listLimit.value) return 'silent'
+      const missingCoverage = unobserved(reason, next.settings)
+      failure.value = missingCoverage ? 'coverage' : 'unavailable'
+      return missingCoverage ? 'unread' : 'silent'
     }
   }
 
@@ -148,7 +175,7 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
       const outcome = await attemptRead(next)
       // A draft that was already read once and still cannot be weighed is a
       // draft with unavailable coverage; never turn that refusal into zero.
-      if (retried || outcome !== 'unread') return
+      if (next.attempt !== issued || retried || outcome !== 'unread') return
       await observeThenRetry(next)
     } finally {
       if (next.attempt === issued) pending.value = false
@@ -176,8 +203,8 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
     } finally {
       observing.value = false
     }
-    if (next.attempt !== issued) return
-    await read(next, true)
+    if (next.attempt === issued) await read(next, true)
+    else if (current?.resolved.length) void ask(current)
   }
 
   /**
@@ -190,9 +217,18 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
     resolved: string[],
     targets: string[] = [],
     keepAddresses: string[] = [],
+    settings: PreviewSettings = {},
   ): void => {
     issued += 1
-    current = { attempt: issued, composition, resolved, targets, keepAddresses }
+    current = {
+      attempt: issued,
+      composition,
+      resolved,
+      targets,
+      keepAddresses,
+      settings,
+    }
+    listLimit.value = null
     failure.value = null
     pending.value = resolved.length > 0
     if (resolved.length === 0) {
@@ -200,7 +236,10 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
       forecasts.value = []
       return
     }
-    void ask({ attempt: issued, composition, resolved, targets, keepAddresses })
+    // A read started now could finish before the source update and remain on
+    // screen afterwards. The active observation will schedule the latest draft
+    // once all its source attempts have settled.
+    if (!observing.value) void ask(current)
   }
 
   // An explicit retry is new operator intent. Let it read the sources again;
@@ -210,9 +249,10 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
     resolved: string[],
     targets: string[] = [],
     keepAddresses: string[] = [],
+    settings: PreviewSettings = {},
   ): void => {
     for (const id of resolved) observedForForecast.delete(id)
-    request(composition, resolved, targets, keepAddresses)
+    request(composition, resolved, targets, keepAddresses, settings)
   }
 
   const refresh = async (
@@ -220,6 +260,7 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
     resolved: string[],
     targets: string[] = [],
     keepAddresses: string[] = [],
+    settings: PreviewSettings = {},
   ): Promise<void> => {
     if (observing.value) return
     ask.cancel()
@@ -230,8 +271,10 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
       resolved,
       targets,
       keepAddresses,
+      settings,
     }
     current = next
+    listLimit.value = null
     failure.value = null
     pending.value = resolved.length > 0
     for (const id of resolved) observedForForecast.delete(id)
@@ -245,6 +288,7 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
   const forget = (): void => {
     issued += 1
     current = null
+    listLimit.value = null
     failure.value = null
     pending.value = false
     ask.cancel()
@@ -253,8 +297,7 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
 
   onScopeDispose(() => {
     subscription.off()
-    issued += 1
-    ask.cancel()
+    forget()
   })
 
   return {
@@ -264,6 +307,7 @@ export const useCompositionForecast = (delay = SETTLE_DELAY) => {
     observing,
     pending,
     failure,
+    listLimit,
     request,
     retry,
     refresh,

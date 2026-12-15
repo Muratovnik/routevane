@@ -6,10 +6,40 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { loadCatalog } from '@/shared/api/catalog'
+import { libraryCapacity, loadCatalog } from '@/shared/api/catalog'
 import { failureKind, RoutevaneAPIError } from '@/shared/api/http'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('accepts only a precise library capacity refusal and never shows arbitrary service text', () => {
+  const valid = {
+    error: 'operation failed',
+    code: 'library_capacity_limit',
+    resource: 'memberships',
+    projected: 16385,
+    maximum: 16384,
+  }
+  const read = (patch: Record<string, unknown>, status = 422) =>
+    libraryCapacity(
+      new RoutevaneAPIError('', status, '', {}, { ...valid, ...patch }),
+    )
+  expect(read({})).toEqual({
+    resource: 'memberships',
+    projected: 16385,
+    maximum: 16384,
+  })
+  for (const bad of [
+    { code: 'other' },
+    { resource: 'other' },
+    { error: '' },
+    { projected: 16384 },
+    { projected: 16385.5 },
+    { maximum: '16384' },
+    { maximum: -1 },
+  ])
+    expect(read(bad)).toBeNull()
+  expect(read({}, 503)).toBeNull()
+})
 
 const failedRead = async (): Promise<unknown> => {
   try {

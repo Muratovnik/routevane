@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import { render, type RenderResult } from 'vitest-browser-vue'
 import { nextTick } from 'vue'
 
@@ -173,6 +173,110 @@ describe('ListDetailDialog', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+
+  it.each([
+    {
+      resource: 'verdicts',
+      route: 'domains',
+      maximum: 16384,
+      text: '16,385 manual entry changes across the library, limit 16,384.',
+    },
+    {
+      resource: 'disabled_sources',
+      route: 'sources/itdoginfo/update',
+      maximum: 128064,
+      text: '128,065 disabled sources across the library, limit 128,064.',
+    },
+  ])(
+    'restores the switch and explains the limit on $resource',
+    async ({ resource, route, maximum, text }) => {
+      const { keys } = stubAPI({
+        'GET /v1/lists/discord/contents': () => contentsResponse(),
+        ['POST /v1/lists/discord/' + route]: () =>
+          json(
+            {
+              error: 'operation failed',
+              code: 'library_capacity_limit',
+              resource,
+              projected: maximum + 1,
+              maximum,
+            },
+            422,
+          ),
+      })
+      const screen = await renderCard({ mode: 'library' })
+      await expect.element(entries(screen).first()).toBeVisible()
+      const source = resource === 'disabled_sources'
+      if (source) await screen.getByRole('button', { name: CONFIGURE }).click()
+      const toggle = source
+        ? screen
+            .getByRole('dialog', { name: 'Automatic sources' })
+            .getByRole('checkbox')
+            .first()
+        : entrySwitch(screen, 'discord.gg')
+      await toggle.click()
+      const alert = screen.getByRole('alert').first()
+      await expect.element(alert).toBeVisible()
+      expect(isChecked(toggle)).toBe(true)
+      expect(alert.element().textContent).toContain(text)
+      expect(keys().filter((key) => key.startsWith('POST'))).toEqual([
+        'POST /v1/lists/discord/' + route,
+      ])
+    },
+  )
+
+  it('focuses a partial import refusal and lets Tab reach retry', async () => {
+    const { t } = useLocale()
+    let batches = 0
+    stubAPI({
+      'GET /v1/lists/discord/contents': () => contentsResponse(),
+      'POST /v1/lists/discord/domains': () =>
+        ++batches === 1
+          ? contentsResponse()
+          : json(
+              {
+                error: 'operation failed',
+                code: 'library_capacity_limit',
+                resource: 'list_verdicts',
+                projected: 2049,
+                maximum: 2048,
+              },
+              422,
+            ),
+    })
+    const screen = await renderCard({ mode: 'library' })
+    const name = t('listCard.domains.add')
+    await screen.getByRole('button', { name, exact: true }).click()
+    const dialog = screen.getByRole('dialog', { name, exact: true })
+    const field = dialog
+      .getByLabelText(t('listCard.import'), { exact: true })
+      .elements()
+      .find(
+        (element) =>
+          element instanceof HTMLInputElement && element.type === 'file',
+      )
+    const entries = Array.from(
+      { length: 1025 },
+      (_, i) => 'saved-' + i + '.example',
+    )
+    await page
+      .elementLocator(field!)
+      .upload(new File([entries.join('\n')], 'batch.txt'))
+    const failure = dialog
+      .getByRole('alert')
+      .filter({ hasText: 'Confirmed 1024 of 1025 entries.' })
+    await expect.element(failure).toBeVisible()
+    await expect.element(failure, { timeout: 2000 }).toHaveFocus()
+    await userEvent.keyboard('{Tab}')
+    const retry = dialog.getByRole('button', {
+      name: t('listCard.import.retry'),
+      exact: true,
+    })
+    await expect.element(retry).toHaveFocus()
+    await retry.click()
+    await expect.element(failure).toHaveFocus()
+    expect(batches).toBe(3)
   })
 
   it.each(['en', 'ru'] as const)(

@@ -10,12 +10,16 @@ import (
 	"github.com/Muratovnik/routevane/internal/application"
 )
 
+// The 512 profile-local domains alone can take 128 KiB in compact JSON.
+// All three routes need room for that same draft plus the list and target IDs.
+const maxProfileCompositionJSONBytes = 256 << 10
+
 func (h *handler) createProfile(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Name string `json:"name"`
 		application.ProfileComposition
 	}
-	if !decodeJSON(w, r, &request) {
+	if !decodeJSONLimit(w, r, &request, maxProfileCompositionJSONBytes) {
 		return
 	}
 	profile, err := h.backend.CreateProfile(r.Context(), request.Name, request.ProfileComposition)
@@ -36,7 +40,7 @@ func (h *handler) createProfile(w http.ResponseWriter, r *http.Request) {
 // prefix that will be repeated in every line of a saved FQDN output.
 func (h *handler) previewComposition(w http.ResponseWriter, r *http.Request) {
 	var request application.ForecastRequest
-	if !decodeJSON(w, r, &request) {
+	if !decodeJSONLimit(w, r, &request, maxProfileCompositionJSONBytes) {
 		return
 	}
 	forecasts, err := h.backend.ForecastCompositionKeeping(r.Context(), request)
@@ -117,7 +121,7 @@ func (h *handler) updateProfile(w http.ResponseWriter, r *http.Request, id strin
 		Name string `json:"name"`
 		application.ProfileComposition
 	}
-	if !decodeJSON(w, r, &request) {
+	if !decodeJSONLimit(w, r, &request, maxProfileCompositionJSONBytes) {
 		return
 	}
 	profile, err := h.backend.UpdateProfile(r.Context(), id, request.Name, request.ProfileComposition)

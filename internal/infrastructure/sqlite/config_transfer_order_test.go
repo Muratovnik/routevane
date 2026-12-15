@@ -3,6 +3,7 @@ package sqlite
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"slices"
@@ -96,6 +97,10 @@ func TestConfigTransferPreservesUnrankedCustomListOrderAcrossReopen(t *testing.T
 	payload, err := original.ExportConfigTransfer(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var exported application.ConfigTransferDocument
+	if err := json.Unmarshal(payload, &exported); err != nil || exported.Version != "config-transfer-v1.5" {
+		t.Fatalf("an older reader could materialize the sparse order: version=%s err=%v", exported.Version, err)
 	}
 	destinationRoot := newDataRoot(t)
 	func() {

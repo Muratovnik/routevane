@@ -52,6 +52,25 @@ const ru: Dictionary = {
     'Для этих списков нет данных, подходящих выбранному формату. Обновите источники или выберите другой формат:',
   'forecast.partial.found': 'Найденные пересечения (проверка неполная)',
   'forecast.recalculate': 'Пересчитать',
+  'forecast.capacity.groups': 'Групп FQDN — {count} при лимите {max}',
+  'forecast.capacity.bytes': 'Размер файла — {count} байт при лимите {max}',
+  'forecast.capacity.snapshot_bytes':
+    'Данные сборки — {count} байт при лимите {max}',
+  'forecast.capacity.reduce':
+    'Уберите часть списков или разделите их между профилями.',
+  'profile.priority.limit':
+    'Выбрано списков — {count}. Для нового или изменённого состава лимит — {max}.',
+  'profile.priority.refresh': 'Обновить библиотеку',
+  'library.capacity.memberships':
+    'Изменений в составе категорий будет {count} при лимите {max}. Отмените часть прежних изменений.',
+  'library.capacity.verdicts':
+    'Ручных изменений записей в библиотеке будет {count} при лимите {max}. Отмените часть добавлений или исключений.',
+  'library.capacity.list_verdicts':
+    'Ручных изменений записей в этом списке будет {count} при лимите {max}. Отмените часть добавлений или исключений.',
+  'library.capacity.disabled_sources':
+    'Отключённых источников в библиотеке будет {count} при лимите {max}. Сначала включите другой источник.',
+  'library.capacity.removals':
+    'Удалений из каталога будет {count} при лимите {max}. Изменение не сохранено.',
   'choice.search': 'Найти',
   'choice.empty': 'Ничего не найдено',
   'field.info': 'Подробнее',
@@ -338,13 +357,26 @@ const ru: Dictionary = {
   'create.name': 'Название',
   'create.name.placeholder': 'Например, «Видео»',
   'create.submit': 'Создать и подготовить',
+  'create.effect': 'Отправка на устройство — отдельный шаг после сборки файла.',
   'create.stage.creating': 'Сохраняем состав…',
   'create.catalog.loading': 'Загружаем каталог…',
   'create.catalog.failed': 'Каталог недоступен',
   'create.catalog.empty': 'Каталог пуст',
-  'create.catalog.empty.body': 'В этой сборке нет списков.',
+  'create.catalog.empty.body':
+    'Добавьте список в библиотеку, чтобы включить его в профиль.',
+  'create.catalog.open': 'Открыть списки',
+  'create.selectionRemoved': 'При обновлении библиотеки из черновика убрано',
   'create.failed': 'Профиль не создан',
-  'create.failed.body': 'Ничего не изменилось, попробуйте ещё раз.',
+  'create.failed.body': 'Сервис отклонил запрос. Черновик остался здесь.',
+  'create.unconfirmed': 'Не удалось подтвердить создание профиля',
+  'create.unconfirmed.body':
+    'Профиль мог сохраниться без формата. Проверьте, чтобы не создать копию.',
+  'create.check': 'Проверить профили',
+  'create.check.body':
+    'Сначала показаны новые профили. Если нашли нужный, откройте его и добавьте формат.',
+  'create.check.empty': 'В списке активных профилей пока ничего нет.',
+  'create.check.absent': 'Проверил, профиля нет',
+  'create.check.all': 'Открыть все профили',
 
   'kind.router': 'Роутеры',
   'kind.app': 'Приложения',
@@ -445,6 +477,8 @@ const ru: Dictionary = {
   'lists.list.create': 'Создать',
   'lists.list.attach.failed':
     'Список создан, но не добавлен в категорию. Повторите добавление.',
+  'lists.list.attach.existing': 'Список не добавлен в категорию.',
+  'lists.list.attach.created': 'Список создан, но не добавлен в категорию.',
   'lists.list.attach.retry': 'Повторить добавление',
   'lists.list.detach': 'Убрать из категории',
   'lists.list.remove': 'Удалить список',
@@ -628,6 +662,8 @@ const ru: Dictionary = {
   'listCard.import.empty': 'В файле не нашлось ни одной записи.',
   'listCard.import.partial':
     'Импортировано {confirmed} из {total}. Осталось подтвердить ещё {remaining}.',
+  'listCard.import.limited':
+    'Импортировано {confirmed} из {total}. Осталось {remaining}.',
   'listCard.import.retry': 'Повторить для оставшихся записей',
   'listCard.import.tooLarge':
     'Файл больше 1 МиБ. Разделите его на несколько файлов.',
@@ -1146,6 +1182,16 @@ const ru: Dictionary = {
   'configTransfer.download': 'Скачать конфигурацию',
   'configTransfer.download.busy': 'Скачиваем…',
   'configTransfer.download.failed': 'Не удалось скачать конфигурацию.',
+  'configTransfer.download.sourceMissing':
+    'В текущем каталоге нет одного из сохранённых источников. Верните каталог с этим источником и скачайте конфигурацию ещё раз.',
+  'configTransfer.download.limit.profiles':
+    'В файл переноса помещается не больше 200 профилей, включая архивные. Файл не создан; сохранённые профили не изменены.',
+  'configTransfer.download.limit.devices':
+    'В файл переноса помещается не больше 200 подключений. Файл не создан; сохранённые подключения не изменены.',
+  'configTransfer.download.limit.outputs':
+    'В файл переноса помещается не больше 800 форматов всех профилей суммарно. Файл не создан; сохранённые форматы не изменены.',
+  'configTransfer.download.limit.other':
+    'Конфигурация превышает ограничения файла переноса. Файл не создан; сохранённые настройки не изменены.',
   'configTransfer.file.label': 'Выберите файл .json',
   'configTransfer.file.empty': 'Файл не выбран',
   'configTransfer.file.choose': 'Выбрать файл',
@@ -1297,6 +1343,24 @@ const en: Dictionary = {
     'These lists have no data usable by the selected format. Refresh sources or choose another format:',
   'forecast.partial.found': 'Found overlaps (incomplete check)',
   'forecast.recalculate': 'Recalculate',
+  'forecast.capacity.groups': '{count} FQDN groups, limit {max}',
+  'forecast.capacity.bytes': 'File size {count} bytes, limit {max}',
+  'forecast.capacity.snapshot_bytes': 'Build data {count} bytes, limit {max}',
+  'forecast.capacity.reduce':
+    'Remove some lists or split them across profiles.',
+  'profile.priority.limit':
+    '{count} lists selected, limit {max} for a new or changed selection.',
+  'profile.priority.refresh': 'Refresh library',
+  'library.capacity.memberships':
+    'This would make {count} category changes across the library, limit {max}. Undo some earlier changes.',
+  'library.capacity.verdicts':
+    'This would make {count} manual entry changes across the library, limit {max}. Undo some additions or exclusions.',
+  'library.capacity.list_verdicts':
+    'This would make {count} manual entry changes in this list, limit {max}. Undo some additions or exclusions.',
+  'library.capacity.disabled_sources':
+    'This would leave {count} disabled sources across the library, limit {max}. Enable another source first.',
+  'library.capacity.removals':
+    'This would make {count} catalog removals, limit {max}. The change was not saved.',
   'choice.search': 'Search',
   'choice.empty': 'Nothing found',
   'field.info': 'More information',
@@ -1578,13 +1642,29 @@ const en: Dictionary = {
   'create.name': 'Name',
   'create.name.placeholder': 'For example, “Video”',
   'create.submit': 'Create and prepare',
+  'create.effect':
+    'Sending the file to a device is a separate step after the build.',
   'create.stage.creating': 'Saving the selection…',
   'create.catalog.loading': 'Loading the catalog…',
   'create.catalog.failed': 'Catalog unavailable',
   'create.catalog.empty': 'Catalog is empty',
-  'create.catalog.empty.body': 'This build carries no lists.',
+  'create.catalog.empty.body':
+    'Add a list to the library to include it in a profile.',
+  'create.catalog.open': 'Open lists',
+  'create.selectionRemoved':
+    'Removed from this draft after the library changed',
   'create.failed': 'The profile was not created',
-  'create.failed.body': 'Nothing changed; try again.',
+  'create.failed.body':
+    'The service declined the request. Your draft is still here.',
+  'create.unconfirmed': 'Profile creation could not be confirmed',
+  'create.unconfirmed.body':
+    'The profile may have been saved without a format. Check first to avoid a duplicate.',
+  'create.check': 'Check profiles',
+  'create.check.body':
+    'Newest profiles appear first. If you find yours, open it and add a format.',
+  'create.check.empty': 'There are no active profiles yet.',
+  'create.check.absent': 'I checked, the profile is missing',
+  'create.check.all': 'Open all profiles',
 
   'kind.router': 'Routers',
   'kind.app': 'Applications',
@@ -1684,6 +1764,9 @@ const en: Dictionary = {
   'lists.list.create': 'Create',
   'lists.list.attach.failed':
     'The list was created but was not added to the category. Try adding it again.',
+  'lists.list.attach.existing': 'The list was not added to the category.',
+  'lists.list.attach.created':
+    'The list was created but was not added to the category.',
   'lists.list.attach.retry': 'Try adding again',
   'lists.list.detach': 'Remove from the category',
   'lists.list.remove': 'Delete the list',
@@ -1859,6 +1942,8 @@ const en: Dictionary = {
   'listCard.import.empty': 'The file contains no recognizable entries.',
   'listCard.import.partial':
     'Confirmed {confirmed} of {total} entries. Retry the remaining {remaining}.',
+  'listCard.import.limited':
+    'Confirmed {confirmed} of {total} entries. {remaining} remaining.',
   'listCard.import.retry': 'Retry remaining entries',
   'listCard.import.tooLarge':
     'The file is larger than 1 MiB. Split it into smaller files.',
@@ -2371,6 +2456,16 @@ const en: Dictionary = {
   'configTransfer.download': 'Download configuration',
   'configTransfer.download.busy': 'Downloading…',
   'configTransfer.download.failed': 'The configuration was not downloaded.',
+  'configTransfer.download.sourceMissing':
+    'The current catalog is missing a saved source. Restore a catalog that includes it and download the configuration again.',
+  'configTransfer.download.limit.profiles':
+    'A transfer file supports at most 200 profiles, including archived profiles. No file was created; your saved profiles are unchanged.',
+  'configTransfer.download.limit.devices':
+    'A transfer file supports at most 200 connections. No file was created; your saved connections are unchanged.',
+  'configTransfer.download.limit.outputs':
+    'A transfer file supports at most 800 formats across all profiles. No file was created; your saved formats are unchanged.',
+  'configTransfer.download.limit.other':
+    'The configuration exceeds the transfer file limits. No file was created; your saved settings are unchanged.',
   'configTransfer.file.label': 'Choose a .json file',
   'configTransfer.file.empty': 'No file selected',
   'configTransfer.file.choose': 'Choose file',

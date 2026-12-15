@@ -44,10 +44,10 @@ const (
 	// of the catalog the same way one composition part is bounded.
 	maxCustomCategories = maxCompositionItems
 	maxCategoryMembers  = maxCompositionItems
-	// maxCatalogRemovals bounds the removal half of the overlay. Only a
-	// catalog identity can be removed, so a healthy installation cannot exceed
-	// the catalog's own size; the bound exists because a stored file could.
-	maxCatalogRemovals = 1024
+	// maxCatalogRemovals bounds the removal half of the overlay, including
+	// identities retained from earlier catalog versions. Storage writes and
+	// startup hydration must agree so a successful deletion stays readable.
+	maxCatalogRemovals = LibraryRemovalLimit
 )
 
 // ErrCatalogCategory refuses the one edit only an operator-created category

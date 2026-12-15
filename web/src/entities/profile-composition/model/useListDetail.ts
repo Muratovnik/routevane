@@ -3,6 +3,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import {
   addListSource,
+  libraryCapacity,
   loadListContents,
   refreshList,
   removeListSource,
@@ -27,6 +28,7 @@ import { useDebouncedMutation } from '@/shared/model/useDebouncedMutation'
 import type { ChoiceOption } from '@/shared/ui/types'
 
 import { useFreshnessText, type FreshnessText } from './freshness'
+import { useLibraryCapacityLabel } from './libraryCapacity'
 import type {
   ListContents,
   ListContentsRow,
@@ -87,6 +89,13 @@ export const useListDetail = (
   report: ListDetailReport,
 ) => {
   const { t, tc, tor } = useLocale()
+  const capacityLabel = useLibraryCapacityLabel()
+  const writeFailure = (reason: unknown, fallback: string): string => {
+    const limit = libraryCapacity(reason)
+    return limit ? capacityLabel(limit) : t(fallback)
+  }
+  const mutationFailure = (reason: unknown): string =>
+    writeFailure(reason, 'listCard.mutation.failed')
   const freshnessText = useFreshnessText()
   // «5 минут назад» has to move on while the card stays open.
   const now = useNow({ interval: 60_000 })
@@ -564,30 +573,6 @@ export const useListDetail = (
     return 1
   }
 
-  const includeValues = async (
-    listID: string,
-    values: string[],
-    start = 0,
-  ): Promise<number> => {
-    const request = contentsRequest
-    for (let index = start; index < values.length; index += BATCH_LIMIT) {
-      if (request !== contentsRequest) return index
-      let next: ListContents
-      try {
-        next = await setListValues(
-          listID,
-          values.slice(index, index + BATCH_LIMIT),
-          'include',
-        )
-      } catch (error) {
-        if (index === 0) throw error
-        return index
-      }
-      applyContents(request, next)
-    }
-    return values.length
-  }
-
   const onAddValues = async (): Promise<void> => {
     const list = props.list
     if (list === null || interactionBusy.value) return
@@ -609,19 +594,20 @@ export const useListDetail = (
       return
     }
     addError.value = ''
-    importStatus.value = ''
-    pendingImport.value = null
+    // Adding typed entries is independent of a partially imported file.
+    if (!pendingImport.value) importStatus.value = ''
     const request = contentsRequest
     saving.value = true
     try {
-      await includeValues(list.id, parsed.values)
+      const next = await setListValues(list.id, parsed.values, 'include')
       if (request !== contentsRequest) return
+      applyContents(request, next)
       addValuesDraft.value = ''
       addError.value = ''
       addValuesOpen.value = false
-    } catch {
+    } catch (reason) {
       if (request === contentsRequest)
-        addError.value = t('listCard.action.failed')
+        addError.value = writeFailure(reason, 'listCard.action.failed')
     } finally {
       if (request === contentsRequest) saving.value = false
     }
@@ -646,17 +632,35 @@ export const useListDetail = (
     start = 0,
   ): Promise<void> => {
     const request = contentsRequest
-    const confirmed = await includeValues(id, parsed.values, start)
-    if (request !== contentsRequest) return
     const total = parsed.values.length
-    if (confirmed < total) {
-      pendingImport.value = { ...parsed, confirmed }
-      importStatus.value = t('listCard.import.partial', {
-        confirmed,
-        total,
-        remaining: total - confirmed,
-      })
-      return
+    // Transactions cover one batch. A later refusal keeps earlier batches
+    // and the original remainder, even when the first batch hit a limit.
+    for (let confirmed = start; confirmed < total; confirmed += BATCH_LIMIT) {
+      let next: ListContents
+      try {
+        next = await setListValues(
+          id,
+          parsed.values.slice(confirmed, confirmed + BATCH_LIMIT),
+          'include',
+        )
+      } catch (reason) {
+        if (request !== contentsRequest) return
+        const limit = libraryCapacity(reason)
+        if (!confirmed && !limit && !pendingImport.value) {
+          addError.value = t('listCard.action.failed')
+          return
+        }
+        pendingImport.value = { ...parsed, confirmed }
+        const counts = { confirmed, total, remaining: total - confirmed }
+        importStatus.value = limit
+          ? [t('listCard.import.limited', counts), capacityLabel(limit)].join(
+              ' ',
+            )
+          : t('listCard.import.partial', counts)
+        return
+      }
+      if (request !== contentsRequest) return
+      applyContents(request, next)
     }
     pendingImport.value = null
     importStatus.value =
@@ -684,8 +688,6 @@ export const useListDetail = (
     const list = props.list
     if (list === null || interactionBusy.value) return
     addError.value = ''
-    importStatus.value = ''
-    pendingImport.value = null
     if (file.size > IMPORT_BYTE_LIMIT) {
       addError.value = t('listCard.import.tooLarge')
       return
@@ -700,6 +702,9 @@ export const useListDetail = (
         addError.value = t('listCard.import.empty')
         return
       }
+      // Only a readable file with destinations replaces the outstanding batch.
+      importStatus.value = ''
+      pendingImport.value = null
       await importEntries(list.id, parsed)
     } catch {
       if (request === contentsRequest)
@@ -850,6 +855,7 @@ export const useListDetail = (
     interactionBusy,
     libraryHref,
     membershipLabel,
+    mutationFailure,
     observing,
     onAddFeed,
     onAddValues,

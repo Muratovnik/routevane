@@ -42,10 +42,12 @@ import {
   isArchived,
   loadProfile,
   refreshProfile,
+  refusedProfileListLimit,
   restoreProfile,
   saveProfileRefreshInterval,
   updateProfile,
   type ProfileComposition,
+  type ProfileListLimit,
   type RefreshInterval,
   type Schedule,
   type ProfileRecord,
@@ -149,6 +151,7 @@ export const useProfileView = (profileID: () => string) => {
   const diagnosticsState = ref<LoadState>('idle')
   const revealed = ref(false)
   const work = ref<WorkState>('idle')
+  const refusedListLimit = ref<ProfileListLimit | null>(null)
   const addingTargetID = ref('')
   const failedBuildIDs = ref<string[]>([])
   const rebuildFailed = computed(() => failedBuildIDs.value.length > 0)
@@ -639,13 +642,18 @@ export const useProfileView = (profileID: () => string) => {
   ): Promise<boolean> => {
     if (busy.value || profile.value === null) return false
     work.value = 'saving'
+    refusedListLimit.value = null
     failedBuildIDs.value = []
     try {
       const saved = await updateProfile(profileID(), name, composition)
       initializeRequest++
       profile.value = saved
-    } catch {
-      work.value = 'write-failed'
+    } catch (reason) {
+      refusedListLimit.value = refusedProfileListLimit(reason)
+      work.value = refusedListLimit.value ? 'idle' : 'write-failed'
+      // Re-read membership only. A refusal never retries the write or runs
+      // the publication steps for a composition the service did not save.
+      if (refusedListLimit.value) void catalogRefresh.retry()
       return false
     }
     const done = await publish(outputs.value.map((output) => output.id))
@@ -818,6 +826,7 @@ export const useProfileView = (profileID: () => string) => {
    * always came from «Списки» in another tab.
    */
   const registerCatalog = (next: Catalog): void => {
+    refusedListLimit.value = null
     catalog.value = next
   }
 
@@ -871,6 +880,7 @@ export const useProfileView = (profileID: () => string) => {
     outputs,
     outputTitle,
     resolved,
+    refusedListLimit,
     partialCoverageCount,
     rebuild,
     rebuildFailed,

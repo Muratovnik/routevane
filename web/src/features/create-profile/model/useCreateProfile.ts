@@ -4,6 +4,7 @@ import {
   applyDefaultPriority,
   cloneComposition,
   compositionSignature,
+  listIdentityLabels,
   normalizeComposition,
   resolvedComposition,
   listIncluded,
@@ -20,10 +21,18 @@ import {
   type TargetOption,
 } from '@/shared/api/catalog'
 import { loadDeployableTargets } from '@/shared/api/deploy'
-import { failureKind, type FailureKind } from '@/shared/api/http'
+import {
+  failureKind,
+  readError,
+  RoutevaneAPIError,
+  type FailureKind,
+} from '@/shared/api/http'
 import {
   createProfile,
+  profileListLimit,
+  refusedProfileListLimit,
   type ProfileComposition,
+  type ProfileListLimit,
   type TargetForecast,
 } from '@/shared/api/profiles'
 import { useLocale } from '@/shared/i18n/useLocale'
@@ -31,7 +40,8 @@ import { useFreshCatalog } from '@/shared/model/useFreshCatalog'
 import { useSurfacePreferences } from '@/shared/model/useSurfacePreferences'
 
 export type CatalogState = 'loading' | 'ready' | 'empty' | 'failed'
-export type FlowState = 'idle' | 'creating' | 'created' | 'failed'
+export type FlowState =
+  'idle' | 'creating' | 'created' | 'failed' | 'unconfirmed'
 export type CreatedProfileSetup = { profileID: string; targetID: string }
 
 const PROFILE_NAME_LIMIT = 120
@@ -79,7 +89,9 @@ export const useCreateProfile = (initialList = '') => {
   const deployableIDs = ref<Set<string>>(new Set())
   const defaultPriority = ref<string[]>([])
   const priorityCustomized = ref(false)
-  const initialSelection = ref(compositionSignature(composition.value))
+  const emptySelection = compositionSignature(composition.value)
+  const initialSelection = ref(emptySelection)
+  const removedSelections = ref<string[]>([])
 
   const lists = computed<ListDetail[]>(() => catalog.value?.listDetails ?? [])
   const categories = computed<CategoryDetail[]>(
@@ -107,6 +119,16 @@ export const useCreateProfile = (initialList = '') => {
    */
   const resolvedListIDs = computed<string[]>(() =>
     resolvedComposition(composition.value, categories.value),
+  )
+  const selectionLimit = computed(() =>
+    profileListLimit(resolvedListIDs.value.length),
+  )
+  const refusedListLimit = ref<ProfileListLimit | null>(null)
+  const listLimit = computed(
+    () =>
+      selectionLimit.value ??
+      refusedListLimit.value ??
+      forecast.listLimit.value,
   )
 
   const titleOf = (listID: string): string =>
@@ -142,8 +164,8 @@ export const useCreateProfile = (initialList = '') => {
           suffix
   })
 
-  watch(composition, () => {
-    if (!nameEdited.value) name.value = proposedName.value
+  watch(proposedName, (proposal) => {
+    if (!nameEdited.value) name.value = proposal
   })
 
   // The list named by the incoming link can be recovered from that link.
@@ -181,6 +203,11 @@ export const useCreateProfile = (initialList = '') => {
   watch(
     [composition, resolvedListIDs],
     () => {
+      refusedListLimit.value = null
+      if (selectionLimit.value) {
+        forecast.forget()
+        return
+      }
       forecast.request(composition.value, resolvedListIDs.value)
     },
     { immediate: true },
@@ -213,9 +240,10 @@ export const useCreateProfile = (initialList = '') => {
     const selectedKind = targets.value.find(
       (target) => target.id === selectedTargetID.value,
     )?.kind
-    const fitting = targets.value.filter(
-      (target) => forecast.forTarget(target.id)?.fits === true,
-    )
+    const fitting = targets.value.filter((target) => {
+      const answer = forecast.forTarget(target.id)
+      return answer?.fits === true && !answer.incompleteLists?.length
+    })
     return (
       fitting.find((target) => target.kind === selectedKind) ??
       fitting[0] ??
@@ -231,7 +259,10 @@ export const useCreateProfile = (initialList = '') => {
   // Until it has, the draft stays held: a second activation would store a
   // second profile.
   const busy = computed(
-    () => flowState.value === 'creating' || flowState.value === 'created',
+    () =>
+      flowState.value === 'creating' ||
+      flowState.value === 'created' ||
+      flowState.value === 'unconfirmed',
   )
   watch([targets, busy], ([options, held]) => {
     if (
@@ -268,25 +299,49 @@ export const useCreateProfile = (initialList = '') => {
       catalogState.value === 'ready' &&
       targets.value.length > 0 &&
       !busy.value &&
+      !listLimit.value &&
       !blocked.value,
   )
   const canCreate = computed(() => startable.value && valid.value)
 
-  const initialize = async (): Promise<void> => {
-    catalogState.value = 'loading'
-    const [loadedCatalog, deployables] = await Promise.allSettled([
-      requestedList ? loadCatalog() : loadCatalogCached(),
-      loadDeployableTargets(),
-    ])
-    if (loadedCatalog.status === 'rejected') {
-      catalogFailure.value = failureKind(loadedCatalog.reason)
-      catalogState.value = 'failed'
-      return
+  // Resolve live membership against the new catalog, but take the names of
+  // anything lost from the old copy while they are still available.
+  const reconcileSelection = (next: Catalog): void => {
+    const available = new Set(next.listDetails.map((list) => list.id))
+    const groups = new Set(next.categories.map((category) => category.id))
+    const draft = composition.value
+    const retained = normalizeComposition(
+      {
+        ...draft,
+        lists: draft.lists.filter((id) => available.has(id)),
+        categories: draft.categories.filter((id) => groups.has(id)),
+        exclusions: draft.exclusions.filter((id) => available.has(id)),
+      },
+      next.categories,
+    )
+    const included = new Set(resolvedComposition(retained, next.categories))
+    const removed = resolvedListIDs.value.filter((id) => !included.has(id))
+    const dropped = categories.value.filter(
+      ({ id }) => draft.categories.includes(id) && !groups.has(id),
+    )
+    if (removed.length || dropped.length) {
+      const labels = listIdentityLabels(lists.value)
+      removedSelections.value = [
+        ...dropped.map(({ id, title }) => tor(`category.${id}`, title)),
+        ...removed.map((id) => labels.get(id) ?? id),
+      ]
     }
-    catalog.value = loadedCatalog.value
-    defaultPriority.value =
-      loadedCatalog.value.defaultPriority ??
-      loadedCatalog.value.listDetails.map((list) => list.id)
+    if (!available.has(initialList)) initialSelection.value = emptySelection
+    composition.value = retained
+  }
+
+  const registerCatalog = (next: Catalog): void => {
+    if (catalog.value) reconcileSelection(next)
+    catalog.value = next
+    if (!priorityCustomized.value)
+      defaultPriority.value =
+        next.defaultPriority ?? next.listDetails.map((list) => list.id)
+    catalogState.value = next.listDetails.length === 0 ? 'empty' : 'ready'
     // Apply the handoff once, after a successful read. A retry or a later
     // catalog refresh must not restore a choice the operator has since cleared.
     if (requestedList) {
@@ -305,16 +360,29 @@ export const useCreateProfile = (initialList = '') => {
       )
       requestedList = ''
     }
-    catalogState.value =
-      loadedCatalog.value.listDetails.length === 0 ? 'empty' : 'ready'
+  }
+
+  const initialize = async (): Promise<void> => {
+    catalogState.value = 'loading'
+    const [loadedCatalog, deployables] = await Promise.allSettled([
+      requestedList ? loadCatalog() : loadCatalogCached(),
+      loadDeployableTargets(),
+    ])
     if (deployables.status === 'fulfilled') {
       deployableIDs.value = new Set(
         deployables.value.map((entry) => entry.targetID),
       )
     }
+    if (loadedCatalog.status === 'rejected') {
+      catalogFailure.value = failureKind(loadedCatalog.reason)
+      catalogState.value = 'failed'
+      return
+    }
+    registerCatalog(loadedCatalog.value)
   }
 
   const setName = (value: string): void => {
+    if (busy.value) return
     nameEdited.value = true
     name.value = value
   }
@@ -338,21 +406,10 @@ export const useCreateProfile = (initialList = '') => {
     )
   }
 
-  /**
-   * registerCatalog replaces the whole copy this screen holds rather than
-   * patching it: a membership change reaches lists, categories and the
-   * profiles that follow them at once, and this screen owns exactly one copy of
-   * that fact. Composing writes nothing global (ADR 0029), so the change always
-   * came from «Списки» in another tab.
-   */
-  const registerCatalog = (next: Catalog): void => {
-    catalog.value = next
-    if (!priorityCustomized.value)
-      defaultPriority.value =
-        next.defaultPriority ?? next.listDetails.map((list) => list.id)
-  }
-
-  const catalogRefresh = useFreshCatalog(registerCatalog, () => busy.value)
+  const catalogRefresh = useFreshCatalog(
+    registerCatalog,
+    () => busy.value || catalogState.value === 'loading',
+  )
 
   const setTarget = (id: string): void => {
     if (busy.value || !targets.value.some((target) => target.id === id)) return
@@ -390,10 +447,32 @@ export const useCreateProfile = (initialList = '') => {
         profileID: profile.id,
         targetID: selectedTargetID.value,
       }
-    } catch {
-      flowState.value = 'failed'
+    } catch (reason) {
+      const limit = refusedProfileListLimit(reason)
+      if (limit) {
+        refusedListLimit.value = limit
+        forecast.forget()
+        flowState.value = 'idle'
+        void catalogRefresh.retry()
+        return null
+      }
+      // Creation allocates an ID on the server. A lost or unreadable success,
+      // including a bodyless desktop 503, can follow a committed write.
+      flowState.value =
+        reason instanceof RoutevaneAPIError &&
+        reason.status >= 400 &&
+        reason.status < 600 &&
+        readError(reason.payload) !== null
+          ? 'failed'
+          : 'unconfirmed'
       return null
     }
+  }
+
+  // The operator has checked the shelf. This releases the draft for editing
+  // without submitting it or inferring identity from a name or composition.
+  const resumeDraft = (): void => {
+    if (flowState.value === 'unconfirmed') flowState.value = 'idle'
   }
 
   return {
@@ -413,6 +492,8 @@ export const useCreateProfile = (initialList = '') => {
     forecastFor,
     initialize,
     initialListMissing,
+    listLimit,
+    refreshForLimit: forecast.listLimit,
     name,
     observing: forecast.observing,
     forecastPending: forecast.pending,
@@ -422,6 +503,8 @@ export const useCreateProfile = (initialList = '') => {
     retryForecast: () =>
       forecast.retry(composition.value, resolvedListIDs.value),
     registerCatalog,
+    resumeDraft,
+    removedSelections,
     removeList,
     resolvedListIDs,
     selectedCategoryIDs,

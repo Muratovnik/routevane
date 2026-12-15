@@ -60,6 +60,17 @@ const failureMessage = computed(() => {
   return t(`configTransfer.failure.${transfer.failure.value}`)
 })
 
+const downloadFailure = computed(() => {
+  const state = transfer.downloadState.value
+  if (state === 'sourceMissing')
+    return t('configTransfer.download.sourceMissing')
+  if (state === 'limitExceeded')
+    return t(
+      `configTransfer.download.limit.${transfer.downloadLimit.value ?? 'other'}`,
+    )
+  return state === 'failed' ? t('configTransfer.download.failed') : ''
+})
+
 const onFileSelected = (file: File): void => {
   confirming.value = false
   void transfer.choose(file)
@@ -107,11 +118,7 @@ const apply = async (): Promise<void> => {
             }}
           </RvButton>
           <p aria-live="polite" class="config-transfer__download-status">
-            {{
-              transfer.downloadState.value === 'failed'
-                ? t('configTransfer.download.failed')
-                : ''
-            }}
+            {{ downloadFailure }}
           </p>
         </div>
       </section>

@@ -201,6 +201,43 @@ describe('confirmed writes during a failed profile refresh', () => {
     expect(view.rereadFailed.value).toBe(true)
   })
 
+  it('rereads only the catalog when a live collection grows during a save', async () => {
+    const view = await loaded()
+    const profile = view.profile.value
+    fetchMock.mockClear()
+    fetchMock.mockResolvedValueOnce(
+      json(
+        {
+          error: 'operation failed',
+          code: 'profile_priority_limit',
+          projected_lists: 130,
+          maximum_lists: 128,
+        },
+        422,
+      ),
+    )
+    expect(
+      await view.save('Family', {
+        categories: ['one', 'two'],
+        lists: [],
+        exclusions: [],
+        listDomains: {},
+        priority: ['a'],
+      }),
+    ).toBe(false)
+    expect(view.profile.value).toBe(profile)
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `/v1/profiles/${PROFILE_ID}/update`,
+      '/v1/lists',
+      '/v1/targets',
+    ])
+    expect(view.refusedListLimit.value).toEqual({
+      projected: 130,
+      maximum: 128,
+    })
+    expect(view.work.value).toBe('idle')
+  })
+
   it('uses the newly built file and snapshot before another profile read succeeds', async () => {
     const view = await loaded()
     fetchMock.mockResolvedValueOnce(json({ refresh: [] }))

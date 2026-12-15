@@ -13,7 +13,7 @@ const configTransferDigestHeader = "X-Routevane-Transfer-Digest"
 func (h *handler) exportConfigTransfer(w http.ResponseWriter, r *http.Request) {
 	payload, err := h.backend.ExportConfigTransfer(r.Context())
 	if err != nil {
-		h.backendError(w, err)
+		writeTransferBackendError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

@@ -2,7 +2,15 @@
 import RvTable from '@/shared/ui/RvTable.vue'
 import { useWorkspaceInspection } from '@/shared/model/useWorkspacePane'
 import { useSortable } from '@vueuse/integrations/useSortable'
-import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  ref,
+  useId,
+  useTemplateRef,
+  watch,
+} from 'vue'
 
 import {
   applyDefaultPriority,
@@ -36,6 +44,7 @@ import ListDetailDialog from './ListDetailDialog.vue'
 
 const inspectWorkspace = useWorkspaceInspection()
 const props = defineProps<{
+  initialList?: string
   initialSelectedOnly?: boolean
   initialPriority?: string[]
   fill?: boolean
@@ -50,6 +59,7 @@ const props = defineProps<{
   overlapUnavailable?: boolean
   overlapUnavailableLabel?: string
   retryable?: boolean
+  listLimitReached?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -76,6 +86,13 @@ const resolvedSet = computed(() => new Set(resolved.value))
 const categoryByID = computed(
   () => new Map(props.categories.map((category) => [category.id, category])),
 )
+// A vanished chip can no longer be turned off. Keep the remaining filters,
+// including the synthetic uncategorized choice, independent of membership.
+watch(categoryByID, (available) => {
+  categoryFilter.value = categoryFilter.value.filter(
+    (id) => id === 'rv:uncategorized' || available.has(id),
+  )
+})
 const missingCategory = computed(() =>
   props.modelValue.categories.find((id) => !categoryByID.value.has(id)),
 )
@@ -191,6 +208,20 @@ watch(
   { immediate: true },
 )
 const tableBody = useTemplateRef<HTMLElement>('tableBody')
+// A list handed over by the library may be far below the fold. Move only
+// the table's own viewport once, leaving the page and keyboard untouched.
+onMounted(() => {
+  const id = props.initialList
+  if (!id || !resolvedSet.value.has(id)) return
+  const body = tableBody.value
+  const frame = body?.closest('table')?.parentElement
+  const row = body?.children[visibleOrder.value.indexOf(id)]
+  if (!frame || !row) return
+  const bounds = frame.getBoundingClientRect()
+  const rect = row.getBoundingClientRect()
+  if (rect.bottom > bounds.bottom)
+    frame.scrollTop += rect.top - bounds.top - (bounds.height - rect.height) / 2
+})
 // The full table owns the order, including unchecked and filtered rows.
 // Forecasts and saves use just the selected rows in that same order.
 const updateSelection = (next: ProfileComposition): void => {
@@ -308,7 +339,7 @@ const futureItems = computed<MenuItem[]>(() => [
 ])
 
 const overlapMessage = computed(() => {
-  if (resolved.value.length === 0) return ''
+  if (resolved.value.length === 0 || props.listLimitReached) return ''
   if (resolved.value.length === 1) {
     if (props.overlapUnavailable) return ''
     if (props.forecastPending) return t('listPicker.rules.pending')
@@ -329,7 +360,9 @@ const activeList = computed(
 const ruleCounts = computed(
   () =>
     new Map(
-      (props.forecast?.perList ?? []).map((row) => [row.listID, row.rules]),
+      (props.forecastPending ? [] : (props.forecast?.perList ?? []))
+        .filter((row) => resolvedSet.value.has(row.listID))
+        .map((row) => [row.listID, row.rules]),
     ),
 )
 
@@ -424,6 +457,7 @@ const ruleLabel = (listID: string): string => {
 const overlapTitles = (listID: string): string[] | null => {
   if (
     !resolvedSet.value.has(listID) ||
+    props.forecastPending ||
     props.forecastFailure ||
     props.overlapUnavailable
   )
@@ -504,7 +538,9 @@ defineExpose({ focus, resetOrder })
         <RvButton
           size="compact"
           :aria-busy="refreshing ? 'true' : undefined"
-          :disabled="disabled || refreshing || resolved.length === 0"
+          :disabled="
+            disabled || refreshing || listLimitReached || resolved.length === 0
+          "
           @click="emit('refresh')"
         >
           <RvIcon name="refresh" :spin="refreshing" />
@@ -554,12 +590,14 @@ defineExpose({ focus, resetOrder })
         </div>
       </div>
     </div>
-    <!-- The frame the table scrolls inside. It has no role and no name of its
-         own, and a test reads the geometry and the scroll extent it owns, so
-         it carries a test hook. -->
+    <!-- A held draft disables every row control. Keep its scroll frame
+         reachable as one named keyboard stop until editing resumes. -->
     <RvTable
       class="picker__table-frame"
       data-testid="rv-list-picker-frame"
+      :role="disabled ? 'region' : undefined"
+      :aria-label="disabled ? t('create.lists') : undefined"
+      :tabindex="disabled ? 0 : undefined"
       dense
       sticky-header
     >

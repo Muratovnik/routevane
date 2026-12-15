@@ -40,6 +40,30 @@ export type ConfigTransferApplyResult = {
 
 export type ConfigTransferExport = { blob: Blob; fileName: string }
 
+export type ConfigTransferLimit = 'profiles' | 'devices' | 'outputs' | 'other'
+
+const readTransferLimit = decode(
+  v.pipe(
+    v.object({
+      error: text,
+      code: v.literal('config_transfer_limit_exceeded'),
+      path: v.optional(text),
+    }),
+    v.transform(({ path }): ConfigTransferLimit =>
+      path === 'profiles' || path === 'devices' || path === 'outputs'
+        ? path
+        : 'other',
+    ),
+  ),
+)
+
+export const configTransferLimit = (
+  reason: unknown,
+): ConfigTransferLimit | null =>
+  reason instanceof RoutevaneAPIError && reason.status === 422
+    ? readTransferLimit(reason.payload)
+    : null
+
 const FALLBACK_FILE_NAME = 'routevane-config.json'
 const CONFIG_TRANSFER_DIGEST_HEADER = 'X-Routevane-Transfer-Digest'
 

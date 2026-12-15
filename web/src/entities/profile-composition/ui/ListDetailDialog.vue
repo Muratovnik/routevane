@@ -80,6 +80,7 @@ const {
   interactionBusy,
   libraryHref,
   membershipLabel,
+  mutationFailure,
   onAddFeed,
   onAddValues,
   onAddValuesOpen,
@@ -125,6 +126,18 @@ const {
 usePageGuard(() => active.value && writing.value)
 
 const filterInput = ref<InstanceType<typeof RvTextInput> | null>(null)
+const importFailure = ref<HTMLElement | null>(null)
+
+// The file control loses focus while saving. Bring the refusal into view
+// in the scrollable panel and leave Retry next in the tab order.
+watch(pendingImport, async (pending) => {
+  if (!pending) return
+  await nextTick()
+  const notice = importFailure.value
+  if (!notice || pendingImport.value !== pending) return
+  notice.focus({ preventScroll: true })
+  notice.scrollIntoView({ block: 'center' })
+})
 
 // USlideover moves focus as soon as the sheet mounts. During the first source
 // read the filter is disabled, so move focus once it is ready only when
@@ -442,7 +455,9 @@ watch(contentsState, async (state) => {
                 role="alert"
               >
                 <small class="list-card__row-state">
-                  {{ t('listCard.mutation.failed') }}
+                  {{
+                    mutationFailure(entryMutations.getState(row.value).error)
+                  }}
                 </small>
                 <button
                   :aria-label="
@@ -566,7 +581,14 @@ watch(contentsState, async (state) => {
           @select="onImportFile"
         />
         <template v-if="pendingImport">
-          <p class="list-card__error" role="alert">{{ importStatus }}</p>
+          <p
+            ref="importFailure"
+            class="list-card__error"
+            role="alert"
+            tabindex="-1"
+          >
+            {{ importStatus }}
+          </p>
           <RvButton
             :disabled="interactionBusy"
             size="compact"
@@ -663,7 +685,7 @@ watch(contentsState, async (state) => {
             role="alert"
           >
             <small class="list-card__row-state">
-              {{ t('listCard.mutation.failed') }}
+              {{ mutationFailure(sourceMutations.getState(source.id).error) }}
             </small>
             <button
               :aria-label="
@@ -1013,7 +1035,10 @@ watch(contentsState, async (state) => {
 
 .list-card__row-recovery {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 50%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex-wrap: wrap;
   gap: var(--rv-space-1) var(--rv-space-2);
   align-items: center;
@@ -1138,6 +1163,17 @@ watch(contentsState, async (state) => {
 }
 
 @container dialog (width <= 36rem) {
+  .list-card__rows li:has(.list-card__row-recovery) {
+    flex-wrap: wrap;
+    row-gap: var(--rv-space-1);
+  }
+
+  .list-card__row-recovery {
+    flex-basis: 100%;
+    max-width: none;
+    order: 1;
+  }
+
   .list-card__membership,
   .list-card__section {
     padding-right: var(--rv-space-4);

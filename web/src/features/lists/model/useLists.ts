@@ -8,6 +8,7 @@ import {
   createCategory,
   createCustomList,
   invalidateCatalogCache,
+  libraryCapacity,
   loadCatalogCached,
   removeCategory,
   removeList,
@@ -17,6 +18,7 @@ import {
   type Catalog,
   type CategoryDetail,
   type CategoryLists,
+  type LibraryCapacity,
   type ProfileReference,
   type ListDetail,
   type ListFreshness,
@@ -55,13 +57,20 @@ const holdingProfile = (holder: ProfileReference): HoldingProfile => ({
 })
 
 /**
- * What a write had to say when it did not go through. A refusal that names the
- * profiles standing in the way is the only one carrying more than a sentence;
- * any other says whether the service answered at all.
+ * What a write had to say when it did not go through. Only a validated
+ * refusal names the profiles blocking deletion or the reached library limit.
  */
 export type LibraryRefusal =
   | { kind: 'failed'; failure: FailureKind; profiles: [] }
+  | { kind: 'capacity'; limit: LibraryCapacity; profiles: [] }
   | { kind: 'inUse'; profiles: HoldingProfile[] }
+
+const writeRefusal = (reason: unknown): LibraryRefusal => {
+  const limit = libraryCapacity(reason)
+  return limit
+    ? { kind: 'capacity', limit, profiles: [] }
+    : { failure: failureKind(reason), kind: 'failed', profiles: [] }
+}
 
 /**
  * The library of lists and the categories that hold them (ADR 0029).
@@ -77,7 +86,7 @@ export type LibraryRefusal =
 // does not set the library's refusal; the result still says whether the service
 // answered, so the screen can say what to do next.
 const failedWrite = (reason: unknown): LibraryWriteResult<never> => ({
-  refusal: { failure: failureKind(reason), kind: 'failed', profiles: [] },
+  refusal: writeRefusal(reason),
   status: 'failed',
 })
 
@@ -268,7 +277,7 @@ export const useLists = () => {
       }
       const nextRefusal: LibraryRefusal =
         holders === null
-          ? { kind: 'failed', failure: failureKind(reason), profiles: [] }
+          ? writeRefusal(reason)
           : { kind: 'inUse', profiles: holders.map(holdingProfile) }
       refusal.value = nextRefusal
       mutating.value = false

@@ -33,9 +33,9 @@ const operatorPrefix = application.CustomCategoryIDPrefix
 const (
 	// catalogRemovalLimit bounds the removal read and refuses to truncate: a
 	// shortened read would resurrect an object the operator deleted, which is
-	// the one failure this table must not have. It is one step above what the
-	// application allows to hold, so an honest store never meets it.
-	catalogRemovalLimit = 2048
+	// the one failure this table must not have. Writes and application hydration
+	// use the same bound, including removals retained across catalog updates.
+	catalogRemovalLimit = application.LibraryRemovalLimit
 	// removedListsLimit bounds the lists one category deletion may take with
 	// it, above the membership bound the application enforces.
 	removedListsLimit = 1024
@@ -75,6 +75,9 @@ func (s *Store) RemoveFromLibrary(ctx context.Context, removal application.Libra
 		if err := removeListRows(ctx, tx, listID, stamp); err != nil {
 			return fail(err)
 		}
+	}
+	if err := checkLibraryCapacity(ctx, tx, "removals", catalogRemovalLimit, `SELECT count(*) FROM catalog_removals`); err != nil {
+		return fail(err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit library removal: %w", err)

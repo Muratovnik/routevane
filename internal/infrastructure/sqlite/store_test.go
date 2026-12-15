@@ -99,6 +99,84 @@ func TestMigrationFailureRollsBackAndNewerSchemaFailsClosed(t *testing.T) {
 	})
 }
 
+func TestVersionTwentyFiveProfileOverridesSurviveMigration(t *testing.T) {
+	ctx := t.Context()
+	previous := newBootstrapTestStore(t)
+	const oldVersion = 25
+	// A partial migration chain ends at the requested historical version.
+	err := previous.initializeWithBootstrap(ctx, migrations[:oldVersion], bootstrapSchemaSQL)
+	if !errors.Is(err, ErrIncompatibleSchema) {
+		t.Fatalf("open with only the v25 migration chain: %v", err)
+	}
+	values := make([]string, 64)
+	for i := range values {
+		values[i] = fmt.Sprintf("%02d", i) + strings.Repeat("a", 61) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 61)
+	}
+	values[0] = values[0][:252]
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	profile := application.Profile{
+		ID: strings.Repeat("a", 32), Name: "Legacy profile", Lists: []string{"alpha", "beta"},
+		ListDomains: map[string][]string{"alpha": values, "beta": {}}, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := previous.CreateProfile(ctx, profile); err != nil {
+		t.Fatal(err)
+	}
+	checkRows := func(store *Store, version int) {
+		t.Helper()
+		var userVersion, history int
+		if err := store.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&userVersion); err != nil || userVersion != version {
+			t.Fatalf("version=%d want=%d err=%v", userVersion, version, err)
+		}
+		if err := store.db.QueryRowContext(ctx, "SELECT count(*) FROM schema_migrations").Scan(&history); err != nil || history != version {
+			t.Fatalf("history=%d want=%d err=%v", history, version, err)
+		}
+		got, err := store.Profile(ctx, profile.ID)
+		empty, present := got.ListDomains["beta"]
+		if err != nil || len(got.ListDomains) != 2 || !equalStringSlices(got.ListDomains["alpha"], values) || !present || len(empty) != 0 {
+			t.Fatalf("version %d lost the full or empty override: %v", version, err)
+		}
+	}
+	checkRows(previous, oldVersion)
+	const insert = "INSERT INTO profile_list_domains(profile_id,list_id,domains_json) VALUES(?,?,?)"
+	full := append([]string(nil), values...)
+	full[0] += "d"
+	raw, err := json.Marshal(full)
+	if err != nil || len(raw) != 16385 {
+		t.Fatalf("maximum override row bytes=%d err=%v", len(raw), err)
+	}
+	// Fail after the rebuild, before history and user_version are committed.
+	fault := migrations[oldVersion]
+	fault.sql += "SELECT * FROM nonexistent_after_rebuild;"
+	if err := previous.applyMigration(ctx, fault); err == nil || !strings.Contains(err.Error(), "nonexistent_after_rebuild") {
+		t.Fatalf("injected migration error=%v", err)
+	}
+	checkRows(previous, oldVersion)
+	if _, err := previous.db.ExecContext(ctx, insert, profile.ID, "gamma", string(raw)); err == nil {
+		t.Fatal("the failed migration widened the old constraint")
+	}
+	if err := previous.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Open(ctx, filepath.Dir(previous.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	checkRows(upgraded, CurrentSchemaVersion)
+	if _, err := upgraded.db.ExecContext(ctx, insert, profile.ID, "gamma", string(raw)); err != nil {
+		t.Fatalf("maximum override refused: %v", err)
+	}
+	for _, invalid := range []struct{ profileID, listID, payload string }{
+		{profile.ID, "too-long", string(raw) + " "},
+		{profile.ID, "alpha", "[]"},
+		{strings.Repeat("b", 32), "alpha", "[]"},
+	} {
+		if _, err := upgraded.db.ExecContext(ctx, insert, invalid.profileID, invalid.listID, invalid.payload); err == nil {
+			t.Errorf("accepted invalid override for %s/%s (%d bytes)", invalid.profileID, invalid.listID, len(invalid.payload))
+		}
+	}
+}
+
 // A schema question that cannot be asked has no answer. Every check read the
 // database and treated a failed read as a bad shape, so a release build whose
 // deadline ran out while it was verifying an imported database reported a

@@ -26,6 +26,7 @@ const settle = async (): Promise<void> => {
 }
 
 afterEach(() => {
+  forgetForecastObservations()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -87,6 +88,37 @@ it('marks retained details stale and never lands a superseded response', async (
   scope.stop()
 })
 
+it('does not refresh list sources for a missing saved profile', async () => {
+  vi.useFakeTimers()
+  forgetForecastObservations()
+  const fetchMock = vi.fn(
+    async (_input: unknown) =>
+      new Response(JSON.stringify({ error: 'not found' }), { status: 404 }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const scope = effectScope()
+  try {
+    const forecast = scope.run(() => useCompositionForecast(1))!
+    const draft = {
+      lists: ['alpha', 'beta'],
+      categories: [],
+      exclusions: [],
+      listDomains: {},
+    }
+    forecast.request(draft, draft.lists, ['singbox'], [], {
+      profileID: 'saved',
+    })
+    await vi.advanceTimersByTimeAsync(2)
+    await settle()
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+      '/v1/profiles/preview',
+    ])
+    expect(forecast.failure.value).toBe('unavailable')
+  } finally {
+    scope.stop()
+  }
+})
+
 it('lets an explicit retry read sources again after the session guard', async () => {
   vi.useFakeTimers()
   const fetchMock = vi.fn((input: unknown) =>
@@ -129,6 +161,78 @@ it('lets an explicit retry read sources again after the session guard', async ()
     ),
   ).toHaveLength(4)
   scope.stop()
+})
+
+it('weighs the latest draft against the completed source read even after the debounce expires', async () => {
+  vi.useFakeTimers()
+  forgetForecastObservations()
+  const held = Promise.withResolvers<Response>()
+  let refreshed = false
+  const requests: unknown[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: unknown, init?: RequestInit) => {
+      if (String(input).endsWith('/refresh')) return held.promise
+      requests.push(JSON.parse(String(init?.body)))
+      return Promise.resolve(
+        Response.json({
+          targets: [
+            {
+              target_id: 'keenetic',
+              maximum_rules: 10,
+              projected_rules: refreshed ? 11 : 1,
+              fits: !refreshed,
+              per_list: [],
+            },
+          ],
+        }),
+      )
+    }),
+  )
+  const scope = effectScope()
+  const forecast = scope.run(() => useCompositionForecast(1))!
+  const draft = {
+    lists: ['alpha'],
+    categories: [],
+    exclusions: [],
+    listDomains: {},
+  }
+  try {
+    const reading = forecast.refresh(draft, draft.lists)
+    const edited = {
+      ...draft,
+      lists: ['alpha', 'beta'],
+      priority: ['beta', 'alpha'],
+    }
+    forecast.request(edited, edited.lists, ['keenetic'], ['keenetic'])
+    await vi.advanceTimersByTimeAsync(2)
+    await settle()
+    expect(forecast.observing.value).toBe(true)
+
+    refreshed = true
+    held.resolve(Response.json({ refresh: {} }))
+    await reading
+    await vi.advanceTimersByTimeAsync(2)
+    await settle()
+    expect(forecast.forTarget('keenetic')).toMatchObject({
+      projectedRules: 11,
+      fits: false,
+    })
+    expect(forecast.pending.value).toBe(false)
+    expect(requests).toEqual([
+      {
+        lists: ['alpha', 'beta'],
+        categories: [],
+        exclusions: [],
+        list_domains: {},
+        priority: ['beta', 'alpha'],
+        targets: ['keenetic'],
+        keep_addresses_targets: ['keenetic'],
+      },
+    ])
+  } finally {
+    scope.stop()
+  }
 })
 
 it('refreshes stale coverage once and invalidates the result when sources change', async () => {

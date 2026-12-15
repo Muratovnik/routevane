@@ -128,7 +128,7 @@ func TestListValueImportKeepsCountByteAndJSONBoundaries(t *testing.T) {
 		{"invalid final destination", "/v1/lists/example/domains", batchImportJSON(t, []string{"example.com", "not a destination"}), http.StatusBadRequest, 0},
 		{"unknown field", "/v1/lists/example/domains", `{"values":["example.com"],"verdict":"include","extra":true}`, http.StatusBadRequest, 0},
 		{"trailing document", "/v1/lists/example/domains", small + `{}`, http.StatusBadRequest, 0},
-		{"ordinary mutation still 64 KiB", "/v1/profiles", `{"name":"` + strings.Repeat("x", maxJSONBytes) + `","lists":["example"]}`, http.StatusRequestEntityTooLarge, 0},
+		{"ordinary mutation still 64 KiB", "/v1/categories", `{"title":"` + strings.Repeat("x", maxJSONBytes) + `","lists":["example"]}`, http.StatusRequestEntityTooLarge, 0},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {

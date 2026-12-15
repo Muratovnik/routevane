@@ -31,7 +31,7 @@ const customSourceIDPrefix = "feed-"
 const (
 	maxCustomSourcesPerList = 8
 	maxCustomSourcesTotal   = 64
-	maxListVerdicts         = 2048
+	maxListVerdicts         = ListVerdictLimit
 	maxVerdictBatch         = 1024
 	// maxDestinationLength is the longest destination any of the three shapes
 	// can be; it bounds the text a refusal quotes back.
@@ -233,6 +233,8 @@ func sourceRevisions(definition domain.ListDefinition) map[string]string {
 // off. Disabling is a standing row; enabling removes it, so the catalog's own
 // default is the absence of a correction.
 func (s *PublicationService) SetListSourceEnabled(ctx context.Context, listID, sourceID string, enabled bool) error {
+	s.publicationMu.Lock()
+	defer s.publicationMu.Unlock()
 	base, ok := s.baseDefinition(listID)
 	if !ok {
 		return ErrNotFound
@@ -240,8 +242,6 @@ func (s *PublicationService) SetListSourceEnabled(ctx context.Context, listID, s
 	if !s.sourceKnown(base, sourceID) {
 		return ErrNotFound
 	}
-	s.publicationMu.Lock()
-	defer s.publicationMu.Unlock()
 	if err := s.config.Store.SetSourceDisabled(ctx, listID, sourceID, !enabled); err != nil {
 		return err
 	}
@@ -404,6 +404,11 @@ func (s *PublicationService) SetListValues(ctx context.Context, listID string, v
 		seen[canonical] = struct{}{}
 		normalized = append(normalized, canonical)
 	}
+	s.publicationMu.Lock()
+	defer s.publicationMu.Unlock()
+	if !s.hasDefinition(listID) {
+		return ErrNotFound
+	}
 	if verdict != DomainVerdictAuto {
 		s.tuning.mu.RLock()
 		current := s.tuning.byID[listID]
@@ -416,11 +421,9 @@ func (s *PublicationService) SetListValues(ctx context.Context, listID string, v
 			}
 		}
 		if standing+fresh > maxListVerdicts {
-			return fmt.Errorf("destination verdict limit reached")
+			return LibraryCapacityError{Resource: "list_verdicts", Projected: standing + fresh, Maximum: maxListVerdicts}
 		}
 	}
-	s.publicationMu.Lock()
-	defer s.publicationMu.Unlock()
 	if err := s.config.Store.SetDomainVerdicts(ctx, listID, normalized, verdict); err != nil {
 		return err
 	}

@@ -1,6 +1,6 @@
 package sqlite
 
-const CurrentSchemaVersion = 25
+const CurrentSchemaVersion = 26
 
 type migration struct {
 	version int
@@ -904,6 +904,19 @@ CREATE TRIGGER custom_sources_identity_immutable BEFORE UPDATE OF id, list_id, c
 END;
 `}, {version: 25, sql: `
 ALTER TABLE devices ADD COLUMN credential_kind TEXT NOT NULL DEFAULT '' CHECK (credential_kind IN ('','token'));
+`}, {version: 26, sql: `
+-- A compact JSON array of 64 normalized 253-byte domain names, including
+-- quotes, commas and brackets, needs 64 * (253 + 3) + 1 bytes.
+CREATE TABLE profile_list_domains_next (
+    profile_id TEXT NOT NULL REFERENCES profiles(id),
+    list_id TEXT NOT NULL CHECK (length(list_id) BETWEEN 1 AND 64),
+    domains_json TEXT NOT NULL CHECK (length(domains_json) BETWEEN 2 AND 16385),
+    PRIMARY KEY (profile_id, list_id)
+) WITHOUT ROWID, STRICT;
+INSERT INTO profile_list_domains_next(profile_id, list_id, domains_json)
+SELECT profile_id, list_id, domains_json FROM profile_list_domains;
+DROP TABLE profile_list_domains;
+ALTER TABLE profile_list_domains_next RENAME TO profile_list_domains;
 `}}
 
 var requiredTables = []string{

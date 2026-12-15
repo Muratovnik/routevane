@@ -77,6 +77,154 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+const selectionLimit = (
+  resource: 'list_verdicts' | 'verdicts',
+  maximum: number,
+) =>
+  json(
+    {
+      error: 'operation failed',
+      code: 'library_capacity_limit',
+      resource,
+      projected: maximum + 1,
+      maximum,
+    },
+    422,
+  )
+
+it('preserves a typed entry when the list cannot hold another manual change', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(json(contents()))
+    .mockResolvedValueOnce(selectionLimit('list_verdicts', 2048))
+  vi.stubGlobal('fetch', fetchMock)
+  const { model } = await mount()
+  await vi.waitFor(() => expect(model.contentsState.value).toBe('ready'))
+  model.onAddValuesOpen(true)
+  model.addValuesDraft.value = 'manual.example'
+  await model.onAddValues()
+  expect(model.addError.value).toContain(
+    '2,049 manual entry changes in this list, limit 2,048.',
+  )
+  expect(model.addValuesDraft.value).toBe('manual.example')
+  expect(model.addValuesOpen.value).toBe(true)
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+it('shows the library limit after a saved batch and retries only the original remainder', async () => {
+  const entries = Array.from(
+    { length: 1025 },
+    (_, i) => 'group-' + i + '.example',
+  )
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(json(contents()))
+    .mockResolvedValueOnce(json(contents()))
+    .mockResolvedValueOnce(selectionLimit('verdicts', 16384))
+    .mockResolvedValueOnce(selectionLimit('verdicts', 16384))
+    .mockResolvedValueOnce(json(contents()))
+  vi.stubGlobal('fetch', fetchMock)
+  const { model } = await mount()
+  await vi.waitFor(() => expect(model.contentsState.value).toBe('ready'))
+  model.onAddValuesOpen(true)
+  model.addValuesDraft.value = 'typed.example'
+  await model.onImportFile(new File([entries.join('\n')], 'import.txt'))
+  expect(model.importStatus.value).toContain('Confirmed 1024 of 1025 entries.')
+  expect(model.importStatus.value).toContain(
+    '16,385 manual entry changes across the library, limit 16,384.',
+  )
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  await model.onRetryImport()
+  expect(model.importStatus.value).toContain('16,385')
+  expect(model.addValuesDraft.value).toBe('typed.example')
+  await model.onRetryImport()
+  expect(model.importStatus.value).toBe('')
+  expect(fetchMock).toHaveBeenCalledTimes(5)
+  for (const call of fetchMock.mock.calls.slice(2))
+    expect(JSON.parse(String(call[1]?.body))).toEqual({
+      values: ['group-1024.example'],
+      verdict: 'include',
+    })
+})
+
+it.each([
+  'saved entry',
+  'refused entry',
+  'empty file',
+  'oversized file',
+  'unreadable file',
+])(
+  'retains the original import remainder after a separate %s',
+  async (action) => {
+    const entries = Array.from(
+      { length: 1025 },
+      (_, i) => 'group-' + i + '.example',
+    )
+    const post = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json(contents()))
+      .mockResolvedValueOnce(json(contents()))
+      .mockResolvedValueOnce(selectionLimit('list_verdicts', 2048))
+      .mockImplementation(async () => json(contents()))
+    if (action === 'refused entry')
+      post.mockResolvedValueOnce(selectionLimit('list_verdicts', 2048))
+    vi.stubGlobal('fetch', post)
+    const { model } = await mount()
+    await vi.waitFor(() => expect(model.contentsState.value).toBe('ready'))
+    model.onAddValuesOpen(true)
+    model.addValuesDraft.value = 'typed.example'
+    await model.onImportFile(new File([entries.join('\n')], 'first.txt'))
+    const status = model.importStatus.value
+    expect(status).toContain('Confirmed 1024 of 1025 entries.')
+    if (action === 'saved entry' || action === 'refused entry') {
+      await model.onAddValues()
+    } else {
+      const file = new File(
+        [action === 'oversized file' ? 'x'.repeat(BYTE_LIMIT + 1) : ''],
+        'next.txt',
+      )
+      if (action === 'unreadable file')
+        vi.spyOn(file, 'text').mockRejectedValue(new Error('read failed'))
+      await model.onImportFile(file)
+    }
+    const saved = action === 'saved entry'
+    expect(model.addError.value !== '').toBe(!saved)
+    expect(model.addValuesDraft.value).toBe(saved ? '' : 'typed.example')
+    expect(model.importStatus.value).toBe(status)
+    model.onAddValuesOpen(false)
+    model.onAddValuesOpen(true)
+    await model.onRetryImport()
+    expect(JSON.parse(String(post.mock.calls.at(-1)?.[1]?.body))).toEqual({
+      values: ['group-1024.example'],
+      verdict: 'include',
+    })
+    expect(model.importStatus.value).toBe('')
+  },
+)
+
+it('a valid replacement file retires the previous pending import', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(json(contents()))
+    .mockResolvedValueOnce(selectionLimit('list_verdicts', 2048))
+    .mockResolvedValueOnce(json(contents()))
+  vi.stubGlobal('fetch', fetchMock)
+  const { model } = await mount()
+  await vi.waitFor(() => expect(model.contentsState.value).toBe('ready'))
+  model.onAddValuesOpen(true)
+  await model.onImportFile(new File(['first.example'], 'first.txt'))
+  expect(model.pendingImport.value).not.toBeNull()
+  await model.onImportFile(new File(['next.example'], 'next.txt'))
+  expect(model.importStatus.value).toBe('')
+  expect(model.pendingImport.value).toBeNull()
+  await model.onRetryImport()
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
+    values: ['next.example'],
+    verdict: 'include',
+  })
+})
+
 it('rejects an oversized file before reading it and preserves the typed draft', async () => {
   const fetchMock = vi.fn(async () => json(contents()))
   vi.stubGlobal('fetch', fetchMock)

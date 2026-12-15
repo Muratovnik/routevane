@@ -2,11 +2,102 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { RoutevaneAPIError } from '@/shared/api/http'
-import { previewComposition } from '@/shared/api/profiles'
+import {
+  previewComposition,
+  refusedProfileListLimit,
+} from '@/shared/api/profiles'
 
-import { answer, draft, forecastPayload, stubFetch } from './support/fixtures'
+import {
+  answer,
+  draft,
+  fetchMock,
+  forecastPayload,
+  stubFetch,
+} from './support/fixtures'
 
 beforeEach(stubFetch)
+
+describe('forecast file limits', () => {
+  it('distinguishes the build snapshot from the published file', async () => {
+    const limit = {
+      kind: 'snapshot_bytes',
+      projected: 4941195,
+      maximum: 4194304,
+    }
+    answer(
+      forecastPayload({
+        target_id: 'keenetic',
+        fits: false,
+        capacity_limit: limit,
+      }),
+    )
+    const [result] = await previewComposition(draft)
+    expect(result?.capacityLimit).toEqual(limit)
+  })
+
+  it('carries the output prefix and the exact byte that exceeds the file budget', async () => {
+    const limit = { kind: 'bytes', projected: 262145, maximum: 262144 }
+    answer(
+      forecastPayload({
+        target_id: 'keenetic-dns',
+        fits: false,
+        capacity_limit: limit,
+      }),
+    )
+    const [result] = await previewComposition(draft, ['keenetic-dns'], [], {
+      fqdnGroupPrefix: 'work',
+      profileID: 'saved',
+    })
+    expect(result?.capacityLimit).toEqual(limit)
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toMatchObject({
+      targets: ['keenetic-dns'],
+      fqdn_group_prefix: 'work',
+      profile_id: 'saved',
+    })
+  })
+
+  it('accepts a selection refusal only with its status, code and exact excess', () => {
+    const body = {
+      error: 'operation failed',
+      code: 'profile_priority_limit',
+      projected_lists: 132,
+      maximum_lists: 128,
+    }
+    const refusal = (payload: unknown, status = 422) =>
+      refusedProfileListLimit(
+        new RoutevaneAPIError('', status, '', {}, payload),
+      )
+    expect(refusal(body)).toEqual({ projected: 132, maximum: 128 })
+    for (const bad of [
+      { code: 'partial_coverage' },
+      { error: '' },
+      { projected_lists: 128 },
+      { projected_lists: 129.5 },
+      { maximum_lists: 0 },
+      { maximum_lists: '128' },
+    ])
+      expect(refusal({ ...body, ...bad })).toBeNull()
+    expect(refusal(body, 503)).toBeNull()
+  })
+
+  it('refuses unknown, malformed or contradictory limits instead of showing an invented refusal', async () => {
+    const limit = { kind: 'groups', projected: 129, maximum: 128 }
+    for (const invalid of [
+      { capacity_limit: { ...limit, kind: 'unknown' } },
+      { capacity_limit: { ...limit, projected: 128 } },
+      { capacity_limit: { ...limit, maximum: 0 } },
+      { capacity_limit: { ...limit, projected: 129.5 } },
+      { capacity_limit: limit, fits: true },
+    ]) {
+      answer(
+        forecastPayload({ target_id: 'keenetic-dns', fits: false, ...invalid }),
+      )
+      await expect(previewComposition(draft)).rejects.toBeInstanceOf(
+        RoutevaneAPIError,
+      )
+    }
+  })
+})
 
 describe('forecast overlap contract', () => {
   const entry = {

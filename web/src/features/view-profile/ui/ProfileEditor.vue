@@ -7,7 +7,11 @@ import {
   normalizeComposition,
   resolvedComposition,
 } from '@/entities/profile-composition/model/composition'
-import { useCompositionForecast } from '@/entities/profile-composition/model/forecast'
+import {
+  useCapacityLabel,
+  useListLimitLabel,
+  useCompositionForecast,
+} from '@/entities/profile-composition/model/forecast'
 import RvIcon from '@/shared/ui/RvIcon.vue'
 import RvComposerForm from '@/shared/ui/RvComposerForm.vue'
 import RvComposer from '@/shared/ui/RvComposer.vue'
@@ -15,7 +19,12 @@ import ListPicker from '@/entities/profile-composition/ui/ListPicker.vue'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { targetIcon } from '@/shared/lib/targetIcon'
 import type { CategoryDetail, ListDetail } from '@/shared/api/catalog'
-import type { ProfileComposition } from '@/shared/api/profiles'
+import {
+  profileListLimit,
+  type ProfileComposition,
+  type ProfileListLimit,
+} from '@/shared/api/profiles'
+import RvStateNotice from '@/shared/ui/RvStateNotice.vue'
 import RvButton from '@/shared/ui/RvButton.vue'
 import RvField from '@/shared/ui/RvField.vue'
 import RvStatus from '@/shared/ui/RvStatus.vue'
@@ -23,6 +32,8 @@ import RvTextInput from '@/shared/ui/RvTextInput.vue'
 
 const props = defineProps<{
   busy: boolean
+  profileId: string
+  refusedListLimit?: ProfileListLimit | null
   name: string
   lists: ListDetail[]
   categories: CategoryDetail[]
@@ -39,16 +50,20 @@ const props = defineProps<{
     targetID: string
     title: string
     keepAddresses?: boolean
+    fqdnGroupPrefix?: string
   }[]
 }>()
 
 const emit = defineEmits<{
   remove: [id: string]
+  refreshCatalog: []
   save: [name: string, composition: ProfileComposition]
 }>()
 
 const { formatNumber, t } = useLocale()
 const forecast = useCompositionForecast()
+const capacityLabel = useCapacityLabel()
+const listLimitLabel = useListLimitLabel()
 
 const storedComposition = (): ProfileComposition =>
   cloneComposition({
@@ -69,6 +84,36 @@ const resolved = computed(() =>
   resolvedComposition(draftComposition.value, props.categories),
 )
 
+// A live collection can lose members without losing their stored priority or
+// overrides. A rename, including one after undo, must send those fields intact.
+const selectionChanged = computed(
+  () =>
+    compositionSignature(draftComposition.value, props.categories) !==
+    compositionSignature(storedComposition(), props.categories),
+)
+
+const submittedComposition = computed(() => {
+  if (!selectionChanged.value) return storedComposition()
+  const draft = draftComposition.value
+  const included = new Set(resolved.value)
+  const available = new Set(props.lists.map(({ id }) => id))
+  const next = normalizeComposition(draft, props.categories)
+  // Lists newly carried during an edit follow the stored priority on the
+  // service. Keep that priority sparse, dropping only departed members.
+  next.priority = draft.priority?.filter((id) => included.has(id)) ?? []
+  next.exclusions = next.exclusions.filter((id) => available.has(id))
+  return next
+})
+
+const selectionLimit = computed(() =>
+  selectionChanged.value
+    ? (profileListLimit(resolved.value.length) ?? props.refusedListLimit)
+    : null,
+)
+const listLimit = computed(
+  () => selectionLimit.value ?? forecast.listLimit.value,
+)
+
 const forecastTargets = computed(() => [
   ...new Set(props.outputs.map((output) => output.targetID)),
 ])
@@ -83,28 +128,33 @@ const forecastKeepAddresses = computed(() => [
   ),
 ])
 
-watch(
+const forecastArgs = computed(
   () =>
-    JSON.stringify([
-      draftComposition.value,
+    [
+      submittedComposition.value,
       resolved.value,
       forecastTargets.value,
       forecastKeepAddresses.value,
-    ]),
+      {
+        profileID: props.profileId,
+        fqdnGroupPrefix:
+          props.outputs.find((output) => output.targetID === 'keenetic-dns')
+            ?.fqdnGroupPrefix ?? '',
+      },
+    ] as const,
+)
+
+watch(
+  [() => JSON.stringify(forecastArgs.value), selectionLimit],
   () => {
     // An empty target list asks the endpoint about every format there is,
     // which is the opposite of what a profile publishing nowhere wants: with
     // nothing bound there is nothing to weigh the draft against.
-    if (forecastTargets.value.length === 0) {
+    if (forecastTargets.value.length === 0 || selectionLimit.value) {
       forecast.forget()
       return
     }
-    forecast.request(
-      draftComposition.value,
-      resolved.value,
-      forecastTargets.value,
-      forecastKeepAddresses.value,
-    )
+    forecast.request(...forecastArgs.value)
   },
   { immediate: true },
 )
@@ -122,10 +172,21 @@ const firstForecast = computed(() => {
 // is still over its bound, and a failed rebuild is already reported per output.
 const overflowLines = computed<string[]>(() => {
   const lines: string[] = []
+  if (forecast.pending.value) return lines
   for (const output of props.outputs) {
     const answer = forecast.forTarget(output.targetID)
     if (answer === null || answer.incompleteLists?.length || answer.fits)
       continue
+    if (answer.capacityLimit) {
+      const reduce =
+        answer.capacityLimit.kind === 'snapshot_bytes'
+          ? `. ${t('forecast.capacity.reduce')}`
+          : ''
+      lines.push(
+        `${t('create.forecast.blocked', { target: output.title })} ${capacityLabel(answer.capacityLimit)}${reduce}`,
+      )
+      continue
+    }
     lines.push(
       t('profile.forecast.overflow', {
         count: formatNumber(answer.projectedRules),
@@ -137,15 +198,8 @@ const overflowLines = computed<string[]>(() => {
   return lines
 })
 
-// Editing normalises the draft — sorted, deduplicated — while the stored profile
-// arrives in whatever order the server wrote it. Comparing the two as written
-// therefore reported a change where none was made, so both sides are compared
-// as what they select.
 const dirty = computed(
-  () =>
-    draftName.value !== props.name ||
-    compositionSignature(draftComposition.value, props.categories) !==
-      compositionSignature(storedComposition(), props.categories),
+  () => draftName.value !== props.name || selectionChanged.value,
 )
 
 // What a profile cannot be stored without. Pressing save with one of them
@@ -154,7 +208,11 @@ const dirty = computed(
 defineExpose({ dirty })
 
 const nameMissing = computed(() => draftName.value.trim() === '')
-const listsMissing = computed(() => resolved.value.length === 0)
+const listsMissing = computed(
+  () =>
+    resolved.value.length === 0 &&
+    (selectionChanged.value || props.selectedCategories.length === 0),
+)
 const attempted = ref(false)
 const picker = useTemplateRef<{ focus: () => void; resetOrder: () => void }>(
   'picker',
@@ -186,16 +244,11 @@ const setPriority = (ids: string[]): void => {
 
 const retryForecast = (): void => {
   if (forecastTargets.value.length === 0) return
-  forecast.retry(
-    draftComposition.value,
-    resolved.value,
-    forecastTargets.value,
-    forecastKeepAddresses.value,
-  )
+  forecast.retry(...forecastArgs.value)
 }
 
 const submit = async (): Promise<void> => {
-  if (props.busy || !dirty.value) return
+  if (props.busy || !dirty.value || listLimit.value) return
   if (nameMissing.value || listsMissing.value) {
     attempted.value = true
     await nextTick()
@@ -203,7 +256,7 @@ const submit = async (): Promise<void> => {
     else picker.value?.focus()
     return
   }
-  emit('save', draftName.value.trim(), draftComposition.value)
+  emit('save', draftName.value.trim(), submittedComposition.value)
 }
 
 // Cancel restores the stored profile: the draft returns to what the server
@@ -265,6 +318,7 @@ watch(stored, (next, previous) => {
             fill
             :categories="props.categories"
             :disabled="props.busy"
+            :list-limit-reached="!!listLimit"
             :forecast="firstForecast"
             :forecast-failure="
               forecast.failure.value
@@ -280,14 +334,7 @@ watch(stored, (next, previous) => {
             :retryable="forecastTargets.length > 0"
             @update:model-value="setComposition"
             @reorder="setPriority"
-            @refresh="
-              forecast.refresh(
-                draftComposition,
-                resolved,
-                forecastTargets,
-                forecastKeepAddresses,
-              )
-            "
+            @refresh="forecast.refresh(...forecastArgs)"
             @retry="retryForecast"
           />
         </div>
@@ -370,6 +417,20 @@ watch(stored, (next, previous) => {
               tone="failed"
               :label="t('create.lists.required')"
             />
+            <RvStateNotice
+              v-if="listLimit"
+              class="editor__problem"
+              :title="listLimitLabel(listLimit)"
+              :body="t('forecast.capacity.reduce')"
+              live
+              tone="warning"
+            >
+              <template v-if="forecast.listLimit.value" #action>
+                <RvButton size="compact" @click="emit('refreshCatalog')">
+                  {{ t('profile.priority.refresh') }}
+                </RvButton>
+              </template>
+            </RvStateNotice>
           </template>
           <template #actions>
             <!-- What saving does is in the name of the control that does it.
@@ -377,7 +438,7 @@ watch(stored, (next, previous) => {
                  none. -->
             <RvButton
               block
-              :disabled="props.busy || !dirty"
+              :disabled="props.busy || !dirty || !!listLimit"
               :loading="props.busy"
               :loading-label="t('profile.edit.saving')"
               type="submit"

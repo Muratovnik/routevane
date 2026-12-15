@@ -23,6 +23,35 @@ describe('deleting and detaching', () => {
   beforeEach(resetLibrary)
   afterEach(restoreGlobals)
 
+  it('states the catalog removal limit inside the confirmation without retrying', async () => {
+    const { keys } = stubAPI({
+      ...catalogRoutes(),
+      'POST /v1/lists/telegram/remove': () =>
+        json(
+          {
+            error: 'operation failed',
+            code: 'library_capacity_limit',
+            resource: 'removals',
+            projected: 2049,
+            maximum: 2048,
+          },
+          422,
+        ),
+    })
+    const screen = await renderLibrary()
+    await openCategory(screen, 'Communication')
+    await openMenu(screen, 'Actions for list Telegram')
+    await screen.getByRole('menuitem', { name: 'Delete the list' }).click()
+    const dialog = screen.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'Delete' }).click()
+    await expect
+      .element(dialog.getByText(/2,049 catalog removals, limit 2,048/))
+      .toBeVisible()
+    expect(keys().filter((key) => key.startsWith('POST'))).toEqual([
+      'POST /v1/lists/telegram/remove',
+    ])
+  })
+
   /**
    * Deleting a category asks the one question it has to ask, and the answer is
    * the request: the lists move to «Без категории», or they go with it.

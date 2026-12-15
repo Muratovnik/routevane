@@ -408,8 +408,8 @@ func (b serveBackend) ApplyConfigTransfer(ctx context.Context, digest string, pa
 
 func (b serveBackend) SecretStoreAvailable() bool { return b.devices.SecretStoreAvailable() }
 
-func (b serveBackend) DeviceCards(ctx context.Context) ([]application.DeviceCard, error) {
-	return b.devices.DeviceCards(ctx)
+func (b serveBackend) DeviceCardsPage(ctx context.Context, afterID string) (application.DeviceCardPage, error) {
+	return b.devices.DeviceCardsPage(ctx, afterID)
 }
 
 func (b serveBackend) RegisterDevice(ctx context.Context, targetID, name, address, account, interfaceName string) (application.Device, error) {

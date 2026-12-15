@@ -38,6 +38,76 @@ import {
 
 beforeEach(stubFetch)
 
+describe('connection registry pages', () => {
+  const card = (id: string) => ({
+    id,
+    target_id: 'keenetic',
+    target_title: 'Keenetic',
+    name: 'Registered connection',
+    address: '192.0.2.1',
+  })
+
+  it.each([true, false, undefined])(
+    'reads all pages in creation order with final availability %s',
+    async (available) => {
+      const ids = ['f'.repeat(32), '0'.repeat(32), 'a'.repeat(32)] as const
+      for (const id of ids.slice(0, 2))
+        answer({ devices: [card(id)], next: id, secret_store_available: true })
+      answer({ devices: [card(ids[2])], secret_store_available: available })
+      const registry = await loadDevices()
+      expect(registry.devices.map((device) => device.id)).toEqual(ids)
+      expect(registry.secretStoreAvailable).toBe(available === true)
+      expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+        '/v1/devices',
+        `/v1/device-page/${ids[0]}`,
+        `/v1/device-page/${ids[1]}`,
+      ])
+    },
+  )
+
+  it.each([
+    '../devices',
+    'A'.repeat(32),
+    'c'.repeat(31),
+    'b'.repeat(32),
+    1,
+    null,
+  ])(
+    'rejects an invalid or mismatched cursor %s before requesting another path',
+    async (next) => {
+      answer({ devices: [card('a'.repeat(32))], next })
+      await expect(loadDevices()).rejects.toBeInstanceOf(RoutevaneAPIError)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('keeps a partial registry out of connection selection if a page disappears', async () => {
+    const id = 'a'.repeat(32)
+    answer({ devices: [card(id)], next: id })
+    answer({ error: 'not found' }, 404)
+    await expect(loadDevices()).rejects.toMatchObject({ status: 404 })
+    answer({ devices: [card('b'.repeat(32))] })
+    const retried = await loadDevices()
+    expect(fetchMock).toHaveBeenLastCalledWith('/v1/devices', { method: 'GET' })
+    expect(retried.devices.map((device) => device.id)).toEqual(['b'.repeat(32)])
+  })
+
+  it('refuses a repeated cursor or duplicate rows even on the last page', async () => {
+    const a = card('a'.repeat(32))
+    const b = card('b'.repeat(32))
+    answer({ devices: [a], next: a.id })
+    answer({ devices: [b], next: b.id })
+    answer({ devices: [a], next: a.id })
+    await expect(loadDevices()).rejects.toBeInstanceOf(RoutevaneAPIError)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    answer({ devices: [a], next: a.id })
+    answer({ devices: [a, b] })
+    await expect(loadDevices()).rejects.toBeInstanceOf(RoutevaneAPIError)
+    answer({ devices: [b, b] })
+    await expect(loadDevices()).rejects.toBeInstanceOf(RoutevaneAPIError)
+  })
+})
+
 describe('a stored refresh rule', () => {
   // An unrecognised rule reads as off; a rule the reply never stated reads as
   // the empty rule, which is the list deferring to the service-wide default.

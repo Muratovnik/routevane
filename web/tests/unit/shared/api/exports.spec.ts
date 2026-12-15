@@ -37,6 +37,24 @@ describe('an export is read through the same envelope', () => {
     await expect(loadExportFormats()).rejects.toThrow('export unavailable')
   })
 
+  it('keeps the named file on success and the original message on an unknown refusal', async () => {
+    const payload = '{"rules":[]}'
+    fetchMock.mockResolvedValueOnce(
+      new Response(payload, {
+        headers: {
+          'Content-Disposition': 'attachment; filename="example.json"',
+        },
+      }),
+    )
+    const download = await requestProfileExport(profileID, 'raw-json')
+    expect(download.fileName).toBe('example.json')
+    expect(await download.blob.text()).toBe(payload)
+    answer({ error: 'export unavailable', code: 'unknown_reason' }, 422)
+    await expect(requestProfileExport(profileID, 'raw-json')).rejects.toThrow(
+      'export unavailable',
+    )
+  })
+
   it('refuses a download the server did not name', async () => {
     fetchMock.mockResolvedValueOnce(
       new Response('{"rules":[]}', {

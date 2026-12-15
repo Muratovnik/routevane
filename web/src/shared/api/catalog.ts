@@ -393,6 +393,36 @@ export const categoryInUse = (reason: unknown): ProfileReference[] | null =>
 export const listInUse = (reason: unknown): ProfileReference[] | null =>
   refusedBy(reason, parseListInUse)
 
+const capacitySchema = v.pipe(
+  fields({
+    error: text,
+    code: v.literal('library_capacity_limit'),
+    resource: v.picklist([
+      'memberships',
+      'verdicts',
+      'list_verdicts',
+      'disabled_sources',
+      'removals',
+    ]),
+    projected: count,
+    maximum: count,
+  }),
+  v.check(({ projected, maximum }) => projected > maximum),
+  v.transform(({ resource, projected, maximum }) => ({
+    resource,
+    projected,
+    maximum,
+  })),
+)
+
+export type LibraryCapacity = v.InferOutput<typeof capacitySchema>
+const readCapacity = decode(capacitySchema)
+
+export const libraryCapacity = (reason: unknown): LibraryCapacity | null =>
+  reason instanceof RoutevaneAPIError && reason.status === 422
+    ? readCapacity(reason.payload)
+    : null
+
 const refusedBy = (
   reason: unknown,
   read: Decoder<ProfileReference[]>,

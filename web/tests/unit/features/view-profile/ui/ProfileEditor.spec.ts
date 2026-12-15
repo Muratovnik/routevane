@@ -9,6 +9,7 @@ import ProfileEditor from '@/features/view-profile/ui/ProfileEditor.vue'
 
 const SAVE = 'Save and rebuild'
 const CANCEL = 'Discard changes'
+const PROFILE_ID = 'e'.repeat(32)
 const OVERFLOW = 'Limited fixture: ≈ 6 of 1 — will not fit'
 
 // A row inside the composition has a priority handle that states its list and
@@ -38,6 +39,7 @@ const OUTPUTS: {
   targetID: string
   title: string
   keepAddresses?: boolean
+  fqdnGroupPrefix?: string
 }[] = [
   { id: 'output-1', targetID: 'keenetic', title: 'Keenetic' },
   { id: 'output-2', targetID: 'limited-fixture', title: 'Limited fixture' },
@@ -87,6 +89,7 @@ const renderEditor = (
     outputs: typeof OUTPUTS
     busy: boolean
     categories: typeof CATEGORIES
+    lists: typeof LISTS
     exclusions: string[]
     priority: string[]
     listDomains: Record<string, string[]>
@@ -97,6 +100,7 @@ const renderEditor = (
   render(ProfileEditor, {
     props: {
       busy: false,
+      profileId: PROFILE_ID,
       categories: CATEGORIES,
       exclusions: [],
       name: 'Chat and video',
@@ -264,6 +268,133 @@ describe('ProfileEditor', () => {
     )
   })
 
+  it('lets a profile whose live collection emptied keep its choices on rename', async () => {
+    const preview = stubPreview()
+    const stored = {
+      lists: [],
+      categories: ['communication'],
+      exclusions: ['removed'],
+      priority: ['telegram'],
+      listDomains: { telegram: [] },
+    }
+    const screen = await renderEditor({
+      categories: [{ ...CATEGORIES[0]!, lists: [] }],
+      selected: [],
+      exclusions: stored.exclusions,
+      priority: stored.priority,
+      listDomains: stored.listDomains,
+    })
+    await screen.getByLabelText('Name').fill('Still following')
+    await screen.getByRole('button', { name: SAVE }).click()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(preview).not.toHaveBeenCalled()
+    expect(screen.emitted('save')).toEqual([['Still following', stored]])
+  })
+
+  it('restores dormant preferences after undo but replaces them on a real edit', async () => {
+    const preview = stubPreview()
+    const priority = ['telegram', 'youtube', 'discord']
+    const listDomains = { telegram: ['custom.example'], discord: [] }
+    const screen = await renderEditor({
+      categories: [{ ...CATEGORIES[0]!, lists: ['discord'] }],
+      priority,
+      listDomains,
+      exclusions: ['removed'],
+    })
+    await screen.getByLabelText('Name').fill('Renamed')
+    const handle = screen.getByRole('button', {
+      name: /^Change priority of list YouTube/,
+    })
+    const reorder = async (direction: 'Down' | 'Up') => {
+      handle.element().focus()
+      await userEvent.keyboard(`{Arrow${direction}}`)
+      await vi.advanceTimersByTimeAsync(600)
+      await settle()
+      const last = preview.mock.lastCall as unknown[]
+      return JSON.parse(String((last[1] as RequestInit).body))
+    }
+    const edited = {
+      priority: ['discord', 'youtube'],
+      list_domains: { discord: [] },
+      exclusions: [],
+    }
+    expect(await reorder('Down')).toMatchObject(edited)
+    expect(await reorder('Up')).toMatchObject({
+      profile_id: PROFILE_ID,
+      priority,
+      list_domains: listDomains,
+      exclusions: ['removed'],
+    })
+    await screen.getByRole('button', { name: SAVE }).click()
+    expect(screen.emitted('save')?.at(-1)).toEqual([
+      'Renamed',
+      {
+        lists: ['youtube'],
+        categories: ['communication'],
+        priority,
+        listDomains,
+        exclusions: ['removed'],
+      },
+    ])
+    await reorder('Down')
+    await screen.getByRole('button', { name: SAVE }).click()
+    expect(screen.emitted('save')?.at(-1)?.[1]).toMatchObject({
+      priority: edited.priority,
+      listDomains: edited.list_domains,
+      exclusions: [],
+    })
+  })
+
+  it('lets an existing collection grow past 128 lists but checks the limit on edits', async () => {
+    const preview = stubPreview()
+    const lists = Array.from({ length: 129 }, (_, index) => ({
+      id: `list-${100 + index}`,
+      title: `List ${100 + index}`,
+      categories: ['communication'],
+    }))
+    const categories = [{ ...CATEGORIES[0]!, lists: lists.map(({ id }) => id) }]
+    const priority = [lists[0]!.id]
+    const screen = await renderEditor({
+      lists,
+      categories,
+      selected: [],
+      priority,
+    })
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    expect(preview).toHaveBeenCalledTimes(1)
+    await screen.getByLabelText('Name').fill('Keep following')
+    const save = screen.getByRole('button', { name: SAVE })
+    await save.click()
+    expect(screen.emitted('save')?.at(-1)?.[1]).toMatchObject({ priority })
+    screen
+      .getByRole('button', { name: /^Change priority of list List 100,/ })
+      .element()
+      .focus()
+    await userEvent.keyboard('{ArrowDown}')
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    expect(preview).toHaveBeenCalledTimes(1)
+    await expect.element(save).toBeDisabled()
+    await expect
+      .element(screen.getByText(/129 lists selected, limit 128/))
+      .toBeVisible()
+    screen.getByLabelText('Name').element().focus()
+    await userEvent.keyboard('{Enter}')
+    expect(screen.emitted('save')).toHaveLength(1)
+    await screen
+      .getByRole('checkbox', { name: 'Remove List 100 from the profile' })
+      .click()
+    await expect.element(save).toBeEnabled()
+    await expect
+      .element(screen.getByText(/129 lists selected, limit 128/))
+      .not.toBeInTheDocument()
+    await save.click()
+    expect(screen.emitted('save')?.at(-1)?.[1]).toMatchObject({
+      exclusions: ['list-100'],
+    })
+  })
+
   it('focuses the way back to the catalog when a missing selection is filtered out', async () => {
     stubPreview()
     const screen = await renderEditor({
@@ -331,6 +462,7 @@ describe('ProfileEditor', () => {
         list_domains: {},
         priority: [],
         targets: ['keenetic', 'limited-fixture'],
+        profile_id: PROFILE_ID,
       }),
     })
 
@@ -376,6 +508,70 @@ describe('ProfileEditor', () => {
     expect(sent(1)).not.toHaveProperty('keep_addresses_targets')
   })
 
+  it('forecasts the saved prefix on edits and refresh, warning in exact bytes without blocking save', async () => {
+    const fetchMock = stubPreview(() =>
+      Promise.resolve(
+        json({
+          targets: [
+            {
+              target_id: 'keenetic-dns',
+              maximum_rules: 38400,
+              projected_rules: 1024,
+              fits: false,
+              capacity_limit: {
+                kind: 'bytes',
+                projected: 262145,
+                maximum: 262144,
+              },
+              per_list: [],
+            },
+          ],
+        }),
+      ),
+    )
+    const output = {
+      id: 'output-dns',
+      targetID: 'keenetic-dns',
+      title: 'Keenetic DNS',
+      fqdnGroupPrefix: 'home',
+      keepAddresses: true,
+    }
+    const screen = await renderEditor({ outputs: [OUTPUTS[0]!, output] })
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    const previews = () =>
+      fetchMock.mock.calls
+        .filter(([url]) => url === '/v1/profiles/preview')
+        .map((call) =>
+          JSON.parse(String(((call as unknown[])[1] as RequestInit).body)),
+        )
+    expect(previews()[0]).toMatchObject({
+      fqdn_group_prefix: 'home',
+      keep_addresses_targets: ['keenetic-dns'],
+    })
+    const warning = screen.getByText(
+      'The profile does not fit Keenetic DNS. File size 262,145 bytes, limit 262,144',
+    )
+    await expect.element(warning).toBeVisible()
+    await screen.rerender({
+      outputs: [OUTPUTS[0]!, { ...output, fqdnGroupPrefix: 'work' }],
+    })
+    await expect.element(warning).not.toBeInTheDocument()
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    await screen.getByRole('button', { name: 'Refresh lists' }).click()
+    await settle()
+    expect(previews().map((preview) => preview.fqdn_group_prefix)).toEqual([
+      'home',
+      'work',
+      'work',
+    ])
+    await screen.getByLabelText('Name').fill('Edited name')
+    await expect.element(warning).toBeVisible()
+    await screen.getByRole('button', { name: SAVE }).click()
+    expect(screen.emitted('save')?.[0]?.[0]).toBe('Edited name')
+  })
+
   // With nothing bound there is no format to weigh against, so the rows carry
   // no numbers at all rather than zeros.
   it('asks for no forecast when the profile publishes nowhere', async () => {
@@ -408,7 +604,7 @@ describe('ProfileEditor', () => {
         fetchMock.mock.calls.filter(
           (call) => !String(call[0]).endsWith('/refresh'),
         ).length === 1
-          ? json({ error: 'nothing observed' }, 404)
+          ? json({ error: 'coverage missing', code: 'partial_coverage' }, 422)
           : json(FORECAST_PAYLOAD),
       ),
     )

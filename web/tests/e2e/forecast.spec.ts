@@ -18,6 +18,7 @@ import {
   listMembership,
   listRow,
   overlapsCell,
+  priorityHandle,
 } from './support/queries'
 import { test } from './support/served-product'
 
@@ -263,6 +264,82 @@ test('the forecast explains overlaps in create and edit without rewriting the li
     editor.getByRole('button', { name: 'Save and rebuild', exact: true }),
   ).toBeDisabled()
   expect(errors).toEqual([])
+  assertProductAlive()
+})
+
+test('a rename after undo retains a live category member that may return', async ({
+  origin,
+  page,
+  assertProductAlive,
+}) => {
+  const post = async (path: string, data: object) => {
+    const reply = await page.request.post(origin + path, {
+      headers: { Origin: origin, 'X-Routevane-Request': '1' },
+      data,
+    })
+    expect(reply.ok()).toBe(true)
+    return reply
+  }
+  const addList = async (title: string) => {
+    const reply = await post('/v1/lists', {
+      title,
+      domains: [title.toLowerCase() + '.example'],
+    })
+    const { list } = (await reply.json()) as { list: { id: string } }
+    return list.id
+  }
+  const active = await addList('Live')
+  const returning = await addList('Returning')
+  const direct = await addList('Direct')
+  const group = await post('/v1/categories', {
+    title: 'Family',
+    lists: [returning, active],
+  })
+  const { category } = (await group.json()) as { category: { id: string } }
+  const stored = {
+    lists: [direct],
+    categories: [category.id],
+    priority: [returning, active, direct],
+    list_domains: { [returning]: ['custom.example'] },
+  }
+  const created = await post('/v1/profiles', { name: 'Before', ...stored })
+  const { profile } = (await created.json()) as { profile: { id: string } }
+  const path = '/v1/profiles/' + profile.id
+  await post(path + '/outputs', { target_id: 'singbox' })
+  await post(path + '/refresh', {})
+  const membership = '/v1/categories/' + category.id + '/update'
+  await post(membership, { lists: [active] })
+
+  const forecast = page.waitForResponse(origin + FORECAST_PATH)
+  await page.goto(origin + '/profiles/' + profile.id)
+  await page.getByRole('tab', { name: 'Contents', exact: true }).click()
+  const preview = await forecast
+  expect(preview.ok()).toBe(true)
+  expect(preview.request().postDataJSON()).toMatchObject({
+    ...stored,
+    profile_id: profile.id,
+  })
+  const editor = page.getByRole('tabpanel', { name: 'Contents' })
+  const handle = priorityHandle(listRow(editor, 'Live'))
+  await handle.press('ArrowDown')
+  await expect(handle).toHaveAccessibleName(/position 2$/)
+  await handle.press('ArrowUp')
+  await expect(handle).toHaveAccessibleName(/position 1$/)
+  const save = editor.getByRole('button', { name: 'Save and rebuild' })
+  await expect(save).toBeDisabled()
+  await editor.getByRole('textbox', { name: 'Name', exact: true }).fill('After')
+  const update = page.waitForResponse(origin + path + '/update')
+  const build = page.waitForResponse(/\/v1\/outputs\/[a-f0-9]{32}\/build$/)
+  await save.click()
+  expect((await update).ok()).toBe(true)
+  expect((await build).ok()).toBe(true)
+
+  await post(membership, { lists: [active, returning] })
+  const result = await page.request.get(origin + path)
+  expect(await result.json()).toMatchObject({
+    profile: { name: 'After', ...stored },
+    resolved: expect.arrayContaining([returning, active, direct]),
+  })
   assertProductAlive()
 })
 

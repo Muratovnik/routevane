@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   applyConfigTransfer,
+  configTransferLimit,
   parseConfigTransferDocument,
   previewConfigTransfer,
   requestConfigTransferExport,
@@ -30,12 +31,70 @@ const counts = (): Record<string, number> => ({
   outputs: 6,
 })
 
+describe('configuration transfer refusals', () => {
+  it.each([
+    ['profiles', 'profiles'],
+    ['devices', 'devices'],
+    ['outputs', 'outputs'],
+    ['private-server-path', 'other'],
+    [undefined, 'other'],
+  ] as const)('reads only a known collection from %s', (path, expected) => {
+    const payload = {
+      error: 'private server detail',
+      code: 'config_transfer_limit_exceeded',
+      path,
+    }
+    expect(
+      configTransferLimit(
+        new RoutevaneAPIError('refused', 422, '', {}, payload),
+      ),
+    ).toBe(expected)
+    expect(
+      configTransferLimit(
+        new RoutevaneAPIError('failed', 500, '', {}, payload),
+      ),
+    ).toBeNull()
+  })
+
+  it.each([
+    { code: 'config_transfer_limit_exceeded', path: 'profiles' },
+    { error: 'refused', code: 'another_code', path: 'profiles' },
+    { error: 'refused', code: 'config_transfer_limit_exceeded', path: 200 },
+    null,
+  ])(
+    'does not infer a collection limit from an invalid refusal %j',
+    (payload) => {
+      expect(
+        configTransferLimit(
+          new RoutevaneAPIError('failed', 422, '', {}, payload),
+        ),
+      ).toBeNull()
+    },
+  )
+})
+
 beforeEach(() => {
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
 })
 
 describe('configuration transfer API contract', () => {
+  it('keeps the source-missing code when a download is refused', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(
+        {
+          error: 'configuration transfer failed',
+          code: 'config_transfer_source_missing',
+        },
+        422,
+      ),
+    )
+    await expect(requestConfigTransferExport()).rejects.toMatchObject({
+      status: 422,
+      code: 'config_transfer_source_missing',
+    })
+  })
+
   it('downloads the JSON attachment and replaces unsafe server file names', async () => {
     fetchMock.mockResolvedValueOnce(
       new Response('{"version":1}', {

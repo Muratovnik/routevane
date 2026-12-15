@@ -9,9 +9,7 @@ import (
 	"github.com/Muratovnik/routevane/internal/application"
 )
 
-// maxActivityOutputs bounds one OutputActivities read to the outputs a full
-// profile page can hold: profileLimit profiles of at most 64 formats each.
-const maxActivityOutputs = profileLimit * 64
+const maxActivityOutputs = application.OutputActivityBatchSize
 
 // OutputActivities reads the bound connection's name, the moment the current
 // file became current, and the newest succeeded and failed send to a saved

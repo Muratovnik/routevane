@@ -163,7 +163,7 @@ type Backend interface {
 	// The device registry is its own surface: what an operator installed is a
 	// fact about their network, not about the catalog.
 	SecretStoreAvailable() bool
-	DeviceCards(context.Context) ([]application.DeviceCard, error)
+	DeviceCardsPage(context.Context, string) (application.DeviceCardPage, error)
 	RegisterDevice(ctx context.Context, targetID, name, address, account, interfaceName string) (application.Device, error)
 	UpdateDevice(ctx context.Context, id, name, address, account, interfaceName string) (application.Device, error)
 	ForgetDevice(context.Context, string) error
@@ -534,7 +534,16 @@ func writeBackendError(w http.ResponseWriter, err error) {
 	var listInUse application.ListInUseError
 	var invalidDestination application.InvalidDestinationError
 	var priorityLimit application.ProfilePriorityLimitError
+	var libraryCapacity application.LibraryCapacityError
 	switch {
+	case errors.As(err, &libraryCapacity):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":     "operation failed",
+			"code":      "library_capacity_limit",
+			"resource":  libraryCapacity.Resource,
+			"projected": libraryCapacity.Projected,
+			"maximum":   libraryCapacity.Maximum,
+		})
 	case errors.As(err, &priorityLimit):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
 			"error":           "operation failed",

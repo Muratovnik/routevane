@@ -13,6 +13,7 @@ import {
   optionalText,
   optionalTimestamp,
   postJSON,
+  RoutevaneAPIError,
   text,
   texts,
   timestamp,
@@ -34,6 +35,42 @@ export type ProfileComposition = {
    */
   priority?: string[]
 }
+
+// Only a new or replaced composition materializes its full list priority.
+// A live category can grow beyond this after the profile was saved.
+const PROFILE_PRIORITY_LIMIT = 128
+export type ProfileListLimit = { projected: number; maximum: number }
+
+export const profileListLimit = (projected: number): ProfileListLimit | null =>
+  projected > PROFILE_PRIORITY_LIMIT
+    ? { projected, maximum: PROFILE_PRIORITY_LIMIT }
+    : null
+
+const readListLimit = decode(
+  v.pipe(
+    fields({
+      error: text,
+      code: v.literal('profile_priority_limit'),
+      projected_lists: count,
+      maximum_lists: count,
+    }),
+    v.check(
+      ({ projected_lists, maximum_lists }) =>
+        maximum_lists > 0 && projected_lists > maximum_lists,
+    ),
+    v.transform(({ projected_lists, maximum_lists }): ProfileListLimit => ({
+      projected: projected_lists,
+      maximum: maximum_lists,
+    })),
+  ),
+)
+
+export const refusedProfileListLimit = (
+  reason: unknown,
+): ProfileListLimit | null =>
+  reason instanceof RoutevaneAPIError && reason.status === 422
+    ? readListLimit(reason.payload)
+    : null
 
 // A profile is the unit the operator works with: a name and a composition, with no
 // target of its own.
@@ -165,6 +202,11 @@ export type OverlapSummary = {
 
 export type TargetForecast = {
   incompleteLists?: string[]
+  capacityLimit?: {
+    kind: 'groups' | 'bytes' | 'snapshot_bytes'
+    projected: number
+    maximum: number
+  }
   targetID: string
   // Zero means the format states no bound, which is a different fact from a
   // bound that happens to be large.
@@ -178,6 +220,11 @@ export type TargetForecast = {
   perList: ForecastList[]
   // Missing on an older server means unknown, never "no overlaps".
   overlaps?: CompositionOverlaps
+}
+
+export type PreviewSettings = {
+  profileID?: string
+  fqdnGroupPrefix?: string
 }
 
 /**
@@ -194,11 +241,15 @@ export type TargetForecast = {
  *
  * keepAddresses names the targets whose format keeps addresses beside domains
  * (ADR 0057), so their forecast counts what their build will publish.
+ * The Keenetic DNS group prefix affects the size of the rendered file.
+ * The existing profile ID lets the service recognize an unchanged composition
+ * whose live category membership has changed since the last save.
  */
 export const previewComposition = (
   composition: ProfileComposition,
   targets: string[] = [],
   keepAddresses: string[] = [],
+  { fqdnGroupPrefix, profileID }: PreviewSettings = {},
 ): Promise<TargetForecast[]> =>
   postJSON(
     '/v1/profiles/preview',
@@ -212,6 +263,8 @@ export const previewComposition = (
       ...(keepAddresses.length === 0
         ? {}
         : { keep_addresses_targets: keepAddresses }),
+      ...(fqdnGroupPrefix ? { fqdn_group_prefix: fqdnGroupPrefix } : {}),
+      ...(profileID ? { profile_id: profileID } : {}),
     },
     parseForecasts,
   )
@@ -536,10 +589,22 @@ const forecastSchema = v.pipe(
     maximum_rules: count,
     projected_rules: count,
     fits: v.boolean(),
+    capacity_limit: v.optional(
+      fields({
+        kind: v.picklist(['groups', 'bytes', 'snapshot_bytes']),
+        projected: count,
+        maximum: count,
+      }),
+    ),
     per_list: v.array(forecastListSchema),
     overlaps: v.optional(overlapsSchema),
     incomplete_lists: v.optional(texts),
   }),
+  v.check(
+    ({ capacity_limit: limit, fits }) =>
+      limit === undefined ||
+      (!fits && limit.maximum > 0 && limit.projected > limit.maximum),
+  ),
   v.transform((forecast): TargetForecast => ({
     targetID: forecast.target_id,
     ...(forecast.incomplete_lists === undefined
@@ -548,6 +613,9 @@ const forecastSchema = v.pipe(
     maximumRules: forecast.maximum_rules,
     projectedRules: forecast.projected_rules,
     fits: forecast.fits,
+    ...(forecast.capacity_limit === undefined
+      ? {}
+      : { capacityLimit: forecast.capacity_limit }),
     perList: forecast.per_list,
     ...(forecast.overlaps === undefined ? {} : { overlaps: forecast.overlaps }),
   })),

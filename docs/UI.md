@@ -751,10 +751,12 @@ at the trailing edge after the row menu; the named button retains keyboard acces
 keep their separate actions. On a list switch, the card clears the previous
 list's data but retains its command bar, search and table geometry. Loading
 placeholders occupy the table; failures expose retry in the reserved status row.
-The refresh button combines its icon with the source count; source configuration
-is a separate labelled icon button in the library.
-A successful source read is a compact check with a tooltip; pending and failed
-reads keep their actionable text in the same command area. The library link is
+The refresh button has a visible action label. Source configuration is a
+separate labelled button in the library; it shows a count when sources are
+available and their read has not failed.
+The status line states when sources were read and what changed; pending and
+failed reads replace it with their status and a retry action where needed.
+The library link is
 an icon to the right of the drawer title, before Close and outside its accessible heading. The library
 shows priority actions only for an unsaved order, without repeating category
 or priority explanations above the table.

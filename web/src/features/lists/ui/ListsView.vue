@@ -16,6 +16,7 @@ import {
 import CategoryFilters from '@/entities/profile-composition/ui/CategoryFilters.vue'
 import { matchesCategories } from '@/entities/profile-composition/model/categoryFilter'
 import { useFreshnessText } from '@/entities/profile-composition/model/freshness'
+import { useLibraryCapacityLabel } from '@/entities/profile-composition/model/libraryCapacity'
 import CategoryLabel from '@/entities/profile-composition/ui/CategoryLabel.vue'
 import ListDetailDialog from '@/entities/profile-composition/ui/ListDetailDialog.vue'
 import { useLists, type LibraryRefusal } from '@/features/lists/model/useLists'
@@ -150,7 +151,9 @@ const confirming = computed(
   () => removingCategory.value || removingList.value !== null,
 )
 const paneRefusal = computed(() =>
-  confirming.value ? null : library.refusal.value,
+  confirming.value || listSheetOpen.value || categoryForm.value !== 'closed'
+    ? null
+    : library.refusal.value,
 )
 
 // What a category can be asked to do. The catalog ships the words and the
@@ -185,8 +188,11 @@ const refusalFailure = (result: { refusal?: LibraryRefusal }): FailureKind =>
 const saveFailed = (kind: FailureKind): string =>
   [t('listCard.save.failed'), t(`failure.${kind}.body`)].join(' ')
 
-const failureBody = (refusal: LibraryRefusal): string =>
-  refusal.kind === 'failed' ? t(`failure.${refusal.failure}.body`) : ''
+const capacityLabel = useLibraryCapacityLabel()
+const failureBody = (refusal: LibraryRefusal): string => {
+  if (refusal.kind === 'capacity') return capacityLabel(refusal.limit)
+  return refusal.kind === 'failed' ? t(`failure.${refusal.failure}.body`) : ''
+}
 
 const profileActions = (list: ListDetail): MenuItem[] => {
   const items: MenuItem[] = []
@@ -569,8 +575,21 @@ const submitPickedLists = async (listID: string): Promise<void> => {
     listSheetError.value = ''
     return
   }
-  if (result.status === 'failed')
-    listSheetError.value = t('lists.list.attach.failed')
+  if (result.status !== 'failed') return
+  const created = pendingCreatedListID.value === listID
+  if (result.refusal?.kind === 'capacity') {
+    const outcome = t(
+      created ? 'lists.list.attach.created' : 'lists.list.attach.existing',
+    )
+    listSheetError.value = [outcome, failureBody(result.refusal)].join(' ')
+    return
+  }
+  listSheetError.value = created
+    ? t('lists.list.attach.failed')
+    : [
+        t('lists.list.attach.existing'),
+        result.refusal && failureBody(result.refusal),
+      ].join(' ')
 }
 
 const confirmRemoveCategory = async (): Promise<void> => {
@@ -624,7 +643,10 @@ const createList = async (draft: {
   )
   if (created.status !== 'saved' || created.value === undefined) {
     if (created.status === 'failed')
-      listSheetError.value = saveFailed(refusalFailure(created))
+      listSheetError.value =
+        created.refusal?.kind === 'capacity'
+          ? failureBody(created.refusal)
+          : saveFailed(refusalFailure(created))
     return
   }
   const category = activeRow.value?.category ?? null
@@ -671,6 +693,7 @@ const listFreshnessLine = (list: ListDetail): string | undefined =>
 
 const closeListSheet = (): void => {
   if (library.busy.value) return
+  library.clearRefusal()
   listSheetOpen.value = false
   listSheetError.value = ''
   pendingCreatedListID.value = ''

@@ -170,7 +170,10 @@ var routes = map[string]routeSpec{
 			h.createDevice(w, r)
 			return
 		}
-		h.listDevices(w, r)
+		h.listDevices(w, r, "")
+	}},
+	"devices.page": {path: "/v1/device-page/{cursor}", methods: readMethods, handle: func(h *handler, w http.ResponseWriter, r *http.Request) {
+		h.listDevices(w, r, r.PathValue("cursor"))
 	}},
 	"devices.update": {path: "/v1/devices/{id}/update", methods: writeMethods, handle: func(h *handler, w http.ResponseWriter, r *http.Request) {
 		h.updateDevice(w, r, r.PathValue("id"))

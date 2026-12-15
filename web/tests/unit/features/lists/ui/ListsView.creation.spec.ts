@@ -25,6 +25,52 @@ describe('creating categories and lists', () => {
   beforeEach(resetLibrary)
   afterEach(restoreGlobals)
 
+  it.each([
+    {
+      status: 503,
+      refusal: { error: 'unavailable' },
+      text: 'The list was not added to the category.',
+    },
+    {
+      status: 422,
+      refusal: {
+        error: 'operation failed',
+        code: 'library_capacity_limit',
+        resource: 'memberships',
+        projected: 16385,
+        maximum: 16384,
+      },
+      text: '16,385 category changes across the library, limit 16,384.',
+    },
+  ])(
+    'keeps an existing list selected without claiming creation after a $status refusal',
+    async ({ status, refusal, text }) => {
+      const { keys } = stubAPI({
+        ...catalogRoutes(),
+        'POST /v1/categories/video/update': () => json(refusal, status),
+      })
+      const screen = await renderLibrary('#category=video')
+      await screen.getByRole('button', { name: NEW_LIST }).click()
+      await screen.getByText('Existing list').click()
+      const sheet = screen.getByRole('dialog', { name: 'Add an existing list' })
+      await sheet.getByRole('button', { name: 'List Choose a list' }).click()
+      await screen.getByLabelText('Search').fill('Steam')
+      await screen.getByRole('option', { name: /^Steam/ }).click()
+      await sheet.getByRole('button', { name: 'Add', exact: true }).click()
+      await expect
+        .element(sheet.getByText('The change was not saved'))
+        .toBeVisible()
+      expect(sheet.element().textContent).not.toContain('list was created')
+      expect(sheet.element().textContent).toContain(text)
+      await expect
+        .element(sheet.getByRole('button', { name: 'List Steam' }))
+        .toBeVisible()
+      expect(keys().filter((key) => key.startsWith('POST'))).toEqual([
+        'POST /v1/categories/video/update',
+      ])
+    },
+  )
+
   it('creates a category and opens it', async () => {
     const created = {
       custom: true,

@@ -181,7 +181,7 @@ func TestConfigTransferRejectsDuplicateKeysAtEveryDepth(t *testing.T) {
 
 func TestConfigTransferRejectsAnImportedCustomSourceURL(t *testing.T) {
 	publication := newPublicationTestService(t, &publicationFakeStore{}, &publicationFakeFiles{}, mutatingRenderer{}, bytes.NewReader(bytes.Repeat([]byte{0x43}, 256)))
-	for _, version := range []string{configTransferLegacyVersion, configTransferLegacyOmissionVersion, configTransferOmissionVersion, ConfigTransferVersion} {
+	for _, version := range []string{configTransferLegacyVersion, configTransferLegacyOmissionVersion, configTransferOmissionVersion, ConfigTransferVersion, configTransferLibraryVersion} {
 		document := map[string]any{
 			"version": version, "settings": TransferSettings{RefreshInterval: RefreshOff},
 			"tunings": []TransferTuning{{ListRef: "example", CustomSources: []TransferCustomSource{{Ref: "custom-source-1", URL: "https://secret.example.test/token/SENTINEL/feed?format=json", Format: "text"}}}},
@@ -320,12 +320,13 @@ func TestConfigTransferBoundsPortableCollections(t *testing.T) {
 	base := ConfigTransferDocument{Version: ConfigTransferVersion, Settings: transferSettings("example")}
 	cases := []struct {
 		name string
+		path string
 		fill func(*ConfigTransferDocument)
 	}{
-		{"routes", func(d *ConfigTransferDocument) { d.Profiles = make([]TransferProfile, maxTransferProfiles+1) }},
-		{"devices", func(d *ConfigTransferDocument) { d.Devices = make([]TransferDevice, maxTransferDevices+1) }},
-		{"outputs", func(d *ConfigTransferDocument) { d.Outputs = make([]TransferOutput, maxTransferOutputs+1) }},
-		{"memberships and verdicts", func(d *ConfigTransferDocument) { d.Memberships = make([]TransferMembership, maxTransferRows+1) }},
+		{"profiles", "profiles", func(d *ConfigTransferDocument) { d.Profiles = make([]TransferProfile, maxTransferProfiles+1) }},
+		{"devices", "devices", func(d *ConfigTransferDocument) { d.Devices = make([]TransferDevice, maxTransferDevices+1) }},
+		{"outputs", "outputs", func(d *ConfigTransferDocument) { d.Outputs = make([]TransferOutput, maxTransferOutputs+1) }},
+		{"memberships and verdicts", "memberships", func(d *ConfigTransferDocument) { d.Memberships = make([]TransferMembership, maxTransferRows+1) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -337,7 +338,7 @@ func TestConfigTransferBoundsPortableCollections(t *testing.T) {
 			}
 			_, _, err = publication.PreviewConfigTransfer(payload, nil)
 			var transfer TransferError
-			if !errors.As(err, &transfer) || transfer.Code != "config_transfer_limit_exceeded" {
+			if !errors.As(err, &transfer) || transfer.Code != "config_transfer_limit_exceeded" || transfer.Path != tc.path {
 				t.Fatalf("preview error = %v", err)
 			}
 		})
@@ -507,6 +508,53 @@ func TestConfigTransferKeepsSparsePriorityForFutureCategoryEdits(t *testing.T) {
 			imported := publication.resolveComposition(ProfileComposition{Categories: []string{"collection"}, Priority: got})
 			if !slices.Equal(imported, original) {
 				t.Fatalf("future category edit changes order after transfer: got=%v want=%v", imported, original)
+			}
+		})
+	}
+}
+
+func TestConfigTransferExportProtectsStoredProfileSemanticsFromOlderReaders(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		profile     TransferProfile
+		memberships []TransferMembership
+		version     string
+	}{
+		{"direct complete order", TransferProfile{Lists: []string{"example"}, Priority: []string{"example"}}, nil, "config-transfer-v1.4"},
+		{"category complete order", TransferProfile{Categories: []string{"collection"}, Priority: []string{"gamma", "example"}}, nil, "config-transfer-v1.4"},
+		{"sparse category order", TransferProfile{Categories: []string{"collection"}, Priority: []string{"example"}}, nil, "config-transfer-v1.5"},
+		{"legacy empty order", TransferProfile{Lists: []string{"example"}}, nil, "config-transfer-v1.5"},
+		{"dormant priority", TransferProfile{Categories: []string{"collection"}, Priority: []string{"example", "gamma"}}, []TransferMembership{{CategoryRef: "collection", ListRef: "gamma", State: MembershipRemoved}}, "config-transfer-v1.5"},
+		{"dormant override", TransferProfile{Lists: []string{"example"}, Priority: []string{"example"}, ListDomains: map[string][]string{"gamma": {}}}, nil, "config-transfer-v1.5"},
+		{"empty live category", TransferProfile{Categories: []string{"collection"}}, []TransferMembership{{CategoryRef: "collection", ListRef: "example", State: MembershipRemoved}, {CategoryRef: "collection", ListRef: "gamma", State: MembershipRemoved}}, "config-transfer-v1.5"},
+		{"all members excluded", TransferProfile{Categories: []string{"collection"}, Exclusions: []string{"example", "gamma"}}, nil, "config-transfer-v1.5"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := &publicationFakeStore{}
+			publication := newPublicationTestService(t, store, &publicationFakeFiles{}, mutatingRenderer{}, bytes.NewReader(bytes.Repeat([]byte{0x54}, 256)))
+			definition := publication.config.Definitions["example"]
+			definition.ID = "gamma"
+			publication.config.Definitions["gamma"] = definition
+			publication.config.Categories = map[string]domain.CategoryDefinition{
+				"collection": {ID: "collection", Lists: []string{"example", "gamma"}},
+			}
+			profile := test.profile
+			profile.Ref, profile.Name, profile.RefreshInterval = strings.Repeat("a", 32), "Stored profile", RefreshOff
+			transferFakeStates.Store(store, &transferFakeState{document: ConfigTransferDocument{
+				Settings: transferSettings("example", "gamma"), Profiles: []TransferProfile{profile}, Memberships: test.memberships,
+			}})
+			t.Cleanup(func() { transferFakeStates.Delete(store) })
+			payload, err := publication.ExportConfigTransfer(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var document ConfigTransferDocument
+			if err := json.Unmarshal(payload, &document); err != nil || document.Version != test.version {
+				t.Fatalf("version=%s want=%s err=%v", document.Version, test.version, err)
+			}
+			_, imported, err := publication.PreviewConfigTransfer(payload, nil)
+			if err != nil || !slices.Equal(imported.Profiles[0].Priority, profile.Priority) {
+				t.Fatalf("preview changed stored priority: %v", err)
 			}
 		})
 	}
@@ -697,7 +745,7 @@ func TestConfigTransferReadsTheRetiredFieldNamesButRefusesBoth(t *testing.T) {
 	}
 
 	// A version this build never wrote is still refused.
-	future := []byte(`{"version":"config-transfer-v1.5","settings":{"refresh_interval":"off"},"omitted_custom_sources":0}`)
+	future := []byte(`{"version":"config-transfer-v1.6","settings":{"refresh_interval":"off"},"omitted_custom_sources":0}`)
 	if _, _, err := publication.PreviewConfigTransfer(future, nil); !errors.As(err, &transfer) || transfer.Code != "config_transfer_unsupported_version" {
 		t.Fatalf("unsupported version = %#v", err)
 	}

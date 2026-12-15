@@ -205,6 +205,97 @@ func TestProfileRenamePreservesLiveCategoryPreferences(t *testing.T) {
 	}
 }
 
+// Eight lists of 64 maximum-length domains fill the profile's allowance.
+// A single list needs 16,385 bytes in SQLite and the whole draft exceeds
+// 128 KiB on the wire, including when the editor echoes a stored profile.
+func TestProfileFullDomainOverridesSurviveEditsAndTransfer(t *testing.T) {
+	catalog := writeAlphaBetaCatalog(t)
+	start := func() string {
+		t.Helper()
+		origin, cancel, done, stderr := startAlphaBetaServeServer(t, catalog, filepath.Join(t.TempDir(), "data"), time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+		t.Cleanup(func() {
+			cancel()
+			if code := <-done; code != 0 {
+				t.Errorf("server exited %d: %s", code, stderr.String())
+			}
+		})
+		return origin
+	}
+	origin := start()
+	lists := make([]string, 8)
+	overrides := make(map[string][]string)
+	for i := range lists {
+		var item struct{ List struct{ ID string } }
+		raw := postJSON(t, origin+"/v1/lists", fmt.Sprintf(`{"title":"Test %d","domains":["192.0.2.%d"]}`, i, i+1))
+		if err := json.Unmarshal(raw, &item); err != nil || item.List.ID == "" {
+			t.Fatalf("list=%s err=%v", raw, err)
+		}
+		lists[i] = item.List.ID
+		domains := make([]string, 64)
+		for j := range domains {
+			domains[j] = fmt.Sprintf("%02d%02d", i, j) + strings.Repeat("a", 59) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 61)
+		}
+		if row, err := json.Marshal(domains); err != nil || len(row) != 16385 {
+			t.Fatalf("override row bytes=%d err=%v", len(row), err)
+		}
+		overrides[item.List.ID] = domains
+	}
+	slices.Sort(lists)
+	fields, err := json.Marshal(map[string]any{"lists": lists, "priority": lists, "list_domains": overrides})
+	if err != nil || len(fields) <= 128<<10 {
+		t.Fatalf("draft bytes=%d err=%v", len(fields), err)
+	}
+	profiles := origin + "/v1/profiles"
+	postJSON(t, profiles+"/preview", string(fields))
+	base := string(fields[:len(fields)-1])
+	var saved struct{ Profile struct{ ID string } }
+	raw := postJSON(t, profiles, base+`,"name":"Original"}`)
+	if err := json.Unmarshal(raw, &saved); err != nil || saved.Profile.ID == "" {
+		t.Fatalf("create profile err=%v", err)
+	}
+	postJSON(t, profiles+"/preview", base+`,"profile_id":"`+saved.Profile.ID+`"}`)
+	postJSON(t, profiles+"/"+saved.Profile.ID+"/update", base+`,"name":"Renamed"}`)
+
+	export := func(server string) string {
+		t.Helper()
+		response := httpGet(t, server+"/v1/config-transfer/export", nil)
+		var doc struct {
+			Version  string
+			Profiles []struct {
+				Name        string
+				Priority    []string
+				ListDomains map[string][]string `json:"list_domains"`
+			}
+		}
+		if err := json.Unmarshal(response.body, &doc); err != nil || response.status != http.StatusOK || len(doc.Profiles) != 1 {
+			t.Fatalf("export status=%d profiles=%d err=%v", response.status, len(doc.Profiles), err)
+		}
+		if doc.Version != "config-transfer-v1.5" {
+			t.Fatalf("a reader with the 16,384-byte cap could accept %q", doc.Version)
+		}
+		p := doc.Profiles[0]
+		if p.Name != "Renamed" || len(p.Priority) != len(lists) || len(p.ListDomains) != len(lists) {
+			t.Fatalf("name=%q priority=%d overrides=%d", p.Name, len(p.Priority), len(p.ListDomains))
+		}
+		// The portable refs need not match the original IDs.
+		for i, ref := range p.Priority {
+			if !slices.Equal(p.ListDomains[ref], overrides[lists[i]]) {
+				t.Fatalf("overrides changed for list at position %d", i)
+			}
+		}
+		return string(response.body)
+	}
+	payload := export(origin)
+	target := start()
+	var preview struct{ Digest string }
+	raw = postJSON(t, target+"/v1/config-transfer/preview", payload)
+	if err := json.Unmarshal(raw, &preview); err != nil || preview.Digest == "" {
+		t.Fatalf("transfer preview err=%v", err)
+	}
+	postConfigTransfer(t, target+"/v1/config-transfer/apply", payload, preview.Digest)
+	export(target)
+}
+
 // SQLite stores 128 priority positions. A live category can grow after a
 // profile was created, without claiming another stored position.
 func TestProfilePriorityLimitSeparatesNewDraftsFromLiveMembership(t *testing.T) {

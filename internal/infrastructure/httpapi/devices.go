@@ -12,16 +12,17 @@ import (
 // listDevices answers with the registry and whether the platform can keep a
 // credential. Credential-free deployers can still offer unattended delivery;
 // their requirements travel through the deployment catalog.
-func (h *handler) listDevices(w http.ResponseWriter, r *http.Request) {
-	cards, err := h.backend.DeviceCards(r.Context())
+func (h *handler) listDevices(w http.ResponseWriter, r *http.Request, afterID string) {
+	page, err := h.backend.DeviceCardsPage(r.Context(), afterID)
 	if err != nil {
 		h.backendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"devices":                cards,
-		"secret_store_available": h.backend.SecretStoreAvailable(),
-	})
+	writeJSON(w, http.StatusOK, struct {
+		Devices              []application.DeviceCard `json:"devices"`
+		SecretStoreAvailable bool                     `json:"secret_store_available"`
+		NextCursor           string                   `json:"next,omitempty"`
+	}{page.Devices, h.backend.SecretStoreAvailable(), page.NextCursor})
 }
 
 func (h *handler) createDevice(w http.ResponseWriter, r *http.Request) {

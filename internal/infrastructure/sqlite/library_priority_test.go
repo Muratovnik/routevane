@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestLibraryPriorityRoundTripsAndRejectsMalformedReplacement(t *testing.T) {
@@ -65,5 +68,82 @@ func TestLibraryPriorityRoundTripsMoreThan128Lists(t *testing.T) {
 			tail = got[len(got)-1]
 		}
 		t.Fatalf("priority length=%d, want %d; tail=%q", len(got), len(want), tail)
+	}
+}
+
+func TestLibraryPriorityRefusesAnOldOrderDuringConfigTransfer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	_, source, ids := capacityTransferPublication(t, newDataRoot(t))
+	custom, err := source.CreateCustomList(ctx, "Added by transfer", []string{"imported.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(ids)
+	if err := source.SetDefaultPriority(ctx, append([]string{custom.ID}, ids...)); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := source.ExportConfigTransfer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root := newDataRoot(t)
+	store, destination, oldIDs := capacityTransferPublication(t, root)
+	preview, _, err := destination.PreviewConfigTransfer(payload, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another window submits its earlier selection while the import holds
+	// the only SQLite connection, just before the transaction commits.
+	staleResult := make(chan error, 1)
+	reachedStorage := make(chan struct{}, 1)
+	store.publicationPreflight = func() error {
+		reachedStorage <- struct{}{}
+		return nil
+	}
+	store.configTransferPreflight = func() error {
+		started := make(chan struct{})
+		go func() {
+			close(started)
+			staleResult <- destination.SetDefaultPriority(ctx, oldIDs)
+		}()
+		<-started
+		// Release the commit when an unguarded edit reaches storage or
+		// when the guarded edit remains blocked. The assertions below
+		// concern the refusal and the durable order, independent of timing.
+		select {
+		case <-reachedStorage:
+		case <-time.After(120 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return nil
+	}
+	if _, err := destination.ApplyConfigTransfer(ctx, preview.Digest, payload, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-staleResult:
+		if err == nil || err.Error() != "invalid default priority" {
+			t.Errorf("expected stale selection to be refused, got %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, restored, _ := capacityTransferPublication(t, root)
+	stored, err := reopened.DefaultPriority(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, err := restored.DefaultPriority(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != len(ids)+1 || !strings.HasPrefix(stored[0], "custom-") || !slices.Equal(stored[1:], ids) || !slices.Equal(shown, stored) {
+		t.Fatalf("transferred order changed after reopening: stored=%v effective=%v", stored, shown)
 	}
 }

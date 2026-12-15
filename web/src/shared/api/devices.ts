@@ -91,8 +91,31 @@ type DeviceRegistry = {
   secretStoreAvailable: boolean
 }
 
-export const loadDevices = async (): Promise<DeviceRegistry> =>
-  getJSON('/v1/devices', parseDevices)
+// A partial registry could make one compatible connection look like the only
+// choice. No consumer gets a selection until every page has arrived.
+export const loadDevices = async (): Promise<DeviceRegistry> => {
+  const devices: DeviceCard[] = []
+  const seen = new Set<string>()
+  let secretStoreAvailable = true
+  let path = '/v1/devices'
+  for (;;) {
+    const page = await getJSON(path, (value) => {
+      const result = parseDevices(value)
+      if (!result) return null
+      if (result.next && result.next !== result.devices.at(-1)?.id) return null
+      for (const device of result.devices) {
+        // A repeated cursor also repeats its last row.
+        if (seen.has(device.id)) return null
+        seen.add(device.id)
+      }
+      return result
+    })
+    devices.push(...page.devices)
+    secretStoreAvailable &&= page.secretStoreAvailable
+    if (!page.next) return { devices, secretStoreAvailable }
+    path = `/v1/device-page/${page.next}`
+  }
+}
 
 export const registerDevice = (
   targetID: string,
@@ -246,14 +269,16 @@ const devicesSchema = v.pipe(
   fields({
     devices: v.array(deviceSchema),
     secret_store_available: optionalFlag,
+    next: v.optional(v.pipe(v.string(), v.regex(/^[0-9a-f]{32}$/))),
   }),
-  v.transform((registry): DeviceRegistry => ({
+  v.transform((registry) => ({
     devices: registry.devices,
     secretStoreAvailable: registry.secret_store_available,
+    next: registry.next,
   })),
 )
 
-const parseDevices: Decoder<DeviceRegistry> = decode(devicesSchema)
+const parseDevices = decode(devicesSchema)
 // Keep absent fields distinct from explicit empty values. The model can fill
 // absent fields from the submitted operation without undoing intentional clears.
 const parseDeviceWrite: Decoder<DeviceWrite> = decode(

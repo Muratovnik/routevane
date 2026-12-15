@@ -485,14 +485,14 @@ func (f *fakeBackend) Artifact(context.Context, string) (application.ArtifactPay
 }
 
 func (f *fakeBackend) SecretStoreAvailable() bool { return true }
-func (f *fakeBackend) DeviceCards(context.Context) ([]application.DeviceCard, error) {
-	return []application.DeviceCard{{
+func (f *fakeBackend) DeviceCardsPage(context.Context, string) (application.DeviceCardPage, error) {
+	return application.DeviceCardPage{Devices: []application.DeviceCard{{
 		Device: application.Device{
 			ID: strings.Repeat("d", 32), TargetID: "keenetic", Name: "Роутер",
 			Address: "http://192.0.2.1", Account: "test-user",
 		},
 		TargetTitle: "Keenetic", Deployable: true,
-	}}, nil
+	}}}, nil
 }
 func (f *fakeBackend) RegisterDevice(_ context.Context, targetID, name, address, account, interfaceName string) (application.Device, error) {
 	if f.deviceErr != nil {
@@ -606,7 +606,7 @@ func TestLoopbackAuthorityAndMutationGuards(t *testing.T) {
 		{"unknown", http.MethodPost, "/v1/profiles", "127.0.0.1:8765", "127.0.0.1:1", "application/json", "1", "", strings.NewReader(`{"name":"list","lists":["example"],"extra":true}`), 400},
 		{"trailing", http.MethodPost, "/v1/profiles", "127.0.0.1:8765", "127.0.0.1:1", "application/json", "1", "", strings.NewReader(`{} {}`), 400},
 		{"empty body must be object", http.MethodPost, "/v1/outputs/" + strings.Repeat("a", 32) + "/build", "127.0.0.1:8765", "127.0.0.1:1", "application/json", "1", "", strings.NewReader(`null`), 400},
-		{"oversize", http.MethodPost, "/v1/profiles", "127.0.0.1:8765", "127.0.0.1:1", "application/json", "1", "", strings.NewReader(`{"name":"` + strings.Repeat("x", maxJSONBytes) + `"}`), 413},
+		{"oversize", http.MethodPost, "/v1/profiles", "127.0.0.1:8765", "127.0.0.1:1", "application/json", "1", "", strings.NewReader(`{"name":"` + strings.Repeat("x", maxProfileCompositionJSONBytes) + `"}`), 413},
 		{"options", http.MethodOptions, "/health", "127.0.0.1:8765", "127.0.0.1:1", "", "", "", nil, 405},
 		{"encoded slash", http.MethodGet, "/v1/artifacts/a%2Fb", "127.0.0.1:8765", "127.0.0.1:1", "", "", "", nil, 404},
 	}
@@ -1224,6 +1224,46 @@ func TestConfigTransferErrorsUseVersionedCodes(t *testing.T) {
 	}
 }
 
+func TestProfileCompositionRequestLimits(t *testing.T) {
+	server, err := New("http://127.0.0.1:8765", testBackend(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []struct {
+		path             string
+		maximum, success int
+	}{
+		{"/v1/profiles", 256 << 10, http.StatusCreated},
+		{"/v1/profiles/preview", 256 << 10, http.StatusOK},
+		{"/v1/profiles/" + strings.Repeat("a", 32) + "/update", 256 << 10, http.StatusOK},
+		{"/v1/categories", 64 << 10, http.StatusCreated},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			// Pad before the document so the decoder must read the full body.
+			body := `{"lists":["example"]}`
+			if route.path == "/v1/categories" {
+				body = `{"title":"Example","lists":["example"]}`
+			}
+			full := strings.Repeat(" ", route.maximum-len(body)) + body
+			for _, test := range []struct {
+				body   string
+				status int
+			}{
+				{full, route.success},
+				{" " + full, http.StatusRequestEntityTooLarge},
+				{`{"unknown":true}`, http.StatusBadRequest},
+				{body + `{}`, http.StatusBadRequest},
+			} {
+				response := httptest.NewRecorder()
+				server.Handler().ServeHTTP(response, mutationRequest(t, route.path, test.body))
+				if response.Code != test.status {
+					t.Errorf("%d bytes: status=%d want=%d", len(test.body), response.Code, test.status)
+				}
+			}
+		})
+	}
+}
+
 func TestCreateProfilePassesListLocalDomainOverrides(t *testing.T) {
 	backend := testBackend()
 	server, err := New("http://127.0.0.1:8765", backend, nil)
@@ -1763,6 +1803,7 @@ var everyAPIPath = []struct {
 	{"/v1/profiles/" + testID + "/device-objects", "profiles.device-objects"},
 	{"/v1/profiles/" + testID + "/export", "profiles.export"},
 	{"/v1/devices", "devices.collection"},
+	{"/v1/device-page/" + testID, "devices.page"},
 	{"/v1/devices/" + testID + "/update", "devices.update"},
 	{"/v1/devices/" + testID + "/forget", "devices.forget"},
 	{"/v1/devices/" + testID + "/credential", "devices.credential"},

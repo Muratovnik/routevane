@@ -1,11 +1,19 @@
 <script setup lang="ts">
 import RvTable from '@/shared/ui/RvTable.vue'
 import RvPageHeader from '@/shared/ui/RvPageHeader.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useTemplateRef,
+  watch,
+} from 'vue'
 
 import { profileHref } from '@/features/profiles/lib/profileHref'
 import { useProfileMenu } from '@/features/profiles/model/useProfileMenu'
 import { useProfiles } from '@/features/profiles/model/useProfiles'
+import { useShelfReturn } from '@/features/profiles/model/useShelfReturn'
 import ProfileDeleteDialog from '@/features/profiles/ui/ProfileDeleteDialog.vue'
 import {
   cleanupRefusalKey,
@@ -31,6 +39,10 @@ import RvStatus from '@/shared/ui/RvStatus.vue'
 const { formatMoment, formatAgo, t, tc } = useLocale()
 const library = useProfiles()
 usePageGuard(() => library.changingShelf.value)
+const openShelf = useShelfReturn(
+  library,
+  useTemplateRef<HTMLTableSectionElement>('rows'),
+)
 const { menuItems } = useProfileMenu(library)
 const route = useRoute()
 const router = useRouter()
@@ -146,7 +158,7 @@ onMounted(() => {
     void router.replace(`/profiles/${legacyID}`)
     return
   }
-  void library.initialize()
+  void openShelf()
 })
 
 const updatedAt = (card: ProfileCard): string => {
@@ -374,7 +386,7 @@ const onMenu = (card: ProfileCard, key: string): void => {
           </th>
         </tr>
       </thead>
-      <tbody>
+      <tbody ref="rows">
         <tr
           v-for="card in library.rows.value"
           :key="card.id"
@@ -588,6 +600,7 @@ const onMenu = (card: ProfileCard, key: string): void => {
 .profiles__cell-name {
   min-width: 13rem;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .profiles__link {

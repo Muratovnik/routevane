@@ -363,6 +363,7 @@ const editorOutputs = computed(() =>
     targetID: output.targetID,
     title: view.outputTitle(output),
     keepAddresses: output.keepAddresses,
+    fqdnGroupPrefix: output.fqdnGroupPrefix,
   })),
 )
 const importedOrdinal = computed(() =>
@@ -1043,10 +1044,13 @@ const announcedLinks = new Set<string>()
               :name="displayName"
               :outputs="editorOutputs"
               :priority="view.profile.value.priority"
+              :profile-id="view.profile.value.id"
+              :refused-list-limit="view.refusedListLimit.value"
               :selected="view.profile.value.lists"
               :selected-categories="view.profile.value.categories"
               :lists="view.catalog.value.listDetails"
               @remove="askConfirmation('remove', $event)"
+              @refresh-catalog="view.catalogRefresh.retry"
               @save="onSave"
             >
               <template #add-format>

@@ -97,13 +97,13 @@ type Network = {
   refresh?: () => Promise<Response>
 }
 
-const stubNetwork = (overrides: Network = {}) => {
+const stubNetwork = (overrides: Network = {}, targets = TARGETS_PAYLOAD) => {
   const fetchMock = vi.fn((input: unknown) => {
     const path = String(input)
     if (path === '/v1/profiles' && overrides.create) return overrides.create()
     if (path === '/v1/lists')
       return Promise.resolve(overrides.catalog?.() ?? json(CATALOG_PAYLOAD))
-    if (path === '/v1/targets') return Promise.resolve(json(TARGETS_PAYLOAD))
+    if (path === '/v1/targets') return Promise.resolve(json(targets))
     if (path === '/v1/deployments/targets')
       return Promise.resolve(json({ targets: [] }))
     if (path === '/v1/profiles/preview')
@@ -194,6 +194,78 @@ describe('CreateProfile forecast', () => {
     vi.unstubAllGlobals()
   })
 
+  it('keeps all 129 selections until the operator narrows them to 128', async () => {
+    const lists = Array.from(
+      { length: 129 },
+      (_, index) => `list-${100 + index}`,
+    )
+    const request = stubNetwork({
+      catalog: () =>
+        json({
+          lists,
+          list_details: lists.map((id) => ({ id, title: id, categories: [] })),
+          categories: [],
+        }),
+    })
+    const screen = await renderComposer()
+    await settle()
+    await chooseTarget(screen, 'Keenetic')
+    await screen
+      .getByRole('checkbox', { name: 'Select or clear all visible lists' })
+      .click()
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    expect(previewCalls(request)).toHaveLength(0)
+    expect(composition(screen)).toHaveLength(129)
+    await expect
+      .element(screen.getByText(/129 lists selected, limit 128/))
+      .toBeVisible()
+    await expect
+      .element(screen.getByRole('button', { name: SUBMIT }))
+      .toBeDisabled()
+    await dropList(screen, 'list-228')
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    expect(JSON.parse(previewCalls(request)[0]!).lists).toHaveLength(128)
+    await expect
+      .element(screen.getByText(/129 lists selected, limit 128/))
+      .not.toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('button', { name: SUBMIT }))
+      .toBeEnabled()
+  })
+
+  it('distinguishes a server-side selection limit from a failed forecast', async () => {
+    const request = stubNetwork({
+      preview: () =>
+        Promise.resolve(
+          json(
+            {
+              error: 'operation failed',
+              code: 'profile_priority_limit',
+              projected_lists: 132,
+              maximum_lists: 128,
+            },
+            422,
+          ),
+        ),
+    })
+    const screen = await renderComposer()
+    await settle()
+    await chooseList(screen, 'Discord')
+    await chooseTarget(screen, 'Keenetic')
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    expect(previewCalls(request)).toHaveLength(1)
+    await expect
+      .element(screen.getByText(/132 lists selected, limit 128/))
+      .toBeVisible()
+    await expect
+      .element(screen.getByRole('button', { name: SUBMIT }))
+      .toBeDisabled()
+    expect(refreshCalls(request)).toHaveLength(0)
+  })
+
   it('offers Settings instead of an unusable format field when every format is hidden', async () => {
     stubNetwork()
     const preferences = useSurfacePreferences()
@@ -281,6 +353,17 @@ describe('CreateProfile forecast', () => {
       .poll(() => router.currentRoute.value.fullPath)
       .toBe('/stored#setup=keenetic')
     expect(confirm).toHaveBeenCalledOnce()
+  })
+
+  it('shows no projected size or progress for a target that has not been chosen', async () => {
+    stubNetwork()
+    const screen = await renderComposer()
+    await settle()
+    await chooseList(screen, 'Discord')
+    const settings = screen.getByRole('complementary', { name: SETTINGS })
+    expect(settings.element().textContent).not.toContain('Calculating…')
+    await chooseTarget(screen, 'Keenetic')
+    expect(settings.element().textContent).toContain('Calculating…')
   })
 
   it('asks once the draft settles and states each format against its bound', async () => {
@@ -409,6 +492,94 @@ describe('CreateProfile forecast', () => {
     expect(composition(screen)).toEqual(['Limit fixture', 'Discord'])
   })
 
+  it('uses guarded same-window navigation for a library link in the desktop app', async () => {
+    vi.stubGlobal('routevaneDesktop', {})
+    stubNetwork({
+      catalog: () => json({ lists: [], list_details: [], categories: [] }),
+    })
+    const screen = await renderComposer()
+    await settle()
+    const open = screen.getByRole('link', { name: 'Open lists' })
+    await expect.element(open).toHaveAttribute('href', '/lists')
+    await expect.element(open).not.toHaveAttribute('target')
+  })
+
+  it('lets an empty library recover on return and retains settings through another empty result', async () => {
+    const empty = { lists: [], list_details: [], categories: [] }
+    let catalog: unknown = empty
+    stubNetwork({ catalog: () => json(catalog) })
+    const screen = await renderComposer()
+    await settle()
+    const open = screen.getByRole('link', { name: 'Open lists' })
+    await expect.element(open).toHaveAttribute('href', '/lists')
+    await expect.element(open).toHaveAttribute('target', '_blank')
+    catalog = CATALOG_PAYLOAD
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    await chooseList(screen, 'Discord')
+    await chooseTarget(screen, 'Keenetic')
+    await screen.getByLabelText('Name').fill('Keep me')
+
+    catalog = empty
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    await expect.element(open).toBeVisible()
+    await expect.element(screen.getByText('Catalog is empty')).toBeVisible()
+    await expect
+      .element(screen.getByRole('button', { name: SUBMIT }))
+      .not.toBeInTheDocument()
+
+    catalog = CATALOG_PAYLOAD
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    await expect.element(screen.getByLabelText('Name')).toHaveValue('Keep me')
+    await expect
+      .element(screen.getByLabelText(TARGET_FIELD))
+      .toHaveTextContent('Keenetic')
+    expect(composition(screen)).toEqual([])
+  })
+
+  it('names a removed selection even behind a filter and forecasts only the surviving draft', async () => {
+    let catalog = CATALOG_PAYLOAD
+    const fetchMock = stubNetwork({ catalog: () => json(catalog) })
+    const screen = await renderComposer()
+    await settle()
+    await chooseList(screen, 'Discord')
+    await chooseList(screen, 'Limit fixture')
+    const search = screen.getByRole('searchbox', { name: 'Find a list' })
+    await search.fill('Limit')
+    await settle()
+
+    catalog = {
+      lists: ['limit-fixture'],
+      list_details: [CATALOG_PAYLOAD.list_details[1]!],
+      default_priority: ['limit-fixture'],
+      categories: [],
+    }
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    expect(JSON.parse(previewCalls(fetchMock).at(-1)!)).toMatchObject({
+      lists: ['limit-fixture'],
+      priority: ['limit-fixture'],
+    })
+    await expect
+      .element(screen.getByLabelText('Name'))
+      .toHaveValue('Limit fixture')
+    await expect.element(search).toHaveValue('Limit')
+    await expect
+      .element(
+        screen.getByText('Removed from this draft after the library changed'),
+      )
+      .toBeVisible()
+    await expect
+      .element(screen.getByText('Discord', { exact: true }))
+      .toBeVisible()
+    await search.fill('')
+    expect(composition(screen)).toEqual(['Limit fixture'])
+  })
+
   // Several clicks in a row are one question, and only the answer to the last
   // one is allowed to land.
   it('collapses a burst of edits into a single read', async () => {
@@ -486,6 +657,105 @@ describe('CreateProfile forecast', () => {
       .element(screen.getByLabelText(TARGET_FIELD))
       .toHaveTextContent('sing-box')
     await expect.element(submit).toBeEnabled()
+  })
+
+  it('explains which data is over budget when a small file would not publish', async () => {
+    stubNetwork({
+      preview: () =>
+        Promise.resolve(
+          json({
+            targets: [
+              {
+                target_id: 'keenetic',
+                maximum_rules: 1024,
+                projected_rules: 12,
+                fits: false,
+                capacity_limit: {
+                  kind: 'snapshot_bytes',
+                  projected: 4941195,
+                  maximum: 4194304,
+                },
+                per_list: [],
+              },
+            ],
+          }),
+        ),
+    })
+    const screen = await renderComposer()
+    await settle()
+    await chooseList(screen, 'Discord')
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    await chooseTarget(screen, 'Keenetic')
+    await expect
+      .element(screen.getByRole('button', { name: SUBMIT }))
+      .toBeDisabled()
+    await expect
+      .element(
+        screen.getByText(
+          '≈ 12 of 1,024 rules · Build data 4,941,195 bytes, limit 4,194,304',
+        ),
+      )
+      .toBeVisible()
+    await expect
+      .element(
+        screen.getByText('Remove some lists or split them across profiles.'),
+      )
+      .toBeVisible()
+  })
+
+  it('states the group limit even when the rules fit and offers another format', async () => {
+    const fetchMock = stubNetwork(
+      {
+        preview: () =>
+          Promise.resolve(
+            json({
+              targets: [
+                {
+                  target_id: 'keenetic-dns',
+                  maximum_rules: 38400,
+                  projected_rules: 428,
+                  fits: false,
+                  capacity_limit: {
+                    kind: 'groups',
+                    projected: 129,
+                    maximum: 128,
+                  },
+                  per_list: [],
+                },
+                FORECAST_PAYLOAD.targets[2],
+              ],
+            }),
+          ),
+      },
+      {
+        targets: [
+          target('keenetic-dns', 'Keenetic DNS', 'router'),
+          target('singbox', 'sing-box', 'app'),
+        ],
+      },
+    )
+    const screen = await renderComposer()
+    await settle()
+    await chooseList(screen, 'Discord')
+    await vi.advanceTimersByTimeAsync(600)
+    await settle()
+    await openTargets(screen)
+    const dns = screen.getByRole('option', { name: /^Keenetic DNS/ })
+    expect(dns.element().textContent).toContain('129 FQDN groups, limit 128')
+    await dns.click()
+    await expect
+      .element(
+        screen.getByText('≈ 428 of 38,400 rules · 129 FQDN groups, limit 128'),
+      )
+      .toBeVisible()
+    const submit = screen.getByRole('button', { name: SUBMIT })
+    await expect.element(submit).toBeDisabled()
+    await screen.getByRole('button', { name: 'Choose sing-box' }).click()
+    await expect.element(submit).toBeEnabled()
+    expect(JSON.parse(previewCalls(fetchMock)[0]!)).not.toHaveProperty(
+      'fqdn_group_prefix',
+    )
   })
 
   // A composition nothing has observed is the flagship case: a fresh install

@@ -709,6 +709,8 @@ func (s *PublicationService) DefaultPriority(ctx context.Context) ([]string, err
 // ids. A stale or missing id is a request error rather than an implicit
 // cleanup; removed rows may remain in storage for future catalog recovery.
 func (s *PublicationService) SetDefaultPriority(ctx context.Context, priority []string) error {
+	s.publicationMu.RLock()
+	defer s.publicationMu.RUnlock()
 	available := s.Lists()
 	if !validPriorityPermutation(priority, available) {
 		return fmt.Errorf("invalid default priority")

@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { localizedConsumers } from '@/shared/api/catalog'
 import { targetIcon } from '@/shared/lib/targetIcon'
-import { computed, nextTick, onMounted, useTemplateRef } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
 
 import RvComposerForm from '@/shared/ui/RvComposerForm.vue'
 import RvComposer from '@/shared/ui/RvComposer.vue'
 import { listIdentityLabels } from '@/entities/profile-composition/model/composition'
+import {
+  useCapacityLabel,
+  useListLimitLabel,
+} from '@/entities/profile-composition/model/forecast'
 import ListPicker from '@/entities/profile-composition/ui/ListPicker.vue'
 import { useCreateProfile } from '@/features/create-profile/model/useCreateProfile'
+import CheckProfiles from './CheckProfiles.vue'
 import { useLocale } from '@/shared/i18n/useLocale'
 import { usePageGuard } from '@/shared/model/usePageGuard'
 import type { ChoiceGroup } from '@/shared/ui/types'
@@ -26,6 +31,15 @@ const emit = defineEmits<{
 
 const { formatConsumers, formatNumber, t, tc, locale } = useLocale()
 const setup = useCreateProfile(props.initialList)
+const capacityLabel = useCapacityLabel()
+const listLimitLabel = useListLimitLabel()
+const checking = ref(false)
+const unconfirmed = computed(() => setup.flowState.value === 'unconfirmed')
+// Electron opens local links in this same window. Router navigation asks to
+// discard any settings left in a draft when its last list disappeared.
+const libraryLink = window.routevaneDesktop
+  ? { to: '/lists' }
+  : { href: '/lists', target: '_blank', rel: 'noopener' }
 usePageGuard(
   () => setup.flowState.value === 'creating',
   () => (setup.dirty.value ? t('create.unsaved') : ''),
@@ -42,18 +56,25 @@ const stageMessage = computed(() => {
 // What the draft would weigh in this format. A format that states no bound
 // says only the size; one that states a bound says the size against it.
 const forecastLabel = (targetID: string): string => {
+  if (!targetID) return ''
+  if (setup.forecastPending.value) return t('listPicker.rules.pending')
   const forecast = setup.forecastFor(targetID)
   if (forecast === null) return ''
   if (forecast.incompleteLists?.length) return t('forecast.partial.target')
-  return forecast.maximumRules === 0
-    ? tc('create.forecast.rules', forecast.projectedRules)
-    : t('create.forecast.of', {
-        m: formatNumber(forecast.maximumRules),
-        n: formatNumber(forecast.projectedRules),
-      })
+  const rules =
+    forecast.maximumRules === 0
+      ? tc('create.forecast.rules', forecast.projectedRules)
+      : t('create.forecast.of', {
+          m: formatNumber(forecast.maximumRules),
+          n: formatNumber(forecast.projectedRules),
+        })
+  return forecast.capacityLimit
+    ? `${rules} · ${capacityLabel(forecast.capacityLimit)}`
+    : rules
 }
 
 const overflowing = (targetID: string): boolean => {
+  if (setup.forecastPending.value) return false
   const forecast = setup.forecastFor(targetID)
   return !forecast?.incompleteLists?.length && forecast?.fits === false
 }
@@ -108,6 +129,8 @@ const chosenTarget = computed<string>({
 // there is none when there is not.
 const blockedBody = computed(() => {
   if (!setup.blocked.value) return ''
+  if (setup.selectedForecast.value?.capacityLimit?.kind === 'snapshot_bytes')
+    return t('forecast.capacity.reduce')
   return setup.suggestedTarget.value === null
     ? t('create.forecast.none')
     : t('create.forecast.suggest', {
@@ -124,6 +147,7 @@ onMounted(() => {
 // where the choice is made. The forecast already names the lists it could not
 // weigh for this format.
 const unbuildable = computed(() => {
+  if (setup.forecastPending.value) return ''
   const ids = setup.selectedForecast.value?.incompleteLists ?? []
   if (ids.length === 0) return ''
   const labels = listIdentityLabels(setup.lists.value)
@@ -149,7 +173,22 @@ const submit = async (): Promise<void> => {
   if (!setup.startable.value) return
   const created = await setup.create()
   if (created !== null) emit('created', created.profileID, created.targetID)
-  else await focusFirstProblem()
+  else if (setup.listLimit.value) {
+    await nextTick()
+    document.getElementById('create-selection-limit')?.focus()
+  } else if (unconfirmed.value || setup.flowState.value === 'failed') {
+    await nextTick()
+    document
+      .getElementById(unconfirmed.value ? 'create-check' : 'create-failed')
+      ?.focus()
+  } else await focusFirstProblem()
+}
+
+const resumeDraft = async (): Promise<void> => {
+  checking.value = false
+  setup.resumeDraft()
+  await nextTick()
+  document.getElementById('create-name')?.focus()
 }
 </script>
 
@@ -172,16 +211,33 @@ const submit = async (): Promise<void> => {
           >
         </template>
       </RvStateNotice>
+      <RvStateNotice
+        v-if="setup.removedSelections.value.length"
+        live
+        :title="t('create.selectionRemoved')"
+        tone="warning"
+      >
+        <p class="create__removed">
+          {{ setup.removedSelections.value.join(', ') }}
+        </p>
+        <template #action>
+          <RvButton size="compact" @click="setup.removedSelections.value = []">
+            {{ t('notify.close') }}
+          </RvButton>
+        </template>
+      </RvStateNotice>
+      <RvStateNotice
+        v-else-if="
+          setup.catalogState.value === 'ready' &&
+          setup.initialListMissing.value &&
+          !setup.resolvedListIDs.value.length
+        "
+        live
+        :title="t('create.listMissing')"
+        tone="warning"
+      />
     </header>
 
-    <RvStateNotice
-      v-if="
-        setup.initialListMissing.value && !setup.resolvedListIDs.value.length
-      "
-      live
-      :title="t('create.listMissing')"
-      tone="warning"
-    />
     <RvStateNotice
       v-if="setup.catalogState.value === 'loading'"
       live
@@ -207,7 +263,13 @@ const submit = async (): Promise<void> => {
       live
       :title="t('create.catalog.empty')"
       tone="warning"
-    />
+    >
+      <template #action>
+        <RvButton v-bind="libraryLink">
+          <RvIcon name="library" />{{ t('create.catalog.open') }}
+        </RvButton>
+      </template>
+    </RvStateNotice>
 
     <RvComposer v-else :settings-label="t('create.settings')">
       <section
@@ -223,9 +285,11 @@ const submit = async (): Promise<void> => {
             ref="picker"
             v-model="setup.composition.value"
             fill
+            :initial-list="props.initialList"
             :initial-priority="setup.defaultPriority.value"
             :categories="setup.categories.value"
             :disabled="setup.busy.value"
+            :list-limit-reached="!!setup.listLimit.value"
             :forecast="setup.selectedForecast.value"
             :forecast-failure="
               setup.forecastFailure.value
@@ -315,7 +379,38 @@ const submit = async (): Promise<void> => {
                what is missing. -->
           <template #status>
             <RvStateNotice
-              v-if="setup.blocked.value"
+              v-if="unconfirmed"
+              :title="t('create.unconfirmed')"
+              :body="t('create.unconfirmed.body')"
+              live
+              tone="warning"
+            />
+            <RvStateNotice
+              v-else-if="setup.listLimit.value"
+              id="create-selection-limit"
+              tabindex="-1"
+              :title="listLimitLabel(setup.listLimit.value)"
+              :body="t('forecast.capacity.reduce')"
+              live
+              tone="warning"
+            >
+              <template v-if="setup.refreshForLimit.value" #action>
+                <RvButton size="compact" @click="setup.catalogRefresh.retry">
+                  {{ t('profile.priority.refresh') }}
+                </RvButton>
+              </template>
+            </RvStateNotice>
+            <RvStateNotice
+              v-else-if="setup.flowState.value === 'failed'"
+              id="create-failed"
+              tabindex="-1"
+              :body="t('create.failed.body')"
+              live
+              :title="t('create.failed')"
+              tone="failed"
+            />
+            <RvStateNotice
+              v-if="setup.blocked.value && !unconfirmed"
               :body="blockedBody"
               class="create__blocked"
               live
@@ -343,7 +438,7 @@ const submit = async (): Promise<void> => {
             <!-- Said beside the act, because it is what the act will do: the
                  profile is stored and this file waits. Creating stays open. -->
             <RvStatus
-              v-if="unbuildable !== ''"
+              v-if="unbuildable !== '' && !unconfirmed"
               class="create__consequence"
               role="status"
               tone="warning"
@@ -359,6 +454,15 @@ const submit = async (): Promise<void> => {
           </template>
           <template #actions>
             <RvButton
+              v-if="unconfirmed"
+              id="create-check"
+              block
+              variant="primary"
+              @click="checking = true"
+              >{{ t('create.check') }}</RvButton
+            >
+            <RvButton
+              v-else
               block
               :disabled="!setup.startable.value"
               :loading="setup.busy.value"
@@ -367,17 +471,27 @@ const submit = async (): Promise<void> => {
             >
               {{ setup.busy.value ? stageMessage : t('create.submit') }}
             </RvButton>
+            <p
+              v-if="
+                !setup.blocked.value &&
+                !setup.listLimit.value &&
+                !unbuildable &&
+                !unconfirmed &&
+                setup.targets.value.length
+              "
+              class="create__effect"
+            >
+              {{ t('create.effect') }}
+            </p>
           </template>
         </RvComposerForm>
       </template>
     </RvComposer>
 
-    <RvStateNotice
-      v-if="setup.flowState.value === 'failed'"
-      :body="t('create.failed.body')"
-      live
-      :title="t('create.failed')"
-      tone="failed"
+    <CheckProfiles
+      v-if="unconfirmed"
+      v-model:open="checking"
+      @missing="resumeDraft"
     />
   </section>
 </template>
@@ -417,6 +531,12 @@ const submit = async (): Promise<void> => {
   gap: var(--rv-space-3);
 }
 
+.create__removed {
+  max-height: 6lh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .create__lists {
   min-width: 0;
   margin: 0;
@@ -439,11 +559,15 @@ const submit = async (): Promise<void> => {
 /* The projected size sits under the field in the same register as the rest of
    the small print: it is a fact about the chosen format, not an alert. The
    refusal beside the create button is what carries the warning colour. */
-.create__forecast {
-  padding-top: var(--rv-space-2);
+.create__forecast,
+.create__effect {
   color: var(--rv-color-ink-tertiary);
   font-size: var(--rv-text-meta);
   font-variant-numeric: tabular-nums;
+}
+
+.create__forecast {
+  padding-top: var(--rv-space-2);
 }
 
 /* The refusal explains the disabled control beneath it, so it takes the

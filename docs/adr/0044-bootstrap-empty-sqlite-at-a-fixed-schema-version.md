@@ -83,3 +83,21 @@ fresh-open and historical-replay comparison.
 Startup and test time budgets remain unchanged. Performance measurements and
 the complete race suite determine whether the initialization improvement is
 sufficient; the checkpoint's existence alone is not that evidence.
+
+## Schema 26 and profile overrides
+
+[ADR 0062](0062-mixed-custom-lists.md) allows a profile to override 64 domains
+per list. With 253 ASCII characters per name, a compact JSON array takes
+16,385 bytes including quotes, commas and brackets. Schema 25 capped that row
+at 16,384 characters, so a valid profile could pass preview and fail on save
+or import.
+
+Migration 26 rebuilds only `profile_list_domains` and raises the upper bound
+to 16,385. It copies each row unchanged, including empty arrays that clear a
+list's static domains for this profile while keeping dynamic observations.
+The schema-15 checkpoint stays fixed.
+
+Before upgrading, stop Routevane and
+[back up the data directory](../installation.md#update-and-back-up).
+Routevane 0.4.4 refuses schema 26. To return to 0.4.4, stop the newer version
+and restore the backup with the previous executable and its matching catalog.

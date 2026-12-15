@@ -653,3 +653,132 @@ test('profile rows navigate from their cells while menus and links keep their ac
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(origin + '/profiles/' + profileId)
 })
+
+test('Back shows active profiles when the archive emptied while away', async ({
+  page,
+  origin,
+}) => {
+  const { profileId } = await buildProfile(page, origin)
+  const change = async (action: 'archive' | 'restore') => {
+    const response = await page.request.post(
+      `${origin}/v1/profiles/${profileId}/${action}`,
+      { data: {}, headers: mutationHeaders(origin) },
+    )
+    expect(response.ok()).toBe(true)
+  }
+  await change('archive')
+  await page.goto(origin)
+  const archive = page.getByRole('button', { name: 'Archive 1', exact: true })
+  await archive.click()
+  const profile = linkTo(page, `/profiles/${profileId}`)
+  await profile.click()
+  await expect(page.getByText('This profile is archived')).toBeVisible()
+  await change('restore')
+  await page.goBack()
+  await expect(profile).toBeVisible()
+  await expect(archive).toHaveCount(0)
+})
+
+test('Back returns to a profile on the next page, ordinary navigation opens a fresh shelf', async ({
+  page,
+  origin,
+}) => {
+  const name = 'Return to this profile'
+  const create = async (title: string) => {
+    const result = await page.request.post(`${origin}/v1/profiles`, {
+      data: { lists: ['youtube'], name: title },
+      headers: mutationHeaders(origin),
+    })
+    expect(result.status()).toBe(201)
+  }
+  await create(name)
+  for (let item = 1; item <= 10; item++) await create(`Newer profile ${item}`)
+  // Shorten the first page only. Its last real ID is still the service's
+  // cursor, so the continuation and the detail are both real reads.
+  await page.route('**/v1/profile-shelf/active', async (route) => {
+    const response = await route.fetch()
+    const data = (await response.json()) as { profiles: { id: string }[] }
+    const profiles = data.profiles.slice(0, 10)
+    await route.fulfill({
+      response,
+      json: { ...data, profiles, next: profiles[9]!.id },
+    })
+  })
+  await page.setViewportSize({ height: 640, width: 1280 })
+  await page.goto(origin)
+  const link = page.getByRole('link', { exact: true, name })
+  const more = page.getByRole('button', { exact: true, name: 'Load more' })
+  const detail = page.getByRole('heading', { level: 1, name })
+  await more.click()
+  await link.scrollIntoViewIfNeeded()
+  const top = await link.evaluate((el) => el.getBoundingClientRect().top)
+  await link.focus()
+  await page.keyboard.press('Enter')
+  await expect(detail).toBeVisible()
+
+  await create('Freshly added profile')
+  await page.goBack()
+  await expect(
+    page.getByRole('link', { name: 'Freshly added profile' }),
+  ).toBeVisible()
+  await expect(link).toBeFocused()
+  await expect(link).toBeInViewport()
+  const restored = await link.evaluate((el) => el.getBoundingClientRect().top)
+  expect(Math.abs(restored - top)).toBeLessThan(2)
+
+  await link.click()
+  await expect(detail).toBeVisible()
+  await page
+    .getByRole('navigation', { name: 'Sections', exact: true })
+    .getByRole('link', { name: 'Profiles', exact: true })
+    .click()
+  await expect(more).toBeVisible()
+  await expect(link).toHaveCount(0)
+})
+
+test('long profile and list names keep the status and row actions in reach', async ({
+  page,
+  origin,
+}) => {
+  const name = 'Ш'.repeat(120)
+  const title = 'W'.repeat(120)
+  const headers = mutationHeaders(origin)
+  const list = await page.request.post(`${origin}/v1/lists`, {
+    data: { domains: ['shelf.example'], title },
+    headers,
+  })
+  expect(list.status()).toBe(201)
+  const { list: created } = (await list.json()) as { list: { id: string } }
+  const profile = await page.request.post(`${origin}/v1/profiles`, {
+    data: { lists: [created.id], name },
+    headers,
+  })
+  expect(profile.status()).toBe(201)
+
+  const link = page.getByRole('link', { exact: true, name })
+  const row = page.getByRole('row').filter({ has: link })
+  const actions = row.getByRole('button', {
+    exact: true,
+    name: `Actions for profile ${name}`,
+  })
+  for (const width of [1366, 320]) {
+    await page.setViewportSize({ height: 900, width })
+    await page.goto(origin)
+    await expect(row.getByText(title, { exact: true })).toBeVisible()
+    await expect(row.getByText('No published file')).toBeVisible()
+    // The document can fit while the table pushes every row's menu off screen.
+    const frame = page.getByTestId('rv-profiles-scroll')
+    expect(
+      await frame.evaluate((box) => box.scrollWidth - box.clientWidth),
+      `profile shelf at ${width}px`,
+    ).toBe(0)
+    await link.focus()
+    await page.keyboard.press('Tab')
+    await expect(actions).toBeFocused()
+    await expect(actions).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Enter')
+    await expect(menuPanel(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(actions).toBeFocused()
+  }
+})

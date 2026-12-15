@@ -228,12 +228,8 @@ export const requestFile = async <T>(
   read: (response: Response) => Promise<T>,
 ): Promise<T> => {
   const response = await request(path, init)
-  if (!response.ok) {
-    throw new RoutevaneAPIError(
-      readError(await refusalPayload(response)) ?? 'Операция не выполнена.',
-      response.status,
-    )
-  }
+  if (!response.ok)
+    throw refusal(await refusalPayload(response), response.status)
   return read(response)
 }
 

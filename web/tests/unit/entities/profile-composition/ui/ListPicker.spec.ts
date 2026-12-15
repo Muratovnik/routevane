@@ -60,6 +60,8 @@ const PICKER_PROPS = {
   categories: CATEGORIES,
   disabled: false,
   forecast: null as TargetForecast | null,
+  forecastPending: false,
+  initialSelectedOnly: false,
   lists: LISTS as ListDetail[],
   modelValue: EMPTY_COMPOSITION,
 }
@@ -530,6 +532,28 @@ describe('ListPicker', () => {
     expect(chosenCount(screen)).toBe(2)
   })
 
+  it.each([
+    { initialSelectedOnly: false, visible: ['Steam', 'Telegram', 'YouTube'] },
+    { initialSelectedOnly: true, visible: ['Steam', 'Telegram'] },
+  ])(
+    'retires only vanished filters on refresh (selected only: $initialSelectedOnly)',
+    async ({ initialSelectedOnly, visible }) => {
+      const screen = await renderPicker({
+        initialSelectedOnly,
+        modelValue: { ...EMPTY_COMPOSITION, lists: ['telegram', 'steam'] },
+      })
+      await screen.getByLabelText(FIND_A_LIST).fill('e')
+      await screen.getByRole('button', { name: /^Communication/ }).click()
+      expect(rowNames(screen)).toEqual(['Telegram'])
+      await screen.rerender({
+        categories: CATEGORIES.filter(({ id }) => id !== 'communication'),
+      })
+      expect(rowNames(screen).sort()).toEqual(visible)
+      await expect.element(screen.getByLabelText(FIND_A_LIST)).toHaveValue('e')
+      expect(screen.emitted('update:modelValue')).toBeUndefined()
+    },
+  )
+
   it('filters by category and exposes a separate live category reference', async () => {
     const screen = await renderPicker()
 
@@ -750,6 +774,19 @@ describe('ListPicker', () => {
       .toBeVisible()
 
     await screen.rerender({
+      forecastPending: true,
+      modelValue: { ...EMPTY_COMPOSITION, lists: ['telegram'] },
+    })
+    await expect
+      .element(screen.getByRole('cell', { name: '≈ 3 rules' }))
+      .not.toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('cell', { name: 'Calculating…' }))
+      .toBeVisible()
+
+    await screen.rerender({
+      forecastPending: false,
+      modelValue: { ...EMPTY_COMPOSITION, lists: ['discord', 'telegram'] },
       forecast: { ...baseForecast, overlaps: { items: [], truncated: false } },
     })
     await expect

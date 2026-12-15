@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/Muratovnik/routevane/internal/application"
@@ -15,10 +16,24 @@ import (
 func (s *Store) DeviceUses(ctx context.Context) (map[string][]application.DeviceUse, error) {
 	ctx, cancel := bounded(ctx)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT o.device_id, p.id, p.name, o.id, o.target_id, p.archived_at_ns<>0
+	return readDeviceUses(ctx, s.db, nil)
+}
+
+func readDeviceUses(ctx context.Context, queryer profileQueryer, pageIDs []string) (map[string][]application.DeviceUse, error) {
+	query := `SELECT o.device_id, p.id, p.name, o.id, o.target_id, p.archived_at_ns<>0
 	FROM outputs AS o JOIN profiles AS p ON p.id=o.profile_id
-	WHERE o.device_id IS NOT NULL AND o.removed_at_ns=0 AND p.deleted_at_ns=0
-	ORDER BY o.device_id ASC, p.archived_at_ns<>0 ASC, p.name ASC, p.id ASC, o.target_id ASC, o.id ASC`)
+	WHERE o.device_id IS NOT NULL AND o.removed_at_ns=0 AND p.deleted_at_ns=0`
+	var args []any
+	if pageIDs != nil {
+		ids, err := json.Marshal(pageIDs)
+		if err != nil {
+			return nil, err
+		}
+		query += ` AND o.device_id IN (SELECT value FROM json_each(?))`
+		args = append(args, string(ids))
+	}
+	query += ` ORDER BY o.device_id ASC, p.archived_at_ns<>0 ASC, p.name ASC, p.id ASC, o.target_id ASC, o.id ASC`
+	rows, err := queryer.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list device uses: %w", err)
 	}

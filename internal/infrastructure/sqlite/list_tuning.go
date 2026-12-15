@@ -23,17 +23,13 @@ func finishRows(rows *sql.Rows, operation string) error {
 	return nil
 }
 
-// tuningLimit bounds each registry read the same way the library read is
-// bounded: the transport carries no pagination, so the bound lives here.
-//
-// verdictLimit is the verdict read's own bound. One list may stand behind
-// 2048 destination verdicts, so a bound shared with the other two reads would
-// be reached by a single tuned list and would silently drop the second
-// list's stored decisions on load — the one failure a registry read must
-// not have.
+// Registry reads ask for one extra row and fail rather than silently dropping
+// a stored choice. Disabled sources have a separate bound sized for the whole
+// catalog; the smaller legacy tuning bound applies only to custom feeds.
 const (
-	tuningLimit  = 2048
-	verdictLimit = 16384
+	tuningLimit         = 2048
+	verdictLimit        = application.LibraryVerdictLimit
+	disabledSourceLimit = application.LibraryDisabledSourceLimit
 )
 
 func validCustomSource(source application.CustomSource) bool {
@@ -64,10 +60,21 @@ func (s *Store) SetSourceDisabled(ctx context.Context, listID, sourceID string, 
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	if disabled {
-		if _, err := s.db.ExecContext(ctx,
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin source override: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO list_disabled_sources(list_id,source_id) VALUES(?,?)
 ON CONFLICT(list_id,source_id) DO NOTHING`, listID, sourceID); err != nil {
 			return fmt.Errorf("disable source: %w", err)
+		}
+		if err := checkLibraryCapacity(ctx, tx, "disabled_sources", disabledSourceLimit, `SELECT count(*) FROM list_disabled_sources`); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit source override: %w", err)
 		}
 		return nil
 	}
@@ -172,6 +179,14 @@ ON CONFLICT(list_id,domain) DO UPDATE SET verdict=excluded.verdict`,
 				return fmt.Errorf("write destination verdict: %w", err)
 			}
 		}
+		if verdict != application.DomainVerdictAuto {
+			if err := checkLibraryCapacity(ctx, tx, "list_verdicts", application.ListVerdictLimit, `SELECT count(*) FROM list_domain_verdicts WHERE list_id=?`, listID); err != nil {
+				return err
+			}
+			if err := checkLibraryCapacity(ctx, tx, "verdicts", verdictLimit, `SELECT count(*) FROM list_domain_verdicts`); err != nil {
+				return err
+			}
+		}
 		return nil
 	}()
 	if failed != nil {
@@ -195,11 +210,16 @@ func (s *Store) ListTunings(ctx context.Context) (map[string]application.ListTun
 	}
 
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT list_id,source_id FROM list_disabled_sources ORDER BY list_id,source_id LIMIT ?`, tuningLimit)
+		`SELECT list_id,source_id FROM list_disabled_sources ORDER BY list_id,source_id LIMIT ?`, disabledSourceLimit+1)
 	if err != nil {
 		return nil, fmt.Errorf("read disabled sources: %w", err)
 	}
+	count := 0
 	for rows.Next() {
+		count++
+		if count > disabledSourceLimit {
+			return nil, closeRowsWith(rows, fmt.Errorf("stored disabled sources exceed their bound"))
+		}
 		var listID, sourceID string
 		if err := rows.Scan(&listID, &sourceID); err != nil {
 			return nil, closeRowsWith(rows, fmt.Errorf("read disabled sources: %w", err))
@@ -213,11 +233,16 @@ func (s *Store) ListTunings(ctx context.Context) (map[string]application.ListTun
 	}
 
 	rows, err = s.db.QueryContext(ctx,
-		`SELECT id,list_id,url,format,created_at_ns,updated_at_ns FROM custom_sources ORDER BY id LIMIT ?`, tuningLimit)
+		`SELECT id,list_id,url,format,created_at_ns,updated_at_ns FROM custom_sources ORDER BY id LIMIT ?`, tuningLimit+1)
 	if err != nil {
 		return nil, fmt.Errorf("read custom sources: %w", err)
 	}
+	count = 0
 	for rows.Next() {
+		count++
+		if count > tuningLimit {
+			return nil, closeRowsWith(rows, fmt.Errorf("stored custom sources exceed their bound"))
+		}
 		var source application.CustomSource
 		var format string
 		var created, updated int64
@@ -241,11 +266,16 @@ func (s *Store) ListTunings(ctx context.Context) (map[string]application.ListTun
 	// network — so the value is read as one string and classified above this
 	// layer, where the rule kinds live.
 	rows, err = s.db.QueryContext(ctx,
-		`SELECT list_id,domain,verdict FROM list_domain_verdicts ORDER BY list_id,domain LIMIT ?`, verdictLimit)
+		`SELECT list_id,domain,verdict FROM list_domain_verdicts ORDER BY list_id,domain LIMIT ?`, verdictLimit+1)
 	if err != nil {
 		return nil, fmt.Errorf("read destination verdicts: %w", err)
 	}
+	count = 0
 	for rows.Next() {
+		count++
+		if count > verdictLimit {
+			return nil, closeRowsWith(rows, fmt.Errorf("stored destination verdicts exceed their bound"))
+		}
 		var listID, value, verdict string
 		if err := rows.Scan(&listID, &value, &verdict); err != nil {
 			return nil, closeRowsWith(rows, fmt.Errorf("read destination verdicts: %w", err))

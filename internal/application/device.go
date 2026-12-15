@@ -121,6 +121,19 @@ type DeviceUse struct {
 	Archived    bool   `json:"archived"`
 }
 
+// DevicePage pairs registrations with their bindings from one store snapshot.
+// The last returned ID marks a continuation only when more rows exist.
+type DevicePage struct {
+	Devices    []Device
+	Uses       map[string][]DeviceUse
+	NextCursor string
+}
+
+type DeviceCardPage struct {
+	Devices    []DeviceCard
+	NextCursor string
+}
+
 // DeviceRepository is the stored side of the registry. A device is editable and
 // removable: unlike a published artifact it promises nothing to anyone, and an
 // operator who replaced their router should not be stuck with its entry.
@@ -128,6 +141,7 @@ type DeviceRepository interface {
 	CreateDevice(context.Context, Device) error
 	Device(context.Context, string) (Device, error)
 	Devices(context.Context) ([]Device, error)
+	DevicePage(ctx context.Context, afterID string) (DevicePage, error)
 	UpdateDevice(context.Context, Device) error
 	DeleteDevice(context.Context, string) error
 	// DeviceUses returns, in one read, the formats bound to each connection,
@@ -398,7 +412,8 @@ func (s *DeviceService) UpdateDevice(ctx context.Context, id, name, address, acc
 	return current, nil
 }
 
-// DeviceCards lists every registered device with its catalog identity resolved.
+// DeviceCards lists every registered device. Matching an existing binding
+// during cleanup must include connections beyond the first screenful.
 func (s *DeviceService) DeviceCards(ctx context.Context) ([]DeviceCard, error) {
 	devices, err := s.config.Store.Devices(ctx)
 	if err != nil {
@@ -408,6 +423,22 @@ func (s *DeviceService) DeviceCards(ctx context.Context) ([]DeviceCard, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.cards(devices, uses), nil
+}
+
+// DeviceCardsPage lists a stable slice of the registry for a browser.
+func (s *DeviceService) DeviceCardsPage(ctx context.Context, afterID string) (DeviceCardPage, error) {
+	if afterID != "" && !isHexID(afterID) {
+		return DeviceCardPage{}, ErrNotFound
+	}
+	page, err := s.config.Store.DevicePage(ctx, afterID)
+	if err != nil {
+		return DeviceCardPage{}, err
+	}
+	return DeviceCardPage{Devices: s.cards(page.Devices, page.Uses), NextCursor: page.NextCursor}, nil
+}
+
+func (s *DeviceService) cards(devices []Device, uses map[string][]DeviceUse) []DeviceCard {
 	titles := make(map[string]string, 8)
 	for _, target := range s.config.Targets() {
 		titles[target.ID] = target.Title
@@ -426,7 +457,7 @@ func (s *DeviceService) DeviceCards(ctx context.Context) ([]DeviceCard, error) {
 		}
 		cards = append(cards, DeviceCard{Device: device, TargetTitle: title, Deployable: known && s.config.Deployable(device.TargetID), UsedBy: usedBy})
 	}
-	return cards, nil
+	return cards
 }
 
 // ForgetDevice removes the entry and the credential it may hold. The credential

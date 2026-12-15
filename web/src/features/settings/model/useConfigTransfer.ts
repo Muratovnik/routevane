@@ -3,25 +3,30 @@ import { computed, ref } from 'vue'
 import {
   applyConfigTransfer,
   configTransferMaximumFileBytes,
+  configTransferLimit,
   downloadConfigTransfer,
   parseConfigTransferDocument,
   previewConfigTransfer,
   type ConfigTransferApplyResult,
   type ConfigTransferDocument,
   type ConfigTransferPreview,
+  type ConfigTransferLimit,
 } from '@/shared/api/configTransfer'
+import { RoutevaneAPIError } from '@/shared/api/http'
 
 const maximumFileBytes = configTransferMaximumFileBytes
 
 type TransferState = 'idle' | 'reading' | 'previewing' | 'ready' | 'failed'
 
-type DownloadState = 'idle' | 'downloading' | 'failed'
+type DownloadState =
+  'idle' | 'downloading' | 'failed' | 'sourceMissing' | 'limitExceeded'
 type ApplyState = 'idle' | 'applying' | 'failed'
 type TransferFailure = 'fileType' | 'fileSize' | 'fileRead' | 'preview' | ''
 
 export const useConfigTransfer = () => {
   const state = ref<TransferState>('idle')
   const downloadState = ref<DownloadState>('idle')
+  const downloadLimit = ref<ConfigTransferLimit | null>(null)
   const applyState = ref<ApplyState>('idle')
   const document = ref<ConfigTransferDocument | null>(null)
   const fileName = ref('')
@@ -157,13 +162,25 @@ export const useConfigTransfer = () => {
 
   const download = async (): Promise<boolean> => {
     if (downloadState.value === 'downloading') return false
+    downloadLimit.value = null
     downloadState.value = 'downloading'
     try {
       await downloadConfigTransfer()
       downloadState.value = 'idle'
       return true
-    } catch {
-      downloadState.value = 'failed'
+    } catch (reason) {
+      downloadLimit.value = configTransferLimit(reason)
+      if (downloadLimit.value !== null) {
+        downloadState.value = 'limitExceeded'
+      } else if (
+        reason instanceof RoutevaneAPIError &&
+        reason.status === 422 &&
+        reason.code === 'config_transfer_source_missing'
+      ) {
+        downloadState.value = 'sourceMissing'
+      } else {
+        downloadState.value = 'failed'
+      }
       return false
     }
   }
@@ -176,6 +193,7 @@ export const useConfigTransfer = () => {
     choose,
     document,
     download,
+    downloadLimit,
     downloadState,
     fileName,
     failure,

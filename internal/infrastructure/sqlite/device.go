@@ -9,9 +9,7 @@ import (
 	"github.com/Muratovnik/routevane/internal/application"
 )
 
-// deviceLimit bounds the registry read. The transport rejects query
-// parameters, so the bound lives here rather than in the request.
-const deviceLimit = 200
+const devicePageSize = 200
 
 const deviceColumns = `SELECT id,target_id,name,address,account,interface,auto_deliver,credential_stored,created_at_ns,updated_at_ns,credential_kind`
 
@@ -63,7 +61,64 @@ func (s *Store) Device(ctx context.Context, id string) (application.Device, erro
 func (s *Store) Devices(ctx context.Context) ([]application.Device, error) {
 	ctx, cancel := bounded(ctx)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, deviceColumns+` FROM devices ORDER BY created_at_ns ASC, id ASC LIMIT ?`, deviceLimit)
+	return scanDevices(ctx, s.db, deviceColumns+` FROM devices ORDER BY created_at_ns ASC, id ASC`)
+}
+
+// DevicePage keeps the original oldest-first order. The ID breaks ties for
+// registrations sharing a timestamp, such as rows restored in one transfer.
+// A forgotten cursor no longer names a position. Refuse it so the reader can
+// restart without mistaking a repeated first page for a complete registry.
+func (s *Store) DevicePage(ctx context.Context, afterID string) (application.DevicePage, error) {
+	if afterID != "" && !validID(afterID) {
+		return application.DevicePage{}, application.ErrNotFound
+	}
+	ctx, cancel := bounded(ctx)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return application.DevicePage{}, fmt.Errorf("begin device page: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	query := deviceColumns + ` FROM devices`
+	var args []any
+	if afterID != "" {
+		var created int64
+		err := tx.QueryRowContext(ctx, `SELECT created_at_ns FROM devices WHERE id=?`, afterID).Scan(&created)
+		if errors.Is(err, sql.ErrNoRows) {
+			return application.DevicePage{}, application.ErrNotFound
+		}
+		if err != nil {
+			return application.DevicePage{}, fmt.Errorf("read device cursor: %w", err)
+		}
+		query += ` WHERE (created_at_ns,id) > (?,?)`
+		args = append(args, created, afterID)
+	}
+	query += ` ORDER BY created_at_ns ASC, id ASC LIMIT ?`
+	rows, err := scanDevices(ctx, tx, query, append(args, devicePageSize+1)...)
+	if err != nil {
+		return application.DevicePage{}, err
+	}
+	page := application.DevicePage{Devices: rows}
+	if len(rows) > devicePageSize {
+		page.Devices = rows[:devicePageSize]
+		page.NextCursor = rows[devicePageSize-1].ID
+	}
+	ids := make([]string, len(page.Devices))
+	for i, device := range page.Devices {
+		ids[i] = device.ID
+	}
+	page.Uses, err = readDeviceUses(ctx, tx, ids)
+	if err != nil {
+		return application.DevicePage{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return application.DevicePage{}, fmt.Errorf("commit device page: %w", err)
+	}
+	return page, nil
+}
+
+func scanDevices(ctx context.Context, queryer profileQueryer, query string, args ...any) ([]application.Device, error) {
+	rows, err := queryer.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list devices: %w", err)
 	}

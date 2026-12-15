@@ -22,6 +22,9 @@ const transferCodePrefix = "config_transfer_"
 
 const (
 	ConfigTransferVersion = "config-transfer-v1.4"
+	// Stored choices that older readers reject or change have their own wire
+	// version. Ordinary exports keep v1.4 for compatibility.
+	configTransferLibraryVersion = "config-transfer-v1.5"
 	// configTransferServiceVersion is the last version that named a list a
 	// list and a profile a route (ADR 0039). It is still imported.
 	configTransferServiceVersion        = "config-transfer-v1.3"
@@ -31,7 +34,8 @@ const (
 	configTransferLegacyVersion         = "config-transfer-v1.0"
 	// ConfigTransferMaxBytes covers the current bounded product maximum with
 	// headroom: 200 profiles can each carry at most 512 253-byte local domains,
-	// while the other largest collections are 16,384 membership/verdict rows,
+	// while the other largest collections are 16,384 memberships and verdicts
+	// each, bounded disabled-source references,
 	// 128 custom lists with 1024 destinations each, 200 devices, and 800 outputs.
 	// Preview, apply, export, and the browser all use this one limit.
 	ConfigTransferMaxBytes = 96 << 20
@@ -39,6 +43,12 @@ const (
 	maxTransferDevices     = 200
 	maxTransferOutputs     = 800
 	maxTransferRows        = 16_384 // memberships plus include/exclude verdict rows
+	// Earlier readers admitted these files but could not restore all rows or
+	// store the largest legal domain override. New exports must name v1.5.
+	legacyTransferDisabledLimit  = 2048
+	legacyTransferRemovalLimit   = 1024
+	legacyTransferDomainBytes    = 16_384
+	legacyTransferSourcesPerList = 64
 )
 
 // TransferError is safe to expose at the local HTTP boundary. Detail is
@@ -510,9 +520,13 @@ func (s *PublicationService) ExportConfigTransfer(ctx context.Context) ([]byte, 
 		return nil, fmt.Errorf("export configuration: %w", err)
 	}
 	doc.Version = ConfigTransferVersion
-	s.prepareTransferExport(&doc)
+	needsCurrentProfileReader := s.prepareTransferExport(&doc)
 	omitCustomSources(&doc)
 	canonicalizeTransferReferences(&doc)
+	doc.Version = transferExportVersion(doc)
+	if needsCurrentProfileReader {
+		doc.Version = configTransferLibraryVersion
+	}
 	if err := s.validateTransferShape(&doc, nil); err != nil {
 		return nil, err
 	}
@@ -688,7 +702,7 @@ func (s *PublicationService) validateTransfer(payload []byte, validateDevice fun
 		return ConfigTransferDocument{}, transferError("invalid_json", "version")
 	}
 	_, hasOmissionMetadata := top["omitted_custom_sources"]
-	if version != ConfigTransferVersion && version != configTransferServiceVersion && version != configTransferOmissionVersion && version != configTransferLegacyOmissionVersion && version != configTransferLegacyVersion {
+	if version != ConfigTransferVersion && version != configTransferLibraryVersion && version != configTransferServiceVersion && version != configTransferOmissionVersion && version != configTransferLegacyOmissionVersion && version != configTransferLegacyVersion {
 		return ConfigTransferDocument{}, transferError("unsupported_version", "version")
 	}
 	if version == configTransferLegacyVersion && hasOmissionMetadata {
@@ -762,7 +776,38 @@ func omitCustomSources(d *ConfigTransferDocument) {
 // library-wide default order. Versions before v1.3 omit it and fall back to
 // canonical catalog order.
 func carriesDefaultPriority(version string) bool {
-	return version == ConfigTransferVersion || version == configTransferPriorityVersion
+	return version == ConfigTransferVersion || version == configTransferLibraryVersion || version == configTransferPriorityVersion
+}
+
+// transferExportVersion selects the oldest wire contract that can express all
+// of these stored choices. No value is omitted to fit an older reader.
+func transferExportVersion(d ConfigTransferDocument) string {
+	if len(d.Removals) > legacyTransferRemovalLimit {
+		return configTransferLibraryVersion
+	}
+	for _, profile := range d.Profiles {
+		for _, domains := range profile.ListDomains {
+			// A string slice always has a JSON encoding. Count that encoding,
+			// including delimiters, rather than the domain text alone.
+			encoded, _ := json.Marshal(domains)
+			if len(encoded) > legacyTransferDomainBytes {
+				return configTransferLibraryVersion
+			}
+		}
+	}
+	rows := len(d.Memberships)
+	disabled := 0
+	for _, tuning := range d.Tunings {
+		disabled += len(tuning.DisabledSources)
+		if len(tuning.DisabledSources) > legacyTransferSourcesPerList || disabled > legacyTransferDisabledLimit {
+			return configTransferLibraryVersion
+		}
+		rows += len(tuning.Includes) + len(tuning.Excludes)
+	}
+	if rows > maxTransferRows {
+		return configTransferLibraryVersion
+	}
+	return ConfigTransferVersion
 }
 
 // retiredField reconciles a value with the field name this format used before
@@ -1000,7 +1045,7 @@ func canonicalizeTransferReferences(d *ConfigTransferDocument) {
 // overrides, which must survive a transfer if their list still exists. Only
 // references to deleted lists are discarded; explicit composition references
 // are validated later rather than silently changing the author's selection.
-func (s *PublicationService) prepareTransferExport(d *ConfigTransferDocument) {
+func (s *PublicationService) prepareTransferExport(d *ConfigTransferDocument) bool {
 	lists := make(map[string]bool, len(s.config.Definitions)+len(d.CustomLists))
 	for id := range s.config.Definitions {
 		lists[id] = true
@@ -1017,12 +1062,14 @@ func (s *PublicationService) prepareTransferExport(d *ConfigTransferDocument) {
 	}
 	lists, categories, members := s.transferCompositionCatalog(*d, lists, categories)
 	known := slices.Sorted(maps.Keys(lists))
+	needsCurrentProfileReader := false
 	for i := range d.Profiles {
 		profile := &d.Profiles[i]
 		profile.Priority = filterKnownPriority(profile.Priority, known)
 		profile.Exclusions = filterKnownPriority(profile.Exclusions, known)
 		profile.ListDomains = maps.Clone(profile.ListDomains)
 		maps.DeleteFunc(profile.ListDomains, func(id string, _ []string) bool { return !lists[id] })
+		needsCurrentProfileReader = needsCurrentProfileReader || transferProfileNeedsCurrentReader(*profile, lists, members)
 	}
 	for i := range d.Outputs {
 		d.Outputs[i].FQDNRejectLists = filterKnownPriority(d.Outputs[i].FQDNRejectLists, known)
@@ -1039,6 +1086,38 @@ func (s *PublicationService) prepareTransferExport(d *ConfigTransferDocument) {
 	}
 	portable := slices.DeleteFunc(known, func(id string) bool { _, local := s.config.LocalListIDs[id]; return local })
 	d.Settings.DefaultPriority = mergePriority(d.Settings.DefaultPriority, mergePriority(grouped, portable))
+	return needsCurrentProfileReader
+}
+
+// Older importers materialized every live member into stored priority and
+// refused dormant overrides or empty categories. Compare against the exported
+// snapshot before replacing IDs, so its version does not depend on newer edits.
+func transferProfileNeedsCurrentReader(profile TransferProfile, lists map[string]bool, members map[string]map[string]MembershipState) bool {
+	resolved := make(map[string]bool, len(profile.Lists))
+	for _, id := range profile.Lists {
+		if lists[id] {
+			resolved[id] = true
+		}
+	}
+	for _, category := range profile.Categories {
+		for id, state := range members[category] {
+			if state == MembershipAdded && lists[id] {
+				resolved[id] = true
+			}
+		}
+	}
+	for _, id := range profile.Exclusions {
+		delete(resolved, id)
+	}
+	if len(resolved) == 0 || !validPriorityPermutation(profile.Priority, slices.Sorted(maps.Keys(resolved))) {
+		return true
+	}
+	for id := range profile.ListDomains {
+		if !resolved[id] {
+			return true
+		}
+	}
+	return false
 }
 
 func nilSlices(d *ConfigTransferDocument) {
@@ -1105,8 +1184,20 @@ func transferPreview(d ConfigTransferDocument, digest string) ConfigTransferPrev
 }
 
 func (s *PublicationService) validateTransferShape(d *ConfigTransferDocument, validateDevice func(TransferDevice) error) error {
-	if len(d.CustomLists) > maxCustomLists || len(d.CustomCategories) > maxCustomCategories || len(d.Profiles) > maxTransferProfiles || len(d.Devices) > maxTransferDevices || len(d.Outputs) > maxTransferOutputs {
-		return transferError("limit_exceeded", "")
+	for _, collection := range []struct {
+		path           string
+		count, maximum int
+	}{
+		{"custom_lists", len(d.CustomLists), maxCustomLists},
+		{"custom_categories", len(d.CustomCategories), maxCustomCategories},
+		{"profiles", len(d.Profiles), maxTransferProfiles},
+		{"devices", len(d.Devices), maxTransferDevices},
+		{"outputs", len(d.Outputs), maxTransferOutputs},
+		{"removals", len(d.Removals), LibraryRemovalLimit},
+	} {
+		if collection.count > collection.maximum {
+			return transferError("limit_exceeded", collection.path)
+		}
 	}
 	if d.OmittedCustomSources > maxCustomSourcesTotal {
 		return transferError("limit_exceeded", "omitted_custom_sources")
@@ -1216,6 +1307,7 @@ func (s *PublicationService) validateTransferShape(d *ConfigTransferDocument, va
 	}
 	seen = map[string]bool{}
 	verdictTotal := 0
+	disabledTotal := 0
 	for i, t := range d.Tunings {
 		p := fmt.Sprintf("tunings/%d", i)
 		if seen[t.ListRef] {
@@ -1232,7 +1324,10 @@ func (s *PublicationService) validateTransferShape(d *ConfigTransferDocument, va
 			return transferError("secret_material", p+"/custom_sources")
 		}
 		verdictTotal += len(t.Includes) + len(t.Excludes)
-		if len(t.DisabledSources) > maxCustomSourcesTotal || len(t.Includes)+len(t.Excludes) > maxListVerdicts || len(d.Memberships)+verdictTotal > maxTransferRows {
+		disabledTotal += len(t.DisabledSources)
+		legacyOverflow := d.Version != configTransferLibraryVersion &&
+			(len(t.DisabledSources) > legacyTransferSourcesPerList || len(d.Memberships)+verdictTotal > maxTransferRows)
+		if legacyOverflow || verdictTotal > LibraryVerdictLimit || disabledTotal > LibraryDisabledSourceLimit || len(t.Includes)+len(t.Excludes) > maxListVerdicts {
 			return transferError("limit_exceeded", p)
 		}
 		definition := s.config.Definitions[t.ListRef]
@@ -1512,7 +1607,7 @@ func (s *PublicationService) prepareApply(d ConfigTransferDocument) (ConfigTrans
 	// Persistence consumes the current vocabulary. Earlier wire versions that
 	// predate priority still use the canonical fallback; v1.3 carries a saved
 	// priority and must not lose it when its document is normalized.
-	if d.Version != ConfigTransferVersion && d.Version != configTransferPriorityVersion {
+	if !carriesDefaultPriority(d.Version) {
 		d.Settings.DefaultPriority = nil
 	}
 	d.Version = ConfigTransferVersion

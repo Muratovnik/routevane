@@ -176,7 +176,34 @@ func (s *Store) OutputsByProfile(ctx context.Context, profileID string) ([]appli
 	}
 	ctx, cancel := bounded(ctx)
 	defer cancel()
-	return s.scanOutputs(ctx, outputSelect+` WHERE profile_id=? AND removed_at_ns=0 ORDER BY created_at_ns ASC, id ASC LIMIT 64`, profileID)
+	// The limit on a single catalog is not a limit on formats retained over
+	// time. Read all pages in one snapshot, including targets no longer present.
+	const pageSize = 64
+	const live = outputSelect + ` WHERE profile_id=? AND removed_at_ns=0`
+	const order = ` ORDER BY created_at_ns ASC, id ASC LIMIT ?`
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin profile formats read: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	outputs, err := scanOutputs(ctx, tx, live+order, profileID, pageSize)
+	if err != nil {
+		return nil, err
+	}
+	for n := len(outputs); n == pageSize; {
+		last := outputs[len(outputs)-1]
+		more, err := scanOutputs(ctx, tx, live+` AND (created_at_ns,id) > (?,?)`+order,
+			profileID, last.CreatedAt.UnixNano(), last.ID, pageSize)
+		if err != nil {
+			return nil, err
+		}
+		outputs = append(outputs, more...)
+		n = len(more)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit profile formats read: %w", err)
+	}
+	return outputs, nil
 }
 
 // Outputs bounds the library read the same way Profiles does, and newest-first for
@@ -185,11 +212,11 @@ func (s *Store) OutputsByProfile(ctx context.Context, profileID string) ([]appli
 func (s *Store) Outputs(ctx context.Context) ([]application.Output, error) {
 	ctx, cancel := bounded(ctx)
 	defer cancel()
-	return s.scanOutputs(ctx, outputSelect+` WHERE removed_at_ns=0 ORDER BY created_at_ns DESC, id ASC LIMIT ?`, profileLimit*4)
+	return scanOutputs(ctx, s.db, outputSelect+` WHERE removed_at_ns=0 ORDER BY created_at_ns DESC, id ASC LIMIT ?`, profileLimit*4)
 }
 
-func (s *Store) scanOutputs(ctx context.Context, query string, args ...any) ([]application.Output, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+func scanOutputs(ctx context.Context, queryer profileQueryer, query string, args ...any) ([]application.Output, error) {
+	rows, err := queryer.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list outputs: %w", err)
 	}

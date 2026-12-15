@@ -18,7 +18,7 @@ import (
 // them.
 const (
 	customCategoryLimit     = 256
-	categoryMembershipLimit = 16384
+	categoryMembershipLimit = application.LibraryMembershipLimit
 	// maxCategoryTitleLength is the stored title bound, in characters, and is
 	// the same number the application's grammar enforces.
 	maxCategoryTitleLength = 80
@@ -90,6 +90,9 @@ func (s *Store) CreateCustomCategory(ctx context.Context, category application.C
 	if err := writeMemberships(ctx, tx, category.ID, memberships); err != nil {
 		return fail(err)
 	}
+	if err := checkLibraryCapacity(ctx, tx, "memberships", categoryMembershipLimit, `SELECT count(*) FROM category_memberships`); err != nil {
+		return fail(err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit custom category: %w", err)
 	}
@@ -142,6 +145,9 @@ func (s *Store) UpdateCategory(ctx context.Context, write application.CategoryWr
 			return fail(fmt.Errorf("replace category membership: %w", err))
 		}
 		if err := writeMemberships(ctx, tx, write.CategoryID, write.Memberships); err != nil {
+			return fail(err)
+		}
+		if err := checkLibraryCapacity(ctx, tx, "memberships", categoryMembershipLimit, `SELECT count(*) FROM category_memberships`); err != nil {
 			return fail(err)
 		}
 	}

@@ -410,6 +410,12 @@ the JSON file. On a fresh Routevane installation, select that file, review the
 preview, and apply it. The destination must be empty; transfer does not merge
 with an installation that already has profiles, connections, or custom lists.
 
+A transfer file can contain at most 200 profiles, including archived profiles,
+200 connections and 800 formats across all profiles. Larger local collections
+cannot be transferred in one such file. Export explains which limit was
+exceeded and leaves the saved configuration intact. These limits also apply
+to `config-transfer-v1.5`.
+
 The transfer file (up to 96 MiB) contains the global refresh setting, the
 library's default list priority, custom lists and categories, catalog-source
 on/off choices, per-destination source corrections, profiles with their own
@@ -425,6 +431,23 @@ Priorities, exclusions, and domain edits for lists that temporarily left a
 category are preserved while those lists remain in the library. Preferences for
 deleted lists are omitted. An empty profile needs lists added back before it
 can publish a file.
+
+Most transfers use `config-transfer-v1.4`. A transfer uses `config-transfer-v1.5`
+when it contains more than 16,384 combined category memberships and manual
+destination corrections, more than 64 disabled catalog sources in one list
+or 2,048 across the library, more than 1,024 retained removals, or a full domain
+override that needs the newer storage format. Profiles with sparse priorities
+or preferences retained after category changes also require v1.5, so an older
+importer cannot change their future ordering. Update the destination application
+before importing such a file; older versions reject it instead of losing choices.
+The library allows up to 16,384 membership rows and 16,384 destination
+corrections independently, with 2,048 corrections per list. An edit exceeding
+a limit is refused as a whole and leaves the saved choices unchanged.
+Before upgrading, stop Routevane and [back up the data directory](installation.md#update-and-back-up).
+The updated application uses database schema 26. Returning to 0.4.4 requires
+that backup and the previous executable with its matching catalog.
+If export reports a missing source after a catalog change, use the matching
+catalog and retry. The saved source choices remain intact.
 
 After import, publish each format to create a new artifact and subscription.
 Imported connections start with no saved password and automatic delivery off. Set up

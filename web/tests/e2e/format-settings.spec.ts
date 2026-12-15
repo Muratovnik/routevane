@@ -9,6 +9,7 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test'
 
 import { audit } from './support/audits'
 import { copyFor, type Copy } from './support/copy'
+import { FORECAST_PATH } from './support/flows'
 import { seedFormatProfile } from './support/format-profile'
 import { chooseFormatAction, formatMenu, menuPanel } from './support/queries'
 import { test } from './support/served-product'
@@ -163,6 +164,22 @@ for (const language of ['en', 'ru'] as const) {
       expect(await storedKeep(page.request, origin, dns)).toBe(true)
       const stored = await page.request.get(`${origin}/v1/outputs/${dns}`)
       expect(await stored.json()).toMatchObject({ fqdn_group_prefix: 'both' })
+
+      // The next forecast must weigh the file this saved output will build.
+      const forecast = page.waitForResponse(origin + FORECAST_PATH)
+      await page.reload()
+      await page
+        .getByRole('tab', {
+          name: copy('profile.tab.composition'),
+          exact: true,
+        })
+        .click()
+      const preview = await forecast
+      expect(preview.ok()).toBe(true)
+      expect(preview.request().postDataJSON()).toMatchObject({
+        fqdn_group_prefix: 'both',
+        keep_addresses_targets: ['keenetic-dns'],
+      })
       assertProductAlive()
     })
 

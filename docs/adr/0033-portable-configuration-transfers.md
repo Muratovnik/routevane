@@ -62,8 +62,63 @@ document contract rather than silently accepting extra fields.
 
 ## Current contract
 
-The writer now emits `config-transfer-v1.4`, using the profile/list vocabulary
+The writer normally emits `config-transfer-v1.4`, using the profile/list vocabulary
 from [ADR 0039](0039-one-product-vocabulary-across-binary-api-and-storage.md).
+It selects `config-transfer-v1.5` if any of these stored choices cannot safely
+round-trip through an older application:
+
+- More than 16,384 combined membership and destination-verdict rows.
+- More than 64 disabled catalog sources in one list, or 2,048 across the library.
+- More than 1,024 retained list/category removals.
+- A profile's domain override for one list encodes to more than 16,384 bytes.
+- A profile has an empty resolved composition, a sparse or dormant priority,
+  or a domain override for a list outside its current resolved composition.
+
+V1.5 retains the same fields and independently bounds memberships and verdicts
+at 16,384 each, with 2,048 verdicts per list and 2,048 retained removals.
+Disabled references must exist in the destination catalog; the global storage
+budget is 128,064, covering the catalog's 1,000 lists with up to 128 sources
+each and 64 custom feeds. Export omits those custom feeds and their disabled
+references as before. A full 64-domain override can occupy 16,385 bytes;
+[schema 26](0044-bootstrap-empty-sqlite-at-a-fixed-schema-version.md#schema-26-and-profile-overrides)
+allows that last byte without changing the domain count or length limits.
+
+The importer preserves the older versions' combined-row and per-list source
+bounds. Older applications refuse v1.5 as an unsupported version, so a large
+library requires upgrading its destination before transfer. Older readers
+accepted some v1.4 files with more than 2,048 disabled sources, then silently
+lost choices after restart. New imports preserve those existing files, but
+new exports label them v1.5 so an older reader cannot accept an unsafe transfer.
+An ordinary library continues to export v1.4 for compatibility.
+
+Older importers materialized live category members into a profile's stored
+priority. A later category edit could then produce a different precedence from
+the source installation. They also refused empty categories and dormant domain
+overrides. The writer compares each profile against the same exported membership
+snapshot and selects v1.5 when the old interpretation would change or reject it.
+Profiles with complete priorities and only active overrides remain v1.4.
+
+Registry writes enforce their bounds in the same transaction as the edit.
+A refused batch rolls back, including updates to existing entries. Reads
+probe one row beyond their bound and fail explicitly rather than truncate;
+an exclusion or disabled source must not silently become active after restart.
+The disabled-source reader admits valid older files above its former 2,048-row
+read limit. Out-of-bound verdict or membership registries are left intact and
+reported as errors instead of being partially loaded.
+
+If an updated catalog no longer contains a disabled source, its stored choice
+remains intact. Export refuses that unresolved reference with
+`config_transfer_source_missing`, using the same versioned error response as
+preview and apply. Restoring the matching catalog makes export possible again;
+export never deletes the choice to produce a file.
+
+Every supported wire version admits at most 200 profiles (including archived
+profiles), 200 devices and 800 outputs. These are transfer-document bounds;
+larger local collections remain readable but cannot be exported in one such
+file. A collection refusal names `profiles`, `devices` or `outputs` in the
+versioned error's `path`, so download can explain the limit without exposing
+storage details. V1.5 does not expand these three bounds.
+
 The current shared size limit is 96 MiB; see the
 [transfer guide](../usage.md#moving-configuration-to-another-computer) for the
 operator procedure and compatibility rules.

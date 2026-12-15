@@ -11,6 +11,18 @@ This file starts at the first published version, 0.1.0.
 
 ## [Unreleased]
 
+### Highlights
+
+Before updating, stop Routevane and back up `data/`. The updated application
+migrates the database to schema 26 so a profile can save the full supported
+domain selection. To return to 0.4.4, restore the stopped-state backup and
+the previous executable with its matching catalog.
+
+Large configuration transfers may use `config-transfer-v1.5`. Update the
+receiving application before importing one. Ordinary transfers continue to
+use v1.4; the version changes only when an older application cannot retain all
+of the exported choices.
+
 ## [0.4.4](https://github.com/Muratovnik/routevane/compare/v0.4.3...v0.4.4) (2026-12-13)
 
 ### Highlights

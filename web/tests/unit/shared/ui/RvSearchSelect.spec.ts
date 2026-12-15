@@ -141,6 +141,35 @@ describe('RvSearchSelect, field', () => {
       },
     })
 
+  it('keeps the warning with its named option while filtering and restores focus on Escape', async () => {
+    const warning = 'Cannot hold this profile'
+    const note = 'For: KeeneticOS · File size 262,145 bytes, limit 262,144'
+    const screen = await renderField({
+      options: [
+        {
+          label: 'DNS routes (FQDN groups)',
+          value: 'dns',
+          mono: '.txt',
+          note,
+          warning,
+        },
+        ...CATEGORIES,
+      ],
+    })
+    const trigger = screen.getByRole('button', { name: 'Choose a format' })
+    await trigger.click()
+    const search = screen.getByRole('textbox', { name: 'Search' })
+    await search.fill('fqdn')
+    const option = screen.getByRole('option', { name: /^DNS routes/ })
+    expect(option.element().textContent).toContain(warning)
+    expect(option.element().textContent).toContain(note)
+    await search.fill('video')
+    await expect.element(screen.getByText(warning)).not.toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await expect.element(trigger).toHaveFocus()
+    expect(screen.emitted('update:modelValue')).toBeUndefined()
+  })
+
   // The trigger's own content is its name when no label is drawn for it, and
   // a busy trigger keeps saying what it shows.
   it('is named by what it shows and states a busy trigger', async () => {

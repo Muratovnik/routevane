@@ -392,20 +392,30 @@ func (s *PublicationService) OutputCards(ctx context.Context, profileID string) 
 	return cards, nil
 }
 
-// outputActivities reads the delivery state of outputs in one call. Like an
-// unreadable artifact, an unreadable state is left off the cards rather than
-// failing the listing: the formats still exist and say so.
+// OutputActivityBatchSize fits a full profile page using one catalog of 64
+// formats. Profiles can retain additional formats from earlier catalogs.
+const OutputActivityBatchSize = 200 * 64
+
+// Read delivery state in bounded batches. If any read fails, omit the state
+// from all cards on this page. The formats themselves are still listed.
 func (s *PublicationService) outputActivities(ctx context.Context, outputs []Output) map[string]OutputActivity {
-	if len(outputs) == 0 {
-		return nil
-	}
-	ids := make([]string, 0, len(outputs))
-	for _, output := range outputs {
-		ids = append(ids, output.ID)
-	}
-	activities, err := s.config.Store.OutputActivities(ctx, ids)
-	if err != nil {
-		return nil
+	var activities map[string]OutputActivity
+	for batch := range slices.Chunk(outputs, OutputActivityBatchSize) {
+		ids := make([]string, len(batch))
+		for i, output := range batch {
+			ids[i] = output.ID
+		}
+		current, err := s.config.Store.OutputActivities(ctx, ids)
+		if err != nil {
+			return nil
+		}
+		if len(batch) == len(outputs) {
+			return current
+		}
+		if activities == nil {
+			activities = make(map[string]OutputActivity, len(outputs))
+		}
+		maps.Copy(activities, current)
 	}
 	return activities
 }
