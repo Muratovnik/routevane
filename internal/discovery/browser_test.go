@@ -54,6 +54,8 @@ func newPageFixture(t *testing.T) *pageFixture {
 	certificate, pin := selfSignedCertificate(t)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/start":
+			http.Redirect(w, r, "/", http.StatusFound)
 		case "/":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(`<!doctype html><html><head><title>page</title>` +
@@ -128,13 +130,16 @@ func (d loopbackFixtureDialer) DialContext(ctx context.Context, network, _ strin
 
 func TestLoadPageObservesSameSiteAndThirdPartyHostsAndRefusesTheLocalNetwork(t *testing.T) {
 	fixture := newPageFixture(t)
-	target, err := NormalizeTarget("https://page.test/")
+	target, err := NormalizeTarget("https://page.test/start")
 	if err != nil {
 		t.Fatal(err)
 	}
 	page, err := LoadPage(context.Background(), target, fixture.options(t))
 	if err != nil {
 		t.Fatalf("load = %v (hosts=%v blocked=%v)", err, page.Hosts, page.Blocked)
+	}
+	if page.FinalURL != "https://page.test/" {
+		t.Fatalf("final URL = %q, want the redirect destination https://page.test/", page.FinalURL)
 	}
 	for _, host := range []string{"page.test", "static.page.test", "api.page.test", "cdn.thirdparty.test"} {
 		if !containsHost(page.Hosts, host) {
