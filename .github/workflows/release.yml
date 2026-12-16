@@ -43,14 +43,14 @@ jobs:
         run: |
           python tools/release_gate.py --candidate --version "$env:VERSION" --expected-sha "$env:EXPECTED_SHA"
           if ($LASTEXITCODE -ne 0) { throw 'release identity check failed' }
-          python .github/relkit.pyz notes "$env:VERSION" --output (Join-Path $env:RUNNER_TEMP 'release-notes.md')
+          .github/relkit.ps1 notes "$env:VERSION" --output (Join-Path $env:RUNNER_TEMP 'release-notes.md')
           if ($LASTEXITCODE -ne 0) { throw 'curated release notes check failed' }
       - name: Audit public history and commit subjects
         shell: pwsh
         run: |
           # Owner policy reads a private sibling checkout and is completed by
           # the maintainer before pushing the tag. It cannot run on a clean CI checkout.
-          python .github/relkit.pyz audit --history
+          .github/relkit.ps1 audit --history
           if ($LASTEXITCODE -ne 0) { throw 'public history audit failed' }
           python tools/check_commit_message.py --history
           if ($LASTEXITCODE -ne 0) { throw 'commit policy failed' }
@@ -215,7 +215,7 @@ jobs:
         run: |
           python tools/release_gate.py --candidate --version "$env:VERSION" --expected-sha "$env:EXPECTED_SHA"
           if ($LASTEXITCODE -ne 0) { throw 'release identity check failed' }
-          python .github/relkit.pyz notes "$env:VERSION" --output (Join-Path $env:RUNNER_TEMP 'release-notes.md')
+          .github/relkit.ps1 notes "$env:VERSION" --output (Join-Path $env:RUNNER_TEMP 'release-notes.md')
           if ($LASTEXITCODE -ne 0) { throw 'curated release notes check failed' }
       - name: Revalidate transferred checksums
         shell: pwsh
@@ -255,7 +255,7 @@ jobs:
           Copy-Item -Path '.cache/release/*.zip' -Destination '.cache/candidate'
           Copy-Item -LiteralPath '.cache/release/SHA256SUMS' -Destination '.cache/candidate'
           Copy-Item -Path '.cache/desktop-release/*' -Destination '.cache/candidate'
-          python .github/relkit.pyz release bundle $env:VERSION --assets .cache/candidate
+          .github/relkit.ps1 release bundle $env:VERSION --assets .cache/candidate
           if ($LASTEXITCODE -ne 0) { throw 'candidate inventory validation failed' }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -285,9 +285,9 @@ jobs:
         run: |
           python tools/release_gate.py --version "$env:VERSION" --expected-sha "$env:EXPECTED_SHA"
           if ($LASTEXITCODE -ne 0) { throw 'release identity check failed' }
-          python .github/relkit.pyz release promote $env:VERSION --assets .cache/promoted
+          .github/relkit.ps1 release promote $env:VERSION --assets .cache/promoted
           if ($LASTEXITCODE -ne 0) { throw 'candidate promotion verification failed' }
-          python .github/relkit.pyz notes $env:VERSION --output (Join-Path $env:RUNNER_TEMP 'release-notes.md')
+          .github/relkit.ps1 notes $env:VERSION --output (Join-Path $env:RUNNER_TEMP 'release-notes.md')
           if ($LASTEXITCODE -ne 0) { throw 'curated release notes check failed' }
       - name: Attest release provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -325,7 +325,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python .github/relkit.pyz release draft $env:VERSION --assets .cache/promoted
+          .github/relkit.ps1 release draft $env:VERSION --assets .cache/promoted
           if ($LASTEXITCODE -ne 0) { throw 'draft verification failed' }
           gh release edit $env:VERSION --draft=false
           if ($LASTEXITCODE -ne 0) { throw 'draft publication failed' }

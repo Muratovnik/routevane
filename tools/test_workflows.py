@@ -50,7 +50,7 @@ class WorkflowContracts(unittest.TestCase):
         return (
             "name: test\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
             f"      - {reference}\n"
-            "      - run: python .github/relkit.pyz audit --history\n"
+            "      - run: pwsh -NoProfile -File .github/relkit.ps1 audit --history\n"
         )
 
     def check(self):

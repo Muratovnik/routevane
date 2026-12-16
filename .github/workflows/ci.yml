@@ -27,7 +27,7 @@ jobs:
       - name: Audit public history and links
         # Owner policy reads a private sibling checkout and is a maintainer-only
         # pre-push gate. Public CI can and must validate the public history alone.
-        run: python .github/relkit.pyz audit --history
+        run: pwsh -NoProfile -File .github/relkit.ps1 audit --history
 
   commit-policy:
     runs-on: ubuntu-latest

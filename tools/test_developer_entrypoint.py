@@ -330,6 +330,25 @@ class DeveloperEntrypointTests(unittest.TestCase):
                          (self.root / ".githooks/pre-commit").read_bytes())
         self.assertEqual((manager / "pre-commit").read_bytes(), dispatcher)
 
+    def test_owner_guard_keeps_its_slot_and_requires_a_separate_subject_check(self):
+        guard = self.root / ".git/hooks/commit-msg"
+        marker = "#!/bin/sh\n# managed by release-kit: owner commit guard v1\n"
+        guard.write_text(marker, encoding="utf-8")
+        rejected = self.helper("install")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("local subject check", rejected.stdout + rejected.stderr)
+        self.assertEqual(guard.read_text(encoding="utf-8"), marker)
+        self.git("config", "hook.routevane-subject.command", "python tools/check_commit_message.py")
+        self.git("config", "hook.routevane-subject.event", "commit-msg")
+        if self.git_supports_hook_list():
+            self.assert_ok(self.helper("install"))
+            self.assert_ok(self.helper("assert"))
+            self.assertEqual(guard.read_text(encoding="utf-8"), marker)
+
+    def git_supports_hook_list(self):
+        return subprocess.run(["git", "hook", "list", "commit-msg"], cwd=self.root, env=self.env,
+                              capture_output=True, timeout=15).returncode == 0
+
     def test_tracked_hooks_can_be_the_configured_hook_directory(self):
         self.git("config", "core.hooksPath", ".githooks")
         self.assert_ok(self.helper("install"))
@@ -506,7 +525,8 @@ class HookRepositoryTest(unittest.TestCase):
         self.git("config", "core.autocrlf", "false")
         for relative, content in (("tools/doctor.py", HOOK_DOCTOR),
                                   ("tools/check_repository.py", HOOK_DOCTOR.replace('"doctor"', '"repository"')),
-                                  (".github/relkit.pyz", HOOK_AUDIT),
+                                  (".github/relkit.pin", HOOK_AUDIT),
+                                  (".github/relkit.ps1", 'python "$PSScriptRoot/relkit.pin" @args\nexit $LASTEXITCODE\n'),
                                   ("tools/dev.ps1", HOOK_ENTRYPOINT),
                                   ("tools/check_commit_message.py", HOOK_MESSAGE_CHECK)):
             path = self.root / relative
@@ -663,16 +683,16 @@ class PreCommitHookTests(HookRepositoryTest):
         _, second = self.prepare()
         self.assertEqual(first, second)
         self.assertEqual(self.checks(second), ["check-go"])
-        self.write(".github/relkit.pyz", "raise RuntimeError('unstaged audit executable')\n")
+        self.write(".github/relkit.pin", "raise RuntimeError('unstaged audit executable')\n")
         result, entries = self.commit("-m", "use staged Go")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.audit(entries)["staged"], ["internal/app.go"])
 
     def test_candidate_cannot_replace_the_active_verifier_or_audit(self):
         self.write("tools/check_staged.py", "raise SystemExit(0)\n")
-        self.write(".github/relkit.pyz", "raise SystemExit(0)\n")
+        self.write(".github/relkit.pin", "raise SystemExit(0)\n")
         self.write("internal/app.go", "package app\n// PLANTED-SECRET\n")
-        self.git("add", "--", "tools/check_staged.py", ".github/relkit.pyz", "internal/app.go")
+        self.git("add", "--", "tools/check_staged.py", ".github/relkit.pin", "internal/app.go")
         rejected, entries = self.commit("-m", "try staged bypass")
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("audit rejected internal/app.go", rejected.stderr)

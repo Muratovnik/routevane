@@ -101,7 +101,7 @@ def workflow_problems(root: Path, go: str) -> list[str]:
                 "and must not run in public CI"
             )
         if relative in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
-            if "python .github/relkit.pyz audit --history" not in text:
+            if ".github/relkit.ps1 audit --history" not in text:
                 failures.append(f"{relative}: public history gate is missing")
     return failures
 

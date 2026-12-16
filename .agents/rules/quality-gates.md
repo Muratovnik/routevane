@@ -63,7 +63,10 @@ commands. Do not add a second runner whose result can drift.
   checks. Otherwise it requires a successful record for the candidate tree and
   its parent. The hook and staged audits use the index Git supplies through
   `GIT_INDEX_FILE` for `git commit -a` and `git commit <paths>`.
-- The commit-msg hook checks the message first, then runs `audit --commit`
+- With a managed Release Kit guard, Git runs the local
+  `routevane-subject` check before the guard audits the commit with `--owner`.
+  Preserve that guard when installing project hooks.
+- In other clones the commit-msg hook checks the message first, then runs `audit --commit`
   from the tracked projection, which judges what the commit adds against the
   owner policy a checkout configures. It runs without `--owner`: a clone
   without that policy must still commit, while a configured policy that is

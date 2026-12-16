@@ -42,7 +42,17 @@ not install Git hooks or browser binaries. `install-hooks` installs the tracked
 checkout-local hooks in the directory Git runs. When `core.hooksPath` comes from
 your user or system Git configuration, that directory belongs to your own hook
 manager: the hooks go to `.git/hooks` instead, and the manager has to run them
-from there. `setup-browser` installs the pinned Chromium in the
+from there. If a managed Release Kit owner guard already occupies `commit-msg`,
+use Git with `git hook list` support and register the subject check locally
+before running `install-hooks`. The installer preserves that guard.
+
+```sh
+git config --local hook.routevane-subject.command "python tools/check_commit_message.py"
+git config --local hook.routevane-subject.event commit-msg
+git hook list commit-msg
+```
+
+`setup-browser` installs the pinned Chromium in the
 checkout's ignored `.cache/browsers/`; on Linux it can also need elevated
 package-manager permission for browser system libraries. No user browser profile
 is used. Do not approve arbitrary dependency install scripts: approvals are

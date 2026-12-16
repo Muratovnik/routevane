@@ -8,3 +8,6 @@
 *.ico binary
 *.cmd text eol=crlf
 *.bat text eol=crlf
+/.github/relkit text eol=lf
+/.github/relkit.ps1 text eol=lf
+/.github/relkit.pin text eol=lf

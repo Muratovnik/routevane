@@ -27,4 +27,4 @@ python "$root/tools/check_commit_message.py" "$1"
 # or invalid configured policy refuses. A clone without one has nothing to judge
 # and passes, so no `--owner`, which would refuse every such clone. Silent when
 # the commit passes; a refusal and its fix go to stderr.
-with_commit_index python "$root/.github/relkit.pyz" audit --commit --message "$1" >/dev/null
+with_commit_index pwsh -NoProfile -File "$root/.github/relkit.ps1" audit --commit --message "$1" >/dev/null

@@ -48,9 +48,10 @@ def verify(root, record, base, tree, checks):
     # The committed audit runs against the candidate index. A candidate can
     # update the audit without controlling the audit of its own changes.
     with scratch(root) as directory:
-        audit = Path(directory) / "relkit.pyz"
-        audit.write_bytes(git(root, "show", f"{base}:.github/relkit.pyz"))
-        command([sys.executable, audit, "audit", "--staged"], root)
+        audit = Path(directory) / "relkit.ps1"
+        for file in (audit, audit.with_suffix(".pin")):
+            file.write_bytes(git(root, "show", f"{base}:.github/{file.name}"))
+        command(["pwsh", "-NoProfile", "-File", audit, "audit", "--staged"], root)
     if not checks:
         check_tree(root, tree, checks)
     elif not record.is_file() or record.read_bytes() != record_bytes(base, tree):

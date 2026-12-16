@@ -83,9 +83,9 @@ this file take precedence where they differ. Do not append the skill's
 
 ## Verification
 
-Run from the repository root. `relkit` is the release-kit dispatcher; it runs
-the project's pinned `.github/relkit.pyz`. Without the dispatcher, pass the same
-arguments to `python .github/relkit.pyz`.
+Run from the repository root. The installed `relkit` uses the project's
+`.github/relkit.pin` for audits. Without it, pass the same arguments to
+`pwsh -NoProfile -File .github/relkit.ps1` or `.github/relkit` on Unix.
 
 ```powershell
 relkit audit

@@ -696,9 +696,27 @@ function Get-RoutevaneHookDirectory {
     return [IO.Path]::GetFullPath($HookDirectory.Trim())
 }
 
+function Get-RoutevaneHookNames([string]$HookRoot) {
+    'pre-commit'
+    $Message = Join-Path $HookRoot 'commit-msg'
+    if ((Test-Path -LiteralPath $Message -PathType Leaf) -and
+        (Select-String -LiteralPath $Message -SimpleMatch '# managed by release-kit: owner commit guard' -Quiet)) {
+        # The owner guard already audits the commit. Keep the subject check
+        # separate so installing project hooks never overwrites that guard.
+        $Command = & git -C $RepositoryRoot config --local --get hook.routevane-subject.command
+        $Hooks = & git -C $RepositoryRoot hook list commit-msg
+        if ($LASTEXITCODE -ne 0 -or $Hooks -cnotcontains 'routevane-subject' -or
+            $Command -cne 'python tools/check_commit_message.py') {
+            throw 'The owner guard requires the local subject check. See CONTRIBUTING.md.'
+        }
+        return
+    }
+    'commit-msg'
+}
+
 function Assert-RoutevaneHooksCurrent {
     $HookRoot = Get-RoutevaneHookDirectory
-    foreach ($HookName in @('pre-commit', 'commit-msg')) {
+    foreach ($HookName in (Get-RoutevaneHookNames $HookRoot)) {
         $Tracked = Join-Path $RepositoryRoot ".githooks\$HookName"
         $Installed = Join-Path $HookRoot $HookName
         if (-not (Test-Path -LiteralPath $Installed -PathType Leaf)) {
@@ -731,7 +749,7 @@ function Assert-RoutevaneHooksCurrent {
 function Install-Hooks {
     $HookRoot = Get-RoutevaneHookDirectory
     New-Item -ItemType Directory -Force -Path $HookRoot | Out-Null
-    foreach ($HookName in @('pre-commit', 'commit-msg')) {
+    foreach ($HookName in (Get-RoutevaneHookNames $HookRoot)) {
         $Tracked = Join-Path $RepositoryRoot ".githooks\$HookName"
         $Installed = Join-Path $HookRoot $HookName
         # core.hooksPath can point at .githooks itself, or at a linked copy.

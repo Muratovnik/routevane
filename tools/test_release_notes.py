@@ -3,7 +3,6 @@
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import tomllib
 import unittest
@@ -34,7 +33,7 @@ class ReleaseNotesContracts(unittest.TestCase):
         (self.root / "CHANGELOG.md").write_text(source, encoding="utf-8", newline="")
         return subprocess.run(
             [
-                sys.executable, str(ROOT / ".github/relkit.pyz"), "notes", version,
+                "pwsh", "-NoProfile", "-File", str(ROOT / ".github/relkit.ps1"), "notes", version,
                 "--root", str(self.root), "--output", output,
             ],
             cwd=ROOT,
@@ -109,10 +108,10 @@ class ReleaseNotesContracts(unittest.TestCase):
         build = workflow.split("  build:\n", 1)[1].split("  native-smoke:", 1)[0]
         publisher = workflow.split("  publish:\n", 1)[1]
         self.assertIn('release_gate.py --candidate', build)
-        self.assertLess(build.index('relkit.pyz notes'), build.index('./tools/dev.ps1 release'))
+        self.assertLess(build.index('relkit.ps1 notes'), build.index('./tools/dev.ps1 release'))
         self.assertIn('release_gate.py --version', publisher)
         self.assertNotIn('release_gate.py --candidate', publisher)
-        self.assertLess(publisher.index('relkit.pyz notes'), publisher.index('gh release create'))
+        self.assertLess(publisher.index('relkit.ps1 notes'), publisher.index('gh release create'))
 
     def test_template_uses_a_supported_breaking_field_parser(self):
         config = tomllib.loads((ROOT / "cliff.toml").read_text(encoding="utf-8"))["git"]

@@ -133,50 +133,44 @@ class RepositoryPolicyContracts(unittest.TestCase):
         self.write("docs/guide.md", HEADER + "# Public guide\n")
         self.check("check_repository")
 
-    def path_findings(self, relative):
-        script = (
-            "import json, pathlib, sys, tomllib; sys.path.insert(0, sys.argv[1]); "
-            "from releasekit.exposure.rules import kinds_in_path; "
-            "policy=tomllib.loads(pathlib.Path('relkit.toml').read_text(encoding='utf-8'))['exposure']; "
-            "print(json.dumps(sorted(kinds_in_path(sys.argv[2], "
-            "private_paths=policy['private_paths'], private_files=policy['private_files'], "
-            "private_suffixes=policy['private_suffixes']))))"
+    def audit_files(self, files, expected_exit):
+        for path, content in files.items():
+            self.write(path, content)
+        staged = self.run_command(
+            "git", "add", "-f", "--", "relkit.toml", ".gitignore", ".betterleaks.toml", *files,
         )
-        result = self.run_command(sys.executable, "-c", script, str(ROOT / ".github/relkit.pyz"), relative)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        self.assertEqual(staged.returncode, 0, staged.stderr)
+        result = self.run_command(
+            "pwsh", "-NoProfile", "-File", str(ROOT / ".github/relkit.ps1"),
+            "audit", "--staged", "--json",
+        )
+        self.assertEqual(result.returncode, expected_exit, result.stderr)
+        findings = json.loads(result.stdout)["data"]["exposure"]["new"]
+        return {(finding["path"], finding["kind"]) for finding in findings}
 
     def test_shared_config_names_are_not_private_by_definition(self):
-        for path in (".codex/config.toml", ".claude/settings.json"):
-            with self.subTest(path=path):
-                self.assertEqual(self.path_findings(path), [])
+        shared = {".codex/config.toml": "", ".claude/settings.json": "{}"}
+        self.assertEqual(self.audit_files(shared, 0), set())
 
     def test_personal_settings_reports_and_tool_output_remain_private(self):
-        for path in (
+        private = (
             ".claude/settings.local.json", ".codex/workflow.toml", "AGENTS.local.md",
             ".private/report.md", ".agents/local/state.json", "docs/plans/private/notes.md",
             ".impeccable/state.json", ".playwright-mcp/report.md",
-        ):
+        )
+        findings = self.audit_files(dict.fromkeys(private, "local"), 1)
+        for path in private:
             with self.subTest(path=path):
-                self.assertIn("private-path", self.path_findings(path))
+                self.assertIn((path, "private-path"), findings)
 
     def test_shared_config_is_still_checked_for_private_content(self):
-        script = (
-            "import json, pathlib, sys, tomllib; sys.path.insert(0, sys.argv[1]); "
-            "from releasekit.exposure.rules import kinds_in_text; "
-            "policy=tomllib.loads(pathlib.Path('relkit.toml').read_text(encoding='utf-8'))['exposure']; "
-            "print(json.dumps(sorted(kinds_in_text(sys.argv[2], relative_path='.codex/config.toml', "
-            "forbid_internal_planning=policy['forbid_internal_planning'], "
-            "forbid_machine_observations=policy['forbid_machine_observations']))))"
-        )
+        path = ".codex/config.toml"
         for source, expected in (
             ('path = "/' + 'home' + '/personal-machine/private"', "home-directory"),
             ("card" + ": 123", "internal-planning"),
         ):
             with self.subTest(kind=expected):
-                result = self.run_command(sys.executable, "-c", script, str(ROOT / ".github/relkit.pyz"), source)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(expected, json.loads(result.stdout))
+                self.assertIn((path, expected), self.audit_files({path: source}, 1))
 
 
 class CommitSubjectContracts(unittest.TestCase):

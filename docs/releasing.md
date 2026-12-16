@@ -33,9 +33,9 @@ and the maintainer's private owner policy. The active tag workflow must publish
 immutable releases with provenance for all five archives, the Windows desktop
 installer, its blockmap, `latest.yml` and `SHA256SUMS`.
 The host must have a shipped native archive (macOS requires ARM64).
-The commands below use `relkit`, the release-kit dispatcher, which runs this
-checkout's pinned `.github/relkit.pyz`; without it, pass the same arguments to
-`python .github/relkit.pyz`.
+The commands below use `relkit`. For release commands and audits you can also
+run the version pinned in `.github/relkit.pin` directly with
+`pwsh -NoProfile -File .github/relkit.ps1` or `.github/relkit` on Unix.
 
 Cutting a release (replace `vX.Y.Z` below with an agreed new version; never reuse a
 published tag):
@@ -165,15 +165,14 @@ link, stop and check the checkout's tags and repository ownership. Render again
 from a clean clone owned by the current user if necessary; do not simply change
 the heading to make incorrect release boundaries pass validation.
 
-When upgrading `.github/relkit.pyz`, first use `relkit update
---dry-run`, review the artifact and owned-guard digests, then repeat with `--yes`
-only after approving those changes. A reviewed local development artifact uses
-`--artifact PATH --sha256 EXPECTED_SHA256` in both commands. The updater retains
-its rollback backup under `.git/relkit-update-*/` and leaves the global dispatcher
-unchanged. Run the canonical gate, which exercises the shipped command with the
-real policy and invalid-note fixtures. Separately reviewed policy/manual artifact
-changes require `update --refresh-guard --dry-run`, then `update --refresh-guard
---yes` and `protect check`. The upgrade does not enable new config or publish.
+To upgrade the pin and wrappers, run `relkit update --dry-run --json` and review
+the release, files and guard digests. Apply the approved plan with
+`relkit update --yes --plan-hash HASH`, using the hash from that preview.
+For a separately reviewed policy or workflow change, include `--refresh-guard`
+in both commands. Run `relkit protect check` and the canonical gate, which tests
+the pinned command with the real policy and invalid-note fixtures. To roll back
+a committed update, revert its commit and check the guard again. Review and
+apply a refresh if the restored files differ from the guard's recorded inputs.
 
 ## Verify a download
 
