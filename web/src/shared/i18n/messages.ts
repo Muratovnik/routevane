@@ -433,6 +433,7 @@ const ru: Dictionary = {
   'listPicker.overlap.legend':
     'Число других выбранных списков с общими правилами. 0 — пересечений нет; прочерк — расчёта нет или список не выбран.',
   'listPicker.overlap.tag': 'Пересечение: {list}',
+  'listPicker.overlap.counted': 'Пересечения ({count}): {list}',
   'listPicker.overlap.heading': 'Пересекается со списками',
 
   'lists.title': 'Списки',
@@ -1720,6 +1721,7 @@ const en: Dictionary = {
   'listPicker.overlap.legend':
     'Number of other selected lists with shared rules. 0 means no overlaps; a dash means no calculation or an unselected list.',
   'listPicker.overlap.tag': 'Overlap: {list}',
+  'listPicker.overlap.counted': 'Overlaps ({count}): {list}',
   'listPicker.overlap.heading': 'Overlaps with lists',
 
   'lists.title': 'Lists',

@@ -101,7 +101,7 @@ test('the forecast explains overlaps in create and edit without rewriting the li
   // The count is the control that lists the overlaps, and it starts at the
   // leading edge of the cell it sits in rather than at an inherited indent.
   const countInset = await alphaRow
-    .getByRole('button', { name: 'Overlap: Overlap Beta', exact: true })
+    .getByRole('button', { name: 'Overlaps (1): Overlap Beta', exact: true })
     .evaluate((count) => {
       const cell = count.closest('td')!
       const range = document.createRange()
@@ -115,7 +115,7 @@ test('the forecast explains overlaps in create and edit without rewriting the li
   expect(Math.abs(countInset)).toBeLessThanOrEqual(1)
   await expect(betaRow).toContainText('Overlap: Overlap Alpha')
   await alphaRow
-    .getByRole('button', { name: 'Overlap: Overlap Beta', exact: true })
+    .getByRole('button', { name: 'Overlaps (1): Overlap Beta', exact: true })
     .click()
   await expect(page.getByRole('dialog')).toContainText('Overlaps with lists')
   await expect(page.getByRole('dialog').getByRole('listitem')).toHaveText(
@@ -206,7 +206,7 @@ test('the forecast explains overlaps in create and edit without rewriting the li
     await page.getByRole('searchbox', { name: 'Find a list' }).fill('')
     await expect(
       alphaRow.getByRole('button', {
-        name: 'Overlap: Overlap Beta',
+        name: 'Overlaps (1): Overlap Beta',
         exact: true,
       }),
     ).toHaveCount(1)
@@ -215,7 +215,7 @@ test('the forecast explains overlaps in create and edit without rewriting the li
     await page.getByRole('searchbox', { name: 'Find a list' }).fill('')
     await expect(
       alphaRow.getByRole('button', {
-        name: 'Overlap: Overlap Beta',
+        name: 'Overlaps (1): Overlap Beta',
         exact: true,
       }),
     ).toHaveCount(0)
@@ -224,7 +224,7 @@ test('the forecast explains overlaps in create and edit without rewriting the li
     await page.getByRole('searchbox', { name: 'Find a list' }).fill('')
     await expect(
       alphaRow.getByRole('button', {
-        name: 'Overlap: Overlap Beta',
+        name: 'Overlaps (1): Overlap Beta',
         exact: true,
       }),
     ).toHaveCount(1)
@@ -419,7 +419,7 @@ test('one list without IP coverage preserves other lists and domain-format forec
     // count is the control that names it.
     for (const { title } of fixtures.slice(0, 2))
       await expect(
-        listRow(page, title).getByRole('button', { name: /^Overlap: / }),
+        listRow(page, title).getByRole('button', { name: /^Overlaps \(1\): / }),
       ).toHaveText('1')
     // The separate list overlaps nothing, so its cell states a dash and offers
     // nothing to open.

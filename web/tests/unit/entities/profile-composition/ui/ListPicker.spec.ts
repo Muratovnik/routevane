@@ -440,12 +440,16 @@ describe('ListPicker', () => {
     ])
     await expect
       .element(
-        screen.getByRole('button', { name: 'Overlap: Shared · custom-a…' }),
+        screen.getByRole('button', {
+          name: 'Overlaps (1): Shared · custom-a…',
+        }),
       )
       .toBeVisible()
     await expect
       .element(
-        screen.getByRole('button', { name: 'Overlap: Shared · custom-b…' }),
+        screen.getByRole('button', {
+          name: 'Overlaps (1): Shared · custom-b…',
+        }),
       )
       .toBeVisible()
   })
@@ -766,12 +770,13 @@ describe('ListPicker', () => {
     await expect
       .element(screen.getByRole('cell', { name: '≈ 3 rules' }))
       .toHaveTextContent('3')
-    await expect
-      .element(screen.getByRole('button', { name: 'Overlap: Telegram' }))
-      .toBeVisible()
-    await expect
-      .element(screen.getByRole('button', { name: 'Overlap: Discord' }))
-      .toBeVisible()
+    for (const title of ['Telegram', 'Discord']) {
+      const count = screen.getByRole('button', {
+        name: `Overlaps (1): ${title}`,
+      })
+      await expect.element(count).toBeVisible()
+      await expect.element(count).toHaveTextContent('1')
+    }
 
     await screen.rerender({
       forecastPending: true,

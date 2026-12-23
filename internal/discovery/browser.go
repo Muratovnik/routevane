@@ -159,13 +159,15 @@ func LoadPage(ctx context.Context, target Target, options BrowserOptions) (resul
 	defer cancelBrowser()
 
 	var finalURL string
-	runErr := chromedp.Run(browserCtx,
+	runErr := chromedp.Do(browserCtx,
 		chromedp.Navigate(target.URL),
 		// One settle delay, not a crawl: subresources a page requests during
 		// load are what the draft is derived from.
 		chromedp.Sleep(settleDelay),
-		chromedp.Location(&finalURL),
 	)
+	if runErr == nil {
+		finalURL, runErr = chromedp.Run(browserCtx, chromedp.Location())
+	}
 	hosts, blocked := proxy.observed()
 	result = PageLoad{
 		FinalURL:        finalURL,

@@ -230,6 +230,21 @@ test('a field-size choice keeps its value at the leading edge on one line', asyn
   ).toBeHidden()
   await expect(target).toContainText('sing-box')
 
+  // Measure the leading edge while there is still room to centre the value.
+  // Chromium can serialize the same flex alignment as flow-start.
+  const leadingInset = await target.evaluate((element) => {
+    const glyph = element.querySelector('svg')
+    if (glyph === null) throw new Error('no glyph drawn')
+    const style = getComputedStyle(element)
+    return (
+      glyph.getBoundingClientRect().left -
+      element.getBoundingClientRect().left -
+      Number.parseFloat(style.borderLeftWidth) -
+      Number.parseFloat(style.paddingLeft)
+    )
+  })
+  expect(Math.abs(leadingInset)).toBeLessThanOrEqual(1)
+
   // The column is narrowed through the object model, as the page's policy
   // allows, until the value cannot fit beside the glyph and the chevron.
   await target.evaluate((trigger) => {
@@ -239,21 +254,18 @@ test('a field-size choice keeps its value at the leading edge on one line', asyn
     const text = element.querySelector('[data-slot="label"]')
     const glyph = element.querySelector('svg')
     if (text === null || glyph === null) throw new Error('no value drawn')
-    const style = getComputedStyle(element)
     const textStyle = getComputedStyle(text)
     return {
       clipped: text.scrollWidth > text.clientWidth,
       gap:
         text.getBoundingClientRect().left - glyph.getBoundingClientRect().right,
       height: element.getBoundingClientRect().height,
-      justify: style.justifyContent,
       overflow: textStyle.textOverflow,
-      textAlign: style.textAlign,
+      textAlign: getComputedStyle(element).textAlign,
       wrap: textStyle.whiteSpace,
     }
   })
   expect(trigger.height).toBe(CONTROL_DEFAULT)
-  expect(trigger.justify).toBe('flex-start')
   expect(trigger.textAlign).toBe('start')
   expect(trigger.wrap).toBe('nowrap')
   expect(trigger.overflow).toBe('ellipsis')
