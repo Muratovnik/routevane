@@ -84,23 +84,28 @@ published tag):
    ```powershell
    gh workflow run release.yml --ref BRANCH -f version=vX.Y.Z
    # After the full candidate run finishes:
-   relkit release prepare vX.Y.Z --ci-run RUN_ID
+   relkit release plan vX.Y.Z
    ```
 
-   Preparation checks the exact commit, all required CI jobs, full asset set,
-   checksums, local gates and application smoke. It creates no tag. Failed
-   preparation may retry the same version; each attempt keeps its own receipt.
-   Review the plan after preparation binds the candidate receipt. A plan for
-   the unprepared candidate has a different hash. Inspect `relkit release plan vX.Y.Z`: exact commit, published
-   predecessor, candidate identity, notes, assets, workflow/jobs and plan SHA-256. Only the new tag is configured
+   Inspect the plan: exact commit, published predecessor, notes, assets,
+   workflow/jobs and plan SHA-256. Only the new tag is configured
    for push; no branch or other refs are pushed. The tag still exposes every commit
    reachable from it. Local and remote published tags must agree: reconcile drift explicitly,
    never rewrite a tag or guess the predecessor from generator output.
 6. After explicit authorization of that exact publication, run:
 
    ```powershell
-   relkit release run vX.Y.Z --publish --plan-hash REVIEWED_SHA256
+   relkit release run vX.Y.Z --publish --prepare --ci-run RUN_ID --plan-hash REVIEWED_SHA256
    ```
+
+   Preparation comes first. It checks the exact commit, all required CI jobs, full
+   asset set, checksums, local gates and application smoke, and binds the candidate
+   to the reviewed plan. It creates no tag. Failed preparation may retry the same
+   version; each attempt keeps its own receipt. One invocation runs the local gates
+   and downloads the candidate once. To inspect the candidate before authorization,
+   run `relkit release prepare vX.Y.Z --ci-run RUN_ID` instead, review the new hash
+   that `release plan` prints and publish without `--prepare --ci-run RUN_ID`; the
+   local gates then run again.
 
    The command runs `tools/dev.ps1 check`, `tools/dev.ps1 test-browser`, worktree
    and history/owner audits and the guard check before creating an annotated tag
