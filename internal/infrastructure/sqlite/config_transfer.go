@@ -15,7 +15,7 @@ import (
 // credential, token, observation, artifact, attempt, or audit cannot enter the
 // document accidentally.
 func (s *Store) ExportConfigTransfer(ctx context.Context) (application.ConfigTransferDocument, error) {
-	ctx, cancel := bounded(ctx)
+	ctx, cancel := boundedBy(ctx, transferTimeout)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -330,7 +330,7 @@ func exportOutputs(ctx context.Context, q *sql.Tx, d *application.ConfigTransfer
 // ApplyConfigTransfer refuses every database that is not a just-created empty
 // destination, then inserts the complete remapped state in one transaction.
 func (s *Store) ApplyConfigTransfer(ctx context.Context, a application.ConfigTransferApply) error {
-	ctx, cancel := bounded(ctx)
+	ctx, cancel := boundedBy(ctx, transferTimeout)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -384,8 +384,16 @@ func (s *Store) ApplyConfigTransfer(ctx context.Context, a application.ConfigTra
 			return err
 		}
 	}
+	// Every list may belong to every category, so this is the one table whose
+	// rows grow with their product. Compiling its statement once keeps a full
+	// library from paying for that per row.
+	membership, err := tx.PrepareContext(ctx, "INSERT INTO category_memberships(category_id,list_id,state,updated_at_ns) VALUES(?,?,?,?)")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = membership.Close() }()
 	for _, v := range d.Memberships {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO category_memberships(category_id,list_id,state,updated_at_ns) VALUES(?,?,?,?)", categoryID(v.CategoryRef), listID(v.ListRef), v.State, now); err != nil {
+		if _, err := membership.ExecContext(ctx, categoryID(v.CategoryRef), listID(v.ListRef), v.State, now); err != nil {
 			return err
 		}
 	}

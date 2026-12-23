@@ -28,7 +28,13 @@ const (
 	// has been measured past the budget a query gets. A step of schema work is
 	// given an order more time before it is called stuck.
 	schemaStepTimeout = time.Minute
-	maxMetadataBytes  = 4096
+	// A configuration transfer reads or writes the whole library as one
+	// operation: a full one has more than sixteen thousand rows, so its length
+	// follows the document and not a single query. The bound stays below the
+	// 30 seconds an HTTP response may take, so an import that is cut off is
+	// reported to the caller instead of ending with a dropped connection.
+	transferTimeout  = 25 * time.Second
+	maxMetadataBytes = 4096
 )
 
 var (
