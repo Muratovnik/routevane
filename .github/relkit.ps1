@@ -6,9 +6,15 @@
 # already in the cache runs at once. Otherwise the pinned archive for this system is
 # downloaded into the cache's .partial/<unique>/, its size and then its SHA-256 digest
 # are checked against the pin, relkit is unpacked from where the release puts it and
-# published under the archive's digest without writing over an existing entry. A
-# failed attempt is tried again after 1 s and then 2 s. RELKIT_DOWNLOAD_URL replaces
-# the pinned url; the size and digest are checked all the same.
+# published under the archive's digest without writing over an existing entry, the
+# archive beside it. A failed attempt is tried again after 1 s and then 2 s.
+# RELKIT_DOWNLOAD_URL replaces the pinned url; the size and digest are checked all the
+# same.
+#
+# RELKIT_PINNED_CACHE names another relkit cache, such as the one of the profile an
+# isolated run was started from. An archive it keeps is taken instead of a download and
+# checked like one, and that cache is never written. With --no-download among the
+# arguments nothing is downloaded: a build in neither cache is refused.
 #
 # Any failure of the wrapper exits 3 with a message starting `relkit wrapper:` and
 # nothing on standard output: relkit itself has not run.
@@ -130,6 +136,20 @@ function Invoke-Relkit([string]$path) {
                 return $reader.ReadLineAsync()
             }
 
+            # A line of standard error goes to the error stream, where a caller redirects
+            # it, as the record PowerShell itself makes of one: its formats print a record
+            # with exactly this id as its text alone. Write-Error, or a function, adds a
+            # command's name to the id, and an ordinary stage line then reads as a failure
+            # of this script; a script block has no name to add.
+            $writeDiagnostic = {
+                [CmdletBinding()]
+                param([string]$text)
+                $ErrorActionPreference = 'Continue'
+                $PSCmdlet.WriteError([Management.Automation.ErrorRecord]::new(
+                        [Management.Automation.RemoteException]::new($text),
+                        'NativeCommandErrorMessage', 'NotSpecified', $null))
+            }
+
             # Keep a read pending on each pipe so neither can block the other.
             $readers = @($out, $err)
             $pending = @{}
@@ -152,15 +172,7 @@ function Invoke-Relkit([string]$path) {
                     if ($reader -eq $out) {
                         $line
                     } else {
-                        # Group ready lines so PowerShell prints its error context once.
-                        $message = [Text.StringBuilder]::new($line)
-                        while ($message.Length -lt 8192 -and $pending[$err].IsCompleted) {
-                            $next = $pending[$err].GetAwaiter().GetResult()
-                            if ($null -eq $next) { break }
-                            [void]$message.AppendLine().Append($next)
-                            $pending[$err] = $err.ReadLineAsync()
-                        }
-                        Write-Error -Message $message.ToString() -ErrorId NativeCommandError -ErrorAction Continue
+                        & $writeDiagnostic $line
                     }
                 }
             }
@@ -307,6 +319,22 @@ if ([IO.File]::Exists($entry)) {
     Invoke-Relkit $entry
 }
 
+$shared = $null
+if ($env:RELKIT_PINNED_CACHE) {
+    $shared = [IO.Path]::Combine($env:RELKIT_PINNED_CACHE, $sha256, $file)
+    if (-not [IO.File]::Exists($shared)) { $shared = $null }
+}
+if (-not $shared) {
+    foreach ($argument in $arguments) {
+        if ($argument -ceq '--') { break }
+        if ($argument -ceq '--no-download') {
+            $elsewhere = ''
+            if ($env:RELKIT_PINNED_CACHE) { $elsewhere = ", nor its $file in RELKIT_PINNED_CACHE" }
+            Stop-Wrapper "relkit $version is not in the cache $cache$elsewhere, and --no-download forbids downloading it; run it once without --no-download, or name a cache that keeps $file in RELKIT_PINNED_CACHE"
+        }
+    }
+}
+
 if ($env:RELKIT_DOWNLOAD_URL) {
     $base = $env:RELKIT_DOWNLOAD_URL
     $source = 'RELKIT_DOWNLOAD_URL'
@@ -356,9 +384,21 @@ function Get-Sha256([string]$path) {
     return [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
 }
 
-# One attempt: download, then the size, then the digest; what went wrong, or nothing.
-# Neither the address nor the exception's message is shown: either may carry
-# credentials.
+# The size of the archive, then its digest: what is wrong with it, or nothing.
+function Test-Archive([string]$origin) {
+    $actual = (New-Object IO.FileInfo $archive).Length
+    if ($actual -ne $size) {
+        return "the $origin $file is $actual bytes, and $pin names $size"
+    }
+    $digest = Get-Sha256 $archive
+    if ($digest -cne $sha256) {
+        return "the $origin $file has SHA-256 $digest, and $pin names $sha256"
+    }
+    return $null
+}
+
+# One attempt: download, then the check; what went wrong, or nothing. Neither the
+# address nor the exception's message is shown: either may carry credentials.
 function Receive-Archive {
     if ([IO.File]::Exists($archive)) {
         [IO.File]::Delete($archive)
@@ -376,29 +416,34 @@ function Receive-Archive {
     if (-not [IO.File]::Exists($archive)) {
         return "nothing was downloaded"
     }
-    $actual = (New-Object IO.FileInfo $archive).Length
-    if ($actual -ne $size) {
-        return "the downloaded $file is $actual bytes, and $pin names $size"
-    }
-    $digest = Get-Sha256 $archive
-    if ($digest -cne $sha256) {
-        return "the downloaded $file has SHA-256 $digest, and $pin names $sha256"
-    }
-    return $null
+    return Test-Archive 'downloaded'
 }
 
-$problem = $null
-for ($attempt = 1; $attempt -le 3; $attempt++) {
-    if ($attempt -gt 1) {
-        Start-Sleep -Seconds ($attempt - 1)
+if ($shared) {
+    # A file there that is not the pinned one is a reason to stop, not to download.
+    try {
+        [IO.File]::Copy($shared, $archive)
+    } catch {
+        Stop-Wrapper "cannot read $shared of RELKIT_PINNED_CACHE"
     }
-    $problem = Receive-Archive
-    if (-not $problem) {
-        break
+    $problem = Test-Archive 'shared'
+    if ($problem) {
+        Stop-Wrapper "RELKIT_PINNED_CACHE does not hold the pinned relkit ${version}: $problem"
     }
-}
-if ($problem) {
-    Stop-Wrapper "could not download $file of relkit $version from $source after 3 attempts: $problem"
+} else {
+    $problem = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        if ($attempt -gt 1) {
+            Start-Sleep -Seconds ($attempt - 1)
+        }
+        $problem = Receive-Archive
+        if (-not $problem) {
+            break
+        }
+    }
+    if ($problem) {
+        Stop-Wrapper "could not download $file of relkit $version from $source after 3 attempts: $problem"
+    }
 }
 
 if ($file.EndsWith('.zip')) {
@@ -447,10 +492,16 @@ if ($windows -and $file.EndsWith('.zip')) {
 # that loses the race runs the winner's file. On Windows that step is a move. Elsewhere
 # .NET's move looks for the name first and then renames over whatever another run
 # published meanwhile, so it is a hard link, as the sh wrapper makes.
+#
+# The archive is kept for a run that names this cache in RELKIT_PINNED_CACHE; this one
+# does without.
 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($entry))
+$kept = [IO.Path]::Combine([IO.Path]::GetDirectoryName($entry), $file)
 if ($windows) {
+    try { [IO.File]::Move($archive, $kept) } catch { }
     try { [IO.File]::Move($staged, $entry) } catch { }
 } else {
+    & ln $archive $kept 2>$null
     & ln $staged $entry 2>$null
 }
 if (-not [IO.File]::Exists($entry)) {

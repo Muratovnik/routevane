@@ -8,9 +8,14 @@
 # the pinned archive for this system is downloaded with curl, or wget, into the
 # cache's .partial/<unique>/, its size and then its SHA-256 digest are checked against
 # the pin, relkit is unpacked from where the release puts it and published under the
-# archive's digest without writing over an existing entry. A failed attempt is tried
-# again after 1 s and then 2 s. RELKIT_DOWNLOAD_URL replaces the pinned url; the size
-# and digest are checked all the same.
+# archive's digest without writing over an existing entry, the archive beside it. A
+# failed attempt is tried again after 1 s and then 2 s. RELKIT_DOWNLOAD_URL replaces the
+# pinned url; the size and digest are checked all the same.
+#
+# RELKIT_PINNED_CACHE names another relkit cache, such as the one of the profile an
+# isolated run was started from. An archive it keeps is taken instead of a download and
+# checked like one, and that cache is never written. With --no-download among the
+# arguments nothing is downloaded: a build in neither cache is refused.
 #
 # Any failure of the wrapper exits 3 with a message starting `relkit wrapper:` and
 # nothing on standard output: relkit itself has not run.
@@ -196,6 +201,22 @@ if [ -f "$entry" ]; then
   exec "$entry" "$@"
 fi
 
+shared=
+if [ -n "${RELKIT_PINNED_CACHE:-}" ]; then
+  shared=$RELKIT_PINNED_CACHE/$sha256/$file
+  [ -f "$shared" ] || shared=
+fi
+if [ -z "$shared" ]; then
+  for argument in "$@"; do
+    case $argument in
+      --) break ;;
+      --no-download)
+        fail "relkit $version is not in the cache $cache${RELKIT_PINNED_CACHE:+, nor its $file in RELKIT_PINNED_CACHE}, and --no-download forbids downloading it; run it once without --no-download, or name a cache that keeps $file in RELKIT_PINNED_CACHE"
+        ;;
+    esac
+  done
+fi
+
 if [ -n "${RELKIT_DOWNLOAD_URL:-}" ]; then
   base=$RELKIT_DOWNLOAD_URL
   source=RELKIT_DOWNLOAD_URL
@@ -203,7 +224,9 @@ else
   base=$url
   source="the url of $pin"
 fi
-if command -v curl >/dev/null 2>&1; then
+if [ -n "$shared" ]; then
+  fetch=
+elif command -v curl >/dev/null 2>&1; then
   fetch=curl
 elif command -v wget >/dev/null 2>&1; then
   fetch=wget
@@ -229,8 +252,33 @@ part=$(mktemp -d "$cache/.partial/run.XXXXXXXX") || fail "cannot create a stagin
 archive=$part/$file
 address=${base%/}/$file
 
-# One attempt: download, then the size, then the digest. Neither the address nor the
-# downloader's own message is shown: either may carry credentials.
+# The size of the archive, then its digest. The first argument says where it is from.
+check() {
+  actual=$(wc -c <"$archive") || {
+    problem="cannot measure the $1 $file"
+    return 1
+  }
+  actual=${actual##* }
+  [ "$actual" = "$size" ] || {
+    problem="the $1 $file is $actual bytes, and $pin names $size"
+    return 1
+  }
+  if command -v sha256sum >/dev/null 2>&1; then
+    digest=$(sha256sum <"$archive")
+  elif command -v shasum >/dev/null 2>&1; then
+    digest=$(shasum -a 256 <"$archive")
+  else
+    fail "neither sha256sum nor shasum is on PATH to check the $1 $file"
+  fi
+  digest=${digest%% *}
+  [ "$digest" = "$sha256" ] || {
+    problem="the $1 $file has SHA-256 $digest, and $pin names $sha256"
+    return 1
+  }
+}
+
+# One attempt: download, then the check. Neither the address nor the downloader's own
+# message is shown: either may carry credentials.
 attempt() {
   rm -f "$archive"
   case $fetch in
@@ -243,36 +291,22 @@ attempt() {
       return 1
     } ;;
   esac
-  actual=$(wc -c <"$archive") || {
-    problem="cannot measure the downloaded $file"
-    return 1
-  }
-  actual=${actual##* }
-  [ "$actual" = "$size" ] || {
-    problem="the downloaded $file is $actual bytes, and $pin names $size"
-    return 1
-  }
-  if command -v sha256sum >/dev/null 2>&1; then
-    digest=$(sha256sum <"$archive")
-  elif command -v shasum >/dev/null 2>&1; then
-    digest=$(shasum -a 256 <"$archive")
-  else
-    fail "neither sha256sum nor shasum is on PATH to check the downloaded $file"
-  fi
-  digest=${digest%% *}
-  [ "$digest" = "$sha256" ] || {
-    problem="the downloaded $file has SHA-256 $digest, and $pin names $sha256"
-    return 1
-  }
+  check downloaded
 }
 
-attempts=1
-until attempt; do
-  [ $attempts -lt 3 ] ||
-    fail "could not download $file of relkit $version from $source after 3 attempts: $problem"
-  sleep $attempts
-  attempts=$((attempts + 1))
-done
+if [ -n "$shared" ]; then
+  # A file there that is not the pinned one is a reason to stop, not to download.
+  cp "$shared" "$archive" 2>/dev/null || fail "cannot read $shared of RELKIT_PINNED_CACHE"
+  check shared || fail "RELKIT_PINNED_CACHE does not hold the pinned relkit $version: $problem"
+else
+  attempts=1
+  until attempt; do
+    [ $attempts -lt 3 ] ||
+      fail "could not download $file of relkit $version from $source after 3 attempts: $problem"
+    sleep $attempts
+    attempts=$((attempts + 1))
+  done
+fi
 
 case $file in
   *.tar.gz)
@@ -301,6 +335,8 @@ esac
 # existing entry is never written over, and a run that loses the race runs the
 # winner's file.
 mkdir -p "$cache/$sha256" || fail "cannot create $cache/$sha256"
+# Kept for a run that names this cache in RELKIT_PINNED_CACHE; this one does without.
+ln "$archive" "$cache/$sha256/$file" 2>/dev/null
 if ! ln "$staged" "$entry" 2>/dev/null && [ ! -f "$entry" ]; then
   fail "cannot publish relkit $version as $entry"
 fi
