@@ -8,7 +8,8 @@ check whether the problem is still present in the latest release.
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately by email to
+Use [GitHub’s private reporting form](https://github.com/Muratovnik/routevane/security/advisories/new)
+to report a vulnerability. If you cannot use the form, email
 [el.muratovnik@gmail.com](mailto:el.muratovnik@gmail.com). Do not open a public
 issue for a security problem.
 
@@ -19,9 +20,10 @@ private network addresses, or unredacted local runtime data.
 
 ## What to expect
 
-You receive an acknowledgement by email. A confirmed vulnerability is fixed in
-the next release and noted in the [changelog](CHANGELOG.md); reporters are
-credited there when they want to be. There is no bug bounty.
+We acknowledge your report on GitHub or by email, whichever you used to contact
+us. A confirmed vulnerability is fixed in the next release and noted in the
+[changelog](CHANGELOG.md). Reporters are credited there when they want to be.
+There is no bug bounty.
 
 ## Security boundary
 
